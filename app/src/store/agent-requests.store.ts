@@ -3,6 +3,7 @@ import { create } from "zustand";
 import {
   answerRequest,
   listRequests,
+  reopenRequest,
   type AgentRequest,
   type RequestAnswer,
   type RequestScope,
@@ -36,6 +37,7 @@ interface AgentRequestsState {
   /** Algo cambió en el servidor (un evento `request:*`). */
   onChange: () => void;
   answer: (code: string, answer: RequestAnswer) => Promise<AgentRequest>;
+  reopen: (code: string) => Promise<void>;
   askToOpen: (code: string, nonce: string) => void;
   clearPendingOpen: () => void;
 }
@@ -92,6 +94,16 @@ export const useAgentRequestsStore = create<AgentRequestsState>()((set, get) => 
       mineOpen: s.mineOpen.filter((r) => r.code !== code),
     }));
     return done;
+  },
+
+  reopen: async (code) => {
+    const back = await reopenRequest(code);
+    // Back to the open ones at once; the event's reload confirms it.
+    set((s) => ({
+      open: [back, ...s.open.filter((r) => r.code !== code)],
+      closed: s.closed.filter((r) => r.code !== code),
+      mineOpen: [back, ...s.mineOpen.filter((r) => r.code !== code)],
+    }));
   },
 
   askToOpen: (code, nonce) => set({ pendingOpen: { code, nonce } }),

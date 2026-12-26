@@ -20,6 +20,84 @@ import (
 // en ella, y contestar, además, ser la persona a quien se le pidió.
 type RequestHandler struct {
 	svc *service.RequestService
+	pcs *service.LinkedPCService
+}
+
+// WithLinkedPC lets the card ask questions.
+func (h *RequestHandler) WithLinkedPC(pcs *service.LinkedPCService) *RequestHandler {
+	h.pcs = pcs
+	return h
+}
+
+// Reopen: POST /api/v1/requests/{id}/reopen. Only the person it was asked of.
+func (h *RequestHandler) Reopen(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	v, err := h.svc.Reopen(q, user.UserID)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
+// Keep: POST /api/v1/requests/{id}/keep, «it is still needed».
+func (h *RequestHandler) Keep(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	v, err := h.svc.Keep(q, user.UserID)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
+// SourceCheck: POST /api/v1/requests/{id}/source-check {verdict, what, session}.
+func (h *RequestHandler) SourceCheck(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.SourceCheckRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, err := h.svc.CheckSources(q, user.UserID, req)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
+// Ask: POST /api/v1/requests/{id}/questions {text}. From the person's app only:
+// a session does not ask itself.
+func (h *RequestHandler) Ask(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	if fromSession(r, user) || h.pcs == nil {
+		SendErrorResponse(w, http.StatusForbidden, "Questions are asked from the app.", "request-ask-person")
+		return
+	}
+	req, err := ValidateRequest[domain.AskRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	v, err := h.svc.Ask(h.pcs, q, user.UserID, req.Text)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
 }
 
 func NewRequestHandler(svc *service.RequestService) *RequestHandler {
@@ -31,6 +109,35 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, repository.ErrRequestNotFound), errors.Is(err, service.ErrRequestTask):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	case errors.Is(err, domain.ErrNotRetired):
+		SendErrorResponse(w, http.StatusConflict, "Only what cac withdrew on its own can be reopened.", "request-not-retired")
+	case errors.Is(err, domain.ErrSourcesMissing):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"A question to a client says where you looked first: sources [{kind: thread|hub|cerebro|cac, name, url, date, found}].", "request-sources-missing")
+	case errors.Is(err, domain.ErrSourceInvalid):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"Each source has a kind (thread, hub, cerebro, cac) and a name; a check has verdict PASA or FALLA, what and session.", "request-source-invalid")
+	case errors.Is(err, domain.ErrSourceCheckOwn):
+		SendErrorResponse(w, http.StatusConflict, "The session that wrote the request does not check its own sources.", "source-check-own")
+	case errors.Is(err, domain.ErrSealStale):
+		SendErrorResponse(w, http.StatusConflict,
+			"Something arrived after the sources were checked: read it, update the request if needed and have it checked again.", "source-check-stale")
+	case errors.Is(err, service.ErrNoLinkedPC):
+		SendErrorResponse(w, http.StatusConflict, "No computer is linked in «Mi PC».", "no-linked-pc")
+	case errors.Is(err, domain.ErrRequestDuplicate):
+		SendErrorResponse(w, http.StatusConflict, err.Error(), "request-duplicate")
+	case errors.Is(err, domain.ErrRequestNotRead):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"context.checked says what you read before asking: the destination thread or page and the task.", "request-destination-not-read")
+	case errors.Is(err, domain.ErrRequestActionMissing):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"action is required: what you will do if the answer is yes (get_authority_map lists them).", "request-action-missing")
+	case errors.Is(err, domain.ErrWithdrawReason):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"reason is agent_resolved, already_done, plan_changed, replaced, badly_made or other", "request-withdraw-reason")
+	case errors.Is(err, domain.ErrWithdrawAnswerChat):
+		SendErrorResponse(w, http.StatusConflict,
+			"If the person told you in the chat, that is their answer: record it with answer_request instead of withdrawing.", "request-answer-instead")
 	case errors.Is(err, service.ErrRequestKind):
 		SendErrorResponse(w, http.StatusBadRequest, "kind is approve_message, test, decide, run or obtain", "request-kind")
 	case errors.Is(err, domain.ErrRequestBody), errors.Is(err, domain.ErrRequestAnswer):
@@ -264,13 +371,48 @@ func (h *RequestHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	sendRequest(w, http.StatusOK, v)
 }
 
+// Decline: POST /api/v1/requests/{id}/decline, «I will not run it». Its own
+// route so that a server without it answers 404 and stores nothing.
+func (h *RequestHandler) Decline(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.DeclineRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	if q.Kind != domain.RequestRun {
+		SendErrorResponse(w, http.StatusBadRequest, "Only a run request can be declined.", "request-answer-invalid")
+		return
+	}
+	v, err := h.svc.Answer(q, user.UserID, fromSession(r, user),
+		domain.RequestAnswer{Declined: true, Reason: req.Reason, Session: req.Session})
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
 // Withdraw: POST /api/v1/requests/{id}/withdraw.
 func (h *RequestHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 	q, user, ok := h.request(w, r, true)
 	if !ok {
 		return
 	}
-	v, err := h.svc.Withdraw(q, user.UserID)
+	// An older client posts `{}` or nothing.
+	var why domain.WithdrawRequest
+	if r.ContentLength != 0 {
+		req, err := ValidateRequest[domain.WithdrawRequest](r)
+		if err != nil {
+			SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+			return
+		}
+		why = req
+	}
+	v, err := h.svc.Withdraw(q, user.UserID, why)
 	if err != nil {
 		agentRequestError(w, err)
 		return

@@ -32,6 +32,221 @@ fn get(route: &str) -> wiremock::MockBuilder {
     Mock::given(method("GET")).and(path(route.to_string()))
 }
 
+/// An invented «Por atender» card (command-and-control-779): the cases of the
+/// approved mockup, with what the server adds from each task.
+struct Seed {
+    code: &'static str,
+    kind: &'static str,
+    class: Option<u8>,
+    task: (&'static str, &'static str),
+    minutes_ago: i64,
+    summary: &'static str,
+    body: Value,
+    context: Value,
+    from_task: Value,
+    stage: &'static str,
+    deliverable: (&'static str, &'static str),
+}
+
+fn seeded(seed: Seed) -> Value {
+    let mut item = request(seed.code, seed.kind, seed.class, ("u1", "Ana Ruiz"), true, seed.body);
+    item["summary"] = json!(seed.summary);
+    item["task"]["ref"] = json!(seed.task.0);
+    item["task"]["title"] = json!(seed.task.1);
+    item["createdAt"] = json!((chrono::Utc::now() - chrono::Duration::minutes(seed.minutes_ago)).to_rfc3339());
+    item["context"] = seed.context;
+    item["taskContext"] = seed.from_task;
+    item["stage"] = json!(seed.stage);
+    item["deliverable"] = json!({ "id": seed.deliverable.0, "ref": seed.task.0, "title": seed.deliverable.1, "link": format!("/tasks?task={TASK_ID}") });
+    item
+}
+
+fn pending() -> Vec<Value> {
+    let import = ("d1", "La importación de reservas conserva el historial");
+    let weather = ("d2", "El mapa de salidas muestra el clima");
+    let history = ("demo-214", "La importación de reservas conserva el historial del sistema anterior");
+    let night = json!({
+        "where": "Ensayo de la importación hecho en la copia; falta esta decisión y aplicar.", "whereAt": "2026-12-26T12:00:00Z",
+        "requirements": [{ "title": "Migración de reservas › El historial de tres años se consulta igual que antes", "url": "/tasks?doc=space:a&page=pg1" }],
+        "pages": [{ "title": "Plan de la noche del cambio", "url": "/tasks?doc=space:a&page=pg1" }],
+        "decisions": [{ "title": "2026-12-22 · El sistema anterior queda en solo lectura 30 días" }],
+        "prs": [{ "title": "#88 Importar reservas por lotes · borrador", "url": "https://example.test/pull/88" }],
+    });
+    vec![
+        seeded(Seed {
+            code: "req-t9wfh4", kind: "approve_message", class: Some(4), task: ("demo-231", "La clienta ve sus cotizaciones abiertas"), minutes_ago: 25,
+            summary: "Respuesta a Marta con las cotizaciones abiertas que pidió el martes. Una sesión independiente revisó el texto: PASA.",
+            body: json!({
+                "draft": "Hola, Marta. Ya está la lista que pediste: son 14 cotizaciones abiertas y 3 vencen esta semana. La encuentras en Ventas, pestaña «Abiertas». Las tres que vencen van arriba, en rojo.\n\nSi prefieres recibir la lista por correo cada lunes, dinos y la activamos.",
+                "destination": "Basecamp › Ventas › Cotizaciones abiertas", "destinationUrl": "https://example.test/thread",
+            }),
+            context: json!({
+                "question": "¿Publicamos esta respuesta a Marta en Basecamp › Ventas › Cotizaciones abiertas?",
+                "recommendation": "Publicarla: otra sesión la revisó (PASA) y las cifras se recontaron hoy.",
+                "why": "Sale hacia la clienta.", "checked": "El hilo completo y las cifras, recontadas hoy.", "ifYes": "Se publica tal cual.",
+                "ifNo": "No se manda nada; el borrador queda en la tarea.",
+            }),
+            from_task: json!({
+                "where": "Lista en producción y revisada en pantalla; falta avisarle a Marta.", "whereAt": "2026-12-26T12:00:00Z",
+                "requirements": [{ "title": "Ventas › Ver de un vistazo lo que está por vencer", "url": "/tasks?doc=space:a&page=pg1" }],
+                "prs": [{ "title": "#91 Pestaña de cotizaciones abiertas · fusionado", "url": "https://example.test/pull/91" }],
+            }),
+            stage: "rest", deliverable: ("d3", "La clienta ve sus cotizaciones abiertas"),
+        }),
+        seeded(Seed {
+            code: "req-b3xn8s", kind: "run", class: None, task: ("demo-188", "Los respaldos de reservas se restauran una vez al mes"), minutes_ago: 1500,
+            summary: "Crear la llave de solo lectura para el ensayo de restauración. Solo tu cuenta puede crear llaves en esa consola.",
+            body: json!({
+                "command": "op run --env-file=.env.backup -- ./scripts/create-readonly-key.sh restore-drill",
+                "where": "Tu terminal, dentro del repositorio de infraestructura.", "expected": "Imprime «key stored in 1Password» y nada más.",
+                "undo": "Borra la llave «restore-drill» en la consola.",
+            }),
+            context: json!({
+                "question": "Corre un comando en tu terminal: crea la llave de solo lectura del ensayo",
+                "recommendation": "Correrlo antes del domingo. Solo tu cuenta puede crear llaves en esa consola.",
+                "why": "Es una credencial nueva.", "checked": "Ninguna llave existente lee los respaldos sin poder escribirlos.", "ifYes": "El ensayo corre el domingo.",
+                "ifNo": "Los respaldos siguen sin comprobar y el ensayo del domingo no corre.",
+            }),
+            from_task: json!({ "where": "Script listo; falta la llave.", "whereAt": "2026-12-24T12:00:00Z" }),
+            stage: "rest", deliverable: ("d4", "Los respaldos de reservas se restauran una vez al mes"),
+        }),
+        seeded(Seed {
+            code: "req-k7m2qd", kind: "decide", class: Some(3), task: history, minutes_ago: 180,
+            summary: "El sistema de reservas anterior se cierra el 31. 1,240 reservas pasadas no tienen guía asignado y la tabla nueva lo exige.",
+            body: json!({ "question": "¿Cómo cargamos las reservas pasadas que no tienen guía?", "options": [
+                { "label": "Cargar con «Sin registro»", "consequence": "Entran las 1,240; los reportes por guía las muestran aparte.", "recommended": true },
+                { "label": "Dejarlas fuera", "consequence": "Los totales del año pasado no cuadran con el sistema anterior." },
+            ] }),
+            context: json!({
+                "question": "¿Cómo cargamos las 1,240 reservas pasadas que no tienen guía?",
+                "recommendation": "Cargarlas con «Sin registro»: el cambio sale esta noche y no se inventa ningún guía.",
+                "why": "Cambia lo que suman los reportes anuales.", "checked": "La exportación anterior (solo lectura), el esquema nuevo y el hilo de la tarea.",
+                "ifYes": "Esta noche se aplica el paquete de migración con su script de regreso.", "ifNo": "El cambio espera un día y el sistema anterior sigue encendido.",
+            }),
+            from_task: night.clone(), stage: "start", deliverable: import,
+        }),
+        seeded(Seed {
+            code: "req-m4cq7h", kind: "obtain", class: None, task: history, minutes_ago: 120,
+            summary: "Falta la exportación de 2023 del sistema anterior",
+            body: json!({ "what": "La exportación de reservas de 2023", "from": "Quien administra el sistema anterior" }),
+            context: json!({}), from_task: night, stage: "start", deliverable: import,
+        }),
+        seeded(Seed {
+            code: "req-w2hn5k", kind: "decide", class: None, task: ("demo-240", "El mapa de salidas muestra el clima"), minutes_ago: 60,
+            summary: "¿Qué proveedor de clima usamos?",
+            body: json!({ "question": "¿Qué proveedor de clima usamos?", "options": [
+                { "label": "El gratuito", "consequence": "Sin costo; el pronóstico llega a tres días.", "recommended": true },
+                { "label": "El de pago", "consequence": "Diez días de pronóstico, con cuota mensual." },
+            ] }),
+            context: json!({}), from_task: json!({ "where": "Análisis terminado; falta elegir proveedor." }), stage: "start", deliverable: weather,
+        }),
+    ]
+}
+
+/// What «Preguntar», the seal and the doubt add on top of the mockup's cards
+/// (its asked, seal and stale captures).
+fn follow_ups(mut cards: Vec<Value>) -> Vec<Value> {
+    let ago = |minutes: i64| (chrono::Utc::now() - chrono::Duration::minutes(minutes)).to_rfc3339();
+    let card = |cards: &mut Vec<Value>, code: &str| cards.iter().position(|item| item["code"] == code).expect("seeded card");
+    let n = card(&mut cards, "req-k7m2qd");
+    cards[n]["questions"] = json!([{
+        "id": "m1", "text": "¿Las «Sin registro» afectan las comisiones de los guías?", "askedAt": ago(12), "state": "answered", "sessionName": "importación", "byCreator": true,
+        "reply": { "text": "No. Las comisiones solo leen reservas desde el 1 de enero y las 1,240 son anteriores. Lo comprobé en la copia: la suma de comisiones no cambia.", "sessionName": "importación", "at": ago(10) },
+    }]);
+    let n = card(&mut cards, "req-b3xn8s");
+    cards[n]["questions"] = json!([{ "id": "m2", "text": "¿Se puede deshacer mañana?", "askedAt": ago(3), "state": "pending", "byCreator": false }]);
+    let n = card(&mut cards, "req-m4cq7h");
+    cards[n]["doubt"] = json!("task_done");
+
+    let sales = |code: &'static str, minutes: i64, state: &str, recommendation: &str| {
+        let mut item = seeded(Seed {
+            code, kind: "approve_message", class: None, task: ("demo-231", "La clienta ve sus cotizaciones abiertas"), minutes_ago: minutes,
+            summary: "Pregunta a Marta sobre las cotizaciones vencidas.",
+            body: json!({
+                "draft": "Hola, Marta. Una pregunta sobre tu lista: cuando una cotización vence, ¿la quitamos del total de abiertas o la dejamos marcada en rojo?",
+                "destination": "Basecamp › Ventas", "destinationUrl": "https://example.test/thread",
+            }),
+            context: json!({ "question": "¿Le preguntamos a Marta qué hacemos con las cotizaciones vencidas?", "recommendation": recommendation, "ifNo": "Las vencidas siguen marcadas en rojo y dentro del total." }),
+            from_task: json!({ "where": "Lista en producción y revisada en pantalla; falta avisarle a Marta.", "whereAt": "2026-12-26T12:00:00Z" }),
+            stage: "rest", deliverable: ("d3", "La clienta ve sus cotizaciones abiertas"),
+        });
+        let source = |kind: &str, name: &str, found: &str| json!({ "kind": kind, "name": name, "url": "https://example.test/source", "date": "2026-12-26", "found": found });
+        item["seal"] = json!({
+            "state": state,
+            "sources": [
+                source("thread", "Ventas › Cotizaciones abiertas", "Seis comentarios; nadie dice si las vencidas cuentan."),
+                source("hub", "Reglas de ventas", "Define «abierta», no qué pasa al vencer."),
+                source("cerebro", "Búsqueda «cotización vencida»", "Sin resultados."),
+                source("cac", "Decisiones de demo-231", "Ninguna sobre vencidas."),
+            ],
+        });
+        if state != "pending" {
+            item["seal"]["check"] = json!({ "verdict": "PASA", "what": "el hilo completo y las páginas", "at": ago(90) });
+        }
+        item
+    };
+    cards.push(sales("req-v8kd3n", 30, "checked", "Preguntarlo: sin su respuesta no sabemos qué debe sumar el total."));
+    cards.push(sales("req-p4nd9c", 40, "pending", "Preguntarlo: sin su respuesta no sabemos qué debe sumar el total."));
+    let mut stale = sales("req-s5tq2m", 50, "stale", "Esperar: el hilo cambió después de comprobarlo y la respuesta puede estar ahí.");
+    stale["seal"]["change"] = json!({ "kind": "comment", "who": "Marta", "title": "Ventas › Cotizaciones abiertas", "url": "https://example.test/thread", "excerpt": "Las vencidas déjenlas en rojo por ahora.", "at": ago(20) });
+    cards.push(stale);
+    // Served by a server without the decline route: no `canDecline`.
+    cards.push(seeded(Seed {
+        code: "req-n5rq7w", kind: "run", class: None, task: ("demo-188", "Los respaldos de reservas se restauran una vez al mes"), minutes_ago: 80,
+        summary: "Borrar la copia del ensayo anterior.",
+        body: json!({ "command": "make drop-drill-copy", "where": "Tu terminal", "expected": "OK" }),
+        context: json!({}), from_task: json!({ "where": "Ensayo terminado." }), stage: "rest", deliverable: ("d4", "Los respaldos de reservas se restauran una vez al mes"),
+    }));
+    // A comment on the thread that answers nothing, on a command this server can store a decline for.
+    let mut commented = seeded(Seed {
+        code: "req-c8mn4t", kind: "run", class: None, task: ("demo-188", "Los respaldos de reservas se restauran una vez al mes"), minutes_ago: 70,
+        summary: "Correr el ensayo de restauración en la copia.",
+        body: json!({ "command": "make restore-drill", "where": "Tu terminal", "expected": "OK" }),
+        context: json!({}), from_task: json!({ "where": "Script listo." }), stage: "rest", deliverable: ("d4", "Los respaldos de reservas se restauran una vez al mes"),
+    });
+    commented["canDecline"] = json!(true);
+    commented["threadComment"] = json!({ "excerpt": "Gracias, lo veo más tarde.", "url": "https://example.test/thread#c1", "at": ago(5) });
+    cards.push(commented);
+    for card in &mut cards {
+        if card["code"] == "req-b3xn8s" {
+            card["canDecline"] = json!(true);
+        }
+    }
+    cards
+}
+
+/// Answered by what was said in chat, recorded by a session.
+fn by_chat() -> Value {
+    let mut item = request("req-y2ks9d", "decide", None, ("u1", "Ana Ruiz"), false, json!({ "question": "¿Cargamos el historial esta noche?", "options": [{ "label": "Sí", "consequence": "Se aplica hoy." }] }));
+    item["summary"] = json!("¿Cargamos el historial esta noche?");
+    item["status"] = json!("answered");
+    item["answer"] = json!({ "option": "Sí" });
+    item["answeredBy"] = json!({ "id": "u1", "name": "Ana Ruiz" });
+    item["answeredAt"] = json!("2026-11-24T10:00:00Z");
+    item["answeredVia"] = json!("session");
+    item["answeredSession"] = json!("1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d");
+    item
+}
+
+/// What cac withdrew on its own, which can be reopened.
+fn retired() -> Value {
+    let mut item = request("req-r8tk2w", "run", None, ("u1", "Ana Ruiz"), false, json!({ "command": "make drill", "where": "Tu terminal", "expected": "OK" }));
+    item["summary"] = json!("Crear la llave del ensayo de restauración");
+    item["status"] = json!("withdrawn");
+    item["withdrawReason"] = json!("task_done");
+    item
+}
+
+/// The one «Resueltos» shows: withdrawn, with why.
+fn withdrawn() -> Value {
+    let mut item = request("req-h6rd3v", "run", None, ("u1", "Ana Ruiz"), false, json!({ "command": "make rehearsal", "where": "Tu terminal", "expected": "OK" }));
+    item["summary"] = json!("Repetir el ensayo de la importación en la copia");
+    item["status"] = json!("withdrawn");
+    item["withdrawReason"] = json!("plan_changed");
+    item["withdrawNote"] = json!("El ensayo se hace la noche del cambio.");
+    item
+}
+
 fn request(code: &str, kind: &str, class: Option<u8>, to: (&str, &str), mine: bool, body: Value) -> Value {
     let mut item = json!({
         "id": format!("id-{code}"), "code": code, "orgId": "o1", "kind": kind, "summary": format!("Summary of {code}"), "body": body,
@@ -186,14 +401,7 @@ async fn run() {
     let mut column = detail["status"].clone();
     column["listId"] = detail["task"]["listId"].clone();
 
-    let ana = ("u1", "Ana Ruiz");
-    let mine = vec![
-        request("req-1", "approve_message", Some(4), ana, true, json!({ "draft": "Hello team", "destination": "Basecamp" })),
-        request("req-2", "decide", Some(3), ana, true, json!({ "question": "Which one?", "options": [{ "label": "A", "consequence": "fast" }] })),
-        request("req-3", "test", Some(2), ana, true, json!({ "url": "https://staging.example.com", "steps": ["Sign in"], "expected": "07:30" })),
-        request("req-4", "test", Some(1), ana, true, json!({ "url": "https://staging.example.com", "steps": ["Sign in"], "expected": "07:30" })),
-        request("req-5", "test", None, ana, true, json!({ "url": "https://staging.example.com", "steps": ["Sign in"], "expected": "07:30" })),
-    ];
+    let mine = follow_ups(pending());
     let mut team = mine.clone();
     team.push(request("req-6", "decide", Some(4), ("u2", "Luis"), false, json!({ "question": "Which?", "options": [{ "label": "A", "consequence": "fast" }] })));
 
@@ -279,8 +487,11 @@ async fn run() {
         Mock::given(method("GET")).and(path_regex("^/api/v1/task-lists/[^/]+/statuses$")).respond_with(ok(json!([column]))),
         list("team", "open").respond_with(ok(Value::Array(team))),
         list("mine", "open").respond_with(ok(Value::Array(mine))),
-        list("mine", "closed").respond_with(ok(json!([]))),
-        list("team", "closed").respond_with(ok(json!([]))),
+        list("mine", "closed").respond_with(ok(json!([by_chat(), retired(), withdrawn()]))),
+        list("team", "closed").respond_with(ok(json!([by_chat(), retired(), withdrawn()]))),
+        list("mine", "withdrawn").respond_with(ok(json!([retired(), withdrawn()]))),
+        list("team", "withdrawn").respond_with(ok(json!([retired(), withdrawn()]))),
+        get("/api/v1/requests/req-h6rd3v").respond_with(ok(withdrawn())),
         get("/api/v1/chat/following").respond_with(ok(json!([]))),
         get("/api/v1/chat/latest").respond_with(ok(json!([]))),
         get("/api/v1/chat/unread").respond_with(ok(json!([]))),

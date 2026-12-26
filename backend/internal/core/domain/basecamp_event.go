@@ -59,6 +59,12 @@ type BasecampThread struct {
 	// aplicó; uno más viejo que llega tarde no lo mueve.
 	Closed   bool `gorm:"not null;default:false"`
 	ClosedAt *time.Time
+	// LastTouched*: the last thing written or rewritten on the thread, by
+	// anyone, also who expects no reply. What takes a «Source-checked» away
+	// (command-and-control-779).
+	LastTouchedAt      *time.Time
+	LastTouchedName    string `gorm:"type:varchar(200)"`
+	LastTouchedExcerpt string `gorm:"type:text"`
 }
 
 // Waiting: el hilo está en «por contestar».
@@ -94,6 +100,8 @@ type BasecampThreadWrite struct {
 	// Closed: el to-do se cerró (true) o se reabrió (false) a la hora At;
 	// nil, el evento no dice nada de eso.
 	Closed *bool
+	// Touched: text of the thread was written or rewritten.
+	Touched bool
 }
 
 // Apply: el hilo después de este evento. Lo de Basecamp llega fuera de orden,
@@ -116,6 +124,10 @@ func (t *BasecampThread) Apply(w BasecampThreadWrite) {
 	if w.Closed != nil && (t.ClosedAt == nil || !w.At.Before(*t.ClosedAt)) {
 		at := w.At
 		t.Closed, t.ClosedAt = *w.Closed, &at
+	}
+	if w.Touched && (t.LastTouchedAt == nil || !w.At.Before(*t.LastTouchedAt)) {
+		at := w.At
+		t.LastTouchedAt, t.LastTouchedName, t.LastTouchedExcerpt = &at, w.AuthorName, w.Excerpt
 	}
 	if !w.Said || (t.LastEventAt != nil && w.At.Before(*t.LastEventAt)) {
 		return

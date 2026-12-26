@@ -299,6 +299,10 @@
   "provisioning-request-expired": "La petición caducó: hay que ensayar y pedir otra vez.",
   "grant-mismatch": "La autorización no casa con lo que se quiere correr: hay que pedirla otra vez.",
   "in-person-only": "Esto lo decide una persona en la app, no un token.",
+  "no-linked-pc": "No hay un equipo enlazado en Mi PC",
+  "request-decline-unsupported": "No se mandó: este servidor todavía no sabe guardar «no lo voy a correr». Tu motivo sigue escrito.",
+  "source-check-stale": "Llegó algo nuevo después de comprobar las fuentes: hay que revisarlo otra vez.",
+  "request-not-retired": "Sólo se vuelve a abrir lo que cac retiró solo.",
   "request-kind": "Ese tipo de pedido no existe.",
   "request-invalid": "Al pedido o a la respuesta le falta algo de su tipo.",
   "request-not-yours": "Este pedido es para otra persona: sólo ella lo contesta.",
@@ -421,5 +425,15 @@
   "passkey-not-found": "Esa passkey ya no existe.",
   "passkey-error": "Falló el pedido de la passkey.",
   "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey.",
-  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo."
+  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo.",
+  "request-ask-person": "Las preguntas se hacen desde la app.",
+  "request-sources-missing": "A una pregunta para un cliente le faltan las fuentes consultadas.",
+  "request-source-invalid": "Una fuente o la comprobación está incompleta.",
+  "source-check-own": "La sesión que escribió el pedido no comprueba sus propias fuentes.",
+  "request-duplicate": "Ya hay un pedido abierto para esta tarea y este destino.",
+  "request-destination-not-read": "Falta decir qué se leyó antes de pedir.",
+  "request-action-missing": "Falta decir qué acción es.",
+  "request-withdraw-reason": "Ese motivo de retiro no existe.",
+  "request-answer-instead": "Si ya te contestaron, registra la respuesta en vez de retirar.",
+  "request-answer-invalid": "Esa respuesta no vale para este pedido."
 }

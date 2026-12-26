@@ -357,7 +357,9 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 	mountDocShareRoutes(r, shareH)
 	requestSvc := service.NewRequestService(
 		repository.NewRequestRepository(db), taskRepo, repository.NewDocRepository(db), hub, inbox)
-	mountRequestRoutes(r, handler.NewRequestHandler(requestSvc))
+	mountRequestRoutes(r, handler.NewRequestHandler(requestSvc).WithLinkedPC(service.NewLinkedPCService(
+		repository.NewLinkedPCRepository(db), service.NewAuthService(repository.NewAuthRepository(db)).WithHub(hub),
+		taskRepo, hub)))
 	mountAuthorityRoutes(r, handler.NewAuthorityHandler(requestSvc))
 	startRequestRelay(requestSvc)
 

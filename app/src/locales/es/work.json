@@ -315,7 +315,7 @@
     "emptyTrashBody": "Esto borra para siempre todo lo que hay dentro. No se puede deshacer.",
     "errDelete": "No se pudo borrar",
     "errRestore": "No se pudo recuperar",
-    "errLoadTrash": "No se pudo cargar la papelera.",
+    "errLoadTrash": "No se pudo cargar la papelera",
     "errTrash": "No se pudo tirar la página.",
     "errEmptyTrash": "No se pudo vaciar la papelera",
     "errMove": "No se pudo mover la página",
@@ -328,7 +328,6 @@
     "exportNeedsDesktopBody": "Una pestaña del navegador no puede escribir una carpeta en el disco.",
     "exportFailed": "Falló la exportación",
     "errSaveNote": "No se pudo guardar",
-    "errLoadTrash": "No se pudo cargar la papelera",
     "errSearch": "Falló la búsqueda",
     "couldNotLoadPage": "No se pudo cargar esta página.",
     "linkToPage": "Enlazar a una página (⌘K)",
@@ -978,6 +977,13 @@
     "from": "Lo tiene",
     "ready": "Ya está",
     "errAnswer": "No se pudo contestar",
+    "thread": {
+      "mine": "Hay un comentario tuyo en el hilo",
+      "theirs": "Hay un comentario de {{name}} en el hilo",
+      "note": "No contesta este pedido: confírmalo con los botones o por chat.",
+      "open": "Ver el comentario"
+    },
+    "declineUnsupported": "«No lo voy a correr» no está disponible: este servidor todavía no sabe guardarlo.",
     "outcome": {
       "approved": "Aprobado",
       "approvedEdited": "Aprobado con cambios",
@@ -989,7 +995,22 @@
       "withdrawn": "Retirado por el agente",
       "by": "{{name}} · {{when}}",
       "viaSession": "desde una sesión",
-      "published": "Ver dónde se publicó"
+      "viaChat": "registrado por chat, sesión {{session}}",
+      "published": "Ver dónde se publicó",
+      "declined": "No se va a correr: {{reason}}",
+      "withdrawnBecause": "Retirado por el agente: {{reason}}",
+      "withdrawReason": {
+        "agent_resolved": "lo resolvió el agente",
+        "already_done": "ya estaba hecho",
+        "plan_changed": "cambió el plan",
+        "replaced": "lo reemplazó otro pedido",
+        "badly_made": "estaba mal hecho",
+        "other": "otro motivo",
+        "task_done": "la tarea se terminó",
+        "already_published": "ese mensaje ya se publicó"
+      },
+      "retiredItself": "Se retiró solo: {{reason}}",
+      "alreadyDone": "Retirado: ya estaba hecho"
     },
     "class": {
       "1": "Actúa solo",
@@ -1040,7 +1061,78 @@
       "revert": "Para deshacer",
       "verified": "Comprobado",
       "copy": "Copiar"
-    }
+    },
+    "approvePublish": "Aprobar y publicar",
+    "decline": "No lo voy a correr",
+    "declineReason": "Por qué no lo vas a correr",
+    "sendDecline": "No correrlo por este motivo",
+    "outputOptional": "Pega aquí lo que salió (opcional)",
+    "recommendation": "Recomiendo",
+    "ifNo": "Si dices que no",
+    "draftTo": "Texto exacto · va a",
+    "checkedFold": "Lo comprobado y por qué te llega",
+    "summary": "Resumen",
+    "fromTask": {
+      "title": "De la tarea",
+      "where": "Dónde quedó",
+      "requirement": "Requisito",
+      "page": "Página",
+      "decision": "Decisión",
+      "pr": "PR",
+      "nothing": "Sin requisito, páginas, decisiones ni PR ligados."
+    },
+    "group": {
+      "start": "Para arrancar · {{title}}",
+      "startNote_one": "{{count}} pedido",
+      "startNote_other": "{{count}} pedidos, en el orden en que se pidieron",
+      "rest": "Lo demás",
+      "restNote": "lo urgente primero"
+    },
+    "reopen": "Volver a abrir",
+    "doubtTaskDone": "Quizá ya no hace falta: la tarea se terminó después de pedirlo.",
+    "doubtNote": "No se retira solo: decides tú.",
+    "ask": {
+      "button": "Preguntar",
+      "title": "Tu pregunta · no cuenta como respuesta",
+      "first": "Tu pregunta…",
+      "send": "Enviar",
+      "you": "Tú",
+      "session": "Sesión «{{name}}»",
+      "someSession": "Una sesión",
+      "error": "No se pudo preguntar",
+      "state": {
+        "pending": "tu computadora no está escuchando · se entrega cuando vuelva",
+        "choose": "hay varias sesiones · elige cuál contesta en Mi PC",
+        "offered": "entregada a «{{name}}» · esperando",
+        "taken": "tomada por «{{name}}»",
+        "orphaned": "«{{name}}» se cerró sin contestar"
+      },
+      "otherSession": "no es la sesión que hizo el pedido"
+    },
+    "seal": {
+      "chip": "✓ Source-checked",
+      "chipHint": "Fuentes revisadas",
+      "checked": "Fuentes revisadas · la respuesta no está",
+      "pending": "Sin sello: trae dónde se buscó, pero ninguna otra sesión lo comprobó todavía.",
+      "failed": "Sin sello: otra sesión lo comprobó y no pasó.",
+      "checkedBy": "Lo comprobó",
+      "checkLine": "Otra sesión · {{when}} · PASA sobre este texto exacto",
+      "failLine": "Otra sesión · {{when}} · FALLA",
+      "kind": {
+        "thread": "Hilo",
+        "hub": "Hub",
+        "cerebro": "Cerebro",
+        "cac": "cac"
+      },
+      "staleComment": "Llegó un comentario nuevo; hay que revisarlo otra vez",
+      "stalePage": "Cambió una página citada; hay que revisarlo otra vez",
+      "staleWho": "{{who}} · {{when}} en",
+      "staleWhen": "{{when}} en",
+      "staleBefore": "Comprobado a las {{when}}, antes de ese cambio. La sesión que lo redactó ya recibió el aviso.",
+      "staleHint": "«Aprobar» vuelve cuando otra sesión lo compruebe de nuevo. «Editar y aprobar» lo publicas tú, sin sello."
+    },
+    "noLongerNeeded": "Ya no hace falta",
+    "stillNeeded": "Sigue haciendo falta"
   },
   "goals": {
     "title": "Metas",

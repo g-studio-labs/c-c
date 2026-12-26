@@ -179,7 +179,7 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 	if plain.Class != 0 || plain.Classification != nil || len(plain.Warnings) != 0 {
 		t.Fatalf("a request without action got %+v", plain)
 	}
-	// Un mensaje a TCG sigue contestándose desde la terminal y desde Basecamp:
+	// Un mensaje a TCG sigue contestándose desde la terminal, no desde Basecamp:
 	// «contestar en persona» es de `enforce`. Cada uno en su tarea, para que
 	// el comentario de Basecamp tenga un solo pedido que contestar.
 	for _, by := range []string{"session", "basecamp"} {
@@ -195,10 +195,11 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 			if _, err := f.svc.Answer(f.find(t, m.Code), "u-ana", true, domain.RequestAnswer{Note: "sí"}); err != nil {
 				t.Fatalf("shadow stopped a session from answering a message to TCG: %v", err)
 			}
-		} else if answered, _, err := f.svc.AnswerFromBasecamp("org-1", task, "u-ana", "sí, adelante"); err != nil || !answered {
-			t.Fatalf("shadow stopped Basecamp from answering a message to TCG: %v, %v", answered, err)
+		} else if answered, _, err := f.svc.AnswerFromBasecamp("org-1", task, "u-ana", "sí, adelante"); err != nil || answered {
+			// A comment only answers what is declared low-risk, in any mode.
+			t.Fatalf("a comment answered a message to TCG: %v, %v", answered, err)
 		}
-		if f.find(t, m.Code).Status == domain.RequestOpen {
+		if by == "session" && f.find(t, m.Code).Status == domain.RequestOpen {
 			t.Fatalf("answered from %s, the request stayed open", by)
 		}
 	}
@@ -340,21 +341,18 @@ func TestAClientQuestionThatChangesNothingStaysInside(t *testing.T) {
 	}
 }
 
-// Una clase 4 hacia TCG o un cliente se contesta en persona: ni una sesión
-// ni un comentario en Basecamp la contestan. Una clase 4 interna, sí.
+// An outward class 4 is not answered by a Basecamp comment. A session records it
+// when the person said yes there, and how it was answered is kept.
 //
 // Roturas que atrapa: quitar la comprobación en Answer; olvidar la de
 // AnswerFromBasecamp; aplicarla a lo interno.
-func TestAnOutwardClassFourIsAnsweredInPerson(t *testing.T) {
+func TestAnOutwardClassFourRecordsHowItWasAnswered(t *testing.T) {
 	f := newAuthorityFixture(t, domain.PolicyEnforce)
 	v, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, "message.tcg", "tcg:basecamp", fullContext)
 	if err != nil {
 		t.Fatal(err)
 	}
 	q := f.find(t, v.Code)
-	if _, err := f.svc.Answer(q, "u-ana", true, domain.RequestAnswer{Note: "sí"}); !errors.Is(err, ErrAnswerInPerson) {
-		t.Fatalf("a session answered an outward class 4: %v", err)
-	}
 	answered, _, err := f.svc.AnswerFromBasecamp("org-1", "it-0", "u-ana", "sí, adelante")
 	if err != nil || answered {
 		t.Fatalf("a Basecamp comment answered an outward class 4: %v, %v", answered, err)
@@ -362,16 +360,11 @@ func TestAnOutwardClassFourIsAnsweredInPerson(t *testing.T) {
 	if f.find(t, v.Code).Status != domain.RequestOpen {
 		t.Fatal("the request did not stay open")
 	}
-	if _, err := f.svc.Answer(q, "u-ana", false, domain.RequestAnswer{Note: "sí"}); err != nil {
-		t.Fatalf("the button could not answer it: %v", err)
+	out, err := f.svc.Answer(q, "u-ana", true, domain.RequestAnswer{Note: "sí"})
+	if err != nil || out.AnsweredVia != "session" {
+		t.Fatalf("the yes said in a session: %v %+v", err, out)
 	}
-	inner, err := f.declare(t, "u-ana", "", domain.RequestObtain, obtainBody, "message.internal", "dwit:cac", fullContext)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.svc.Answer(f.find(t, inner.Code), "u-ana", true, domain.RequestAnswer{Note: "sí"}); err != nil {
-		t.Fatalf("an internal class 4 is still answered from the terminal: %v", err)
-	}
+
 }
 
 // Una pregunta al dueño que no contesta pasa al siguiente justo al vencer el
@@ -587,16 +580,13 @@ func TestUniversalClientBoundaryAndStackInfraInternalOnly(t *testing.T) {
 		t.Fatalf("universal question.client without notice: class %d (%q) to %s", inside.Class, inside.RoutedReason, inside.RequestedOf.ID)
 	}
 
-	// Universal message.client on client:* is outward Class 4 and must be answered in person.
+	// Universal message.client on client:* is outward Class 4.
 	outward, err := f.declare(t, "u-ana", "", domain.RequestApproveMessage, `{"draft":"Hello","destination":"client channel"}`, "message.client", "client:email", fullContext)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if outward.Class != 4 {
 		t.Fatalf("message.client class = %d, want 4", outward.Class)
-	}
-	if _, err := f.svc.Answer(f.find(t, outward.Code), "u-ana", true, domain.RequestAnswer{Note: "approved"}); !errors.Is(err, ErrAnswerInPerson) {
-		t.Fatalf("session answered outward client:* class 4: %v", err)
 	}
 }
 

@@ -497,6 +497,7 @@ func (s *LinkedPCService) Next(pc *domain.LinkedPC, sessionID, key string) (*dom
 
 // Take es el acuse: a partir de aquí el mensaje es suyo y de nadie más.
 func (s *LinkedPCService) Take(pc *domain.LinkedPC, sessionID, key, messageID string) error {
+	var asked domain.PCMessage
 	err := s.repo.Locked(pc.ID, func(tx *repository.LinkedPCRepository, pc *domain.LinkedPC) error {
 		if _, err := s.session(tx, pc.ID, sessionID, key); err != nil {
 			return err
@@ -513,10 +514,12 @@ func (s *LinkedPCService) Take(pc *domain.LinkedPC, sessionID, key, messageID st
 		}
 		now := s.now()
 		m.TakenAt = &now
+		asked = *m
 		return tx.Save(m)
 	})
 	if err == nil {
 		s.announce(pc.UserID, pc.ID)
+		s.announceQuestion(&asked)
 	}
 	return err
 }
@@ -527,6 +530,7 @@ func (s *LinkedPCService) Reply(pc *domain.LinkedPC, sessionID, key string, req 
 	if body == "" {
 		return nil, ErrPCEmpty
 	}
+	var asked domain.PCMessage
 	var view domain.PCMessageView
 	err := s.repo.Locked(pc.ID, func(tx *repository.LinkedPCRepository, pc *domain.LinkedPC) error {
 		x, err := s.session(tx, pc.ID, sessionID, key)
@@ -546,6 +550,7 @@ func (s *LinkedPCService) Reply(pc *domain.LinkedPC, sessionID, key string, req 
 				m.TakenAt = &now
 			}
 			m.AnsweredAt = &now
+			asked = *m
 			if err := tx.Save(m); err != nil {
 				return err
 			}
@@ -562,6 +567,7 @@ func (s *LinkedPCService) Reply(pc *domain.LinkedPC, sessionID, key string, req 
 	if err != nil {
 		return nil, err
 	}
+	s.announceQuestion(&asked)
 	s.announce(pc.UserID, pc.ID)
 	return &view, nil
 }

@@ -15,6 +15,7 @@ import { openExternal } from "@/lib/platform";
 import { buildAnswer, KIND_LABEL, type AgentRequest, type AnswerDraft } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
+import { useAuthStore } from "@/store/auth.store";
 import type { APIResponse } from "@/types/auth";
 
 /**
@@ -58,6 +59,7 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
         {t("work:requests.waitsOn", { name: r.requestedOf.name })}
       </p>
       <KindBody request={r} />
+      {r.status === "open" && r.threadComment && <ThreadComment request={r} />}
       {r.status === "open" ? (
         r.canAnswer ? (
           <AnswerControls request={r} />
@@ -68,6 +70,29 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
         <Outcome request={r} />
       )}
     </article>
+  );
+}
+
+/** The person wrote on the thread; that answers nothing, so the buttons stay. */
+function ThreadComment({ request: r }: { request: AgentRequest }) {
+  const { t } = useT();
+  const myId = useAuthStore((s) => s.session?.id);
+  const comment = r.threadComment!;
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-dashed p-3">
+      <span className="font-medium">
+        {r.requestedOf.id === myId
+          ? t("work:requests.thread.mine")
+          : t("work:requests.thread.theirs", { name: r.requestedOf.name })}
+      </span>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.excerpt}</p>
+      <p className="text-xs text-muted-foreground">{t("work:requests.thread.note")}</p>
+      {comment.url && (
+        <button type="button" className="self-start text-xs text-primary hover:underline" onClick={() => void openExternal(comment.url!)}>
+          {t("work:requests.thread.open")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -406,8 +431,30 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
 function Outcome({ request: r }: { request: AgentRequest }) {
   const { t } = useT();
   const a = r.answer;
+  const reopen = useAgentRequestsStore((s) => s.reopen);
+  const myId = useAuthStore((s) => s.session?.id);
+  const [busy, setBusy] = useState(false);
+  // cac withdrew it on its own, on a fact: only that can be brought back.
+  const retired =
+    r.status !== "withdrawn" ? null
+    : r.withdrawReason === "task_done" ? t("work:requests.outcome.withdrawReason.task_done")
+    : r.withdrawReason === "already_published" ? t("work:requests.outcome.withdrawReason.already_published")
+    : null;
+  const bringBack = async () => {
+    setBusy(true);
+    try {
+      await reopen(r.code);
+    } catch {
+      toast.error(t("work:requests.errAnswer"));
+    } finally {
+      setBusy(false);
+    }
+  };
   let line: string;
-  if (r.status === "withdrawn") line = t("work:requests.outcome.withdrawn");
+  if (retired) line = t("work:requests.outcome.retiredItself", { reason: retired });
+  else if (r.status === "withdrawn")
+    line = t(r.withdrawReason === "already_done" ? "work:requests.outcome.alreadyDone" : "work:requests.outcome.withdrawn");
+  else if (a?.declined) line = t("work:requests.outcome.declined", { reason: a.reason ?? "" });
   else if (r.kind === "approve_message")
     line = a?.approved
       ? t(a.edited ? "work:requests.outcome.approvedEdited" : "work:requests.outcome.approved")
@@ -420,13 +467,21 @@ function Outcome({ request: r }: { request: AgentRequest }) {
   return (
     <div className="flex flex-col gap-1 rounded-md bg-muted p-3">
       <span className="font-medium">{line}</span>
-      {a?.note && r.kind !== "test" && <span className="whitespace-pre-wrap">{a.note}</span>}
+      {retired && r.requestedOf.id === myId && (
+        <Button variant="outline" size="sm" className="self-start" disabled={busy} onClick={() => void bringBack()}>
+          {t("work:requests.reopen")}
+        </Button>
+      )}
+      {a?.note && !a.declined && r.kind !== "test" && <span className="whitespace-pre-wrap">{a.note}</span>}
       {a?.output && <pre className="overflow-x-auto whitespace-pre-wrap text-xs">{a.output}</pre>}
       {a?.finalText && a.edited && <pre className="whitespace-pre-wrap font-sans text-xs">{a.finalText}</pre>}
       {r.answeredBy && (
         <span className="text-xs text-muted-foreground">
           {t("work:requests.outcome.by", { name: r.answeredBy.name, when: desde(r.answeredAt) })}
-          {r.answeredVia === "session" && ` · ${t("work:requests.outcome.viaSession")}`}
+          {r.answeredVia === "session" &&
+            ` · ${r.answeredSession
+              ? t("work:requests.outcome.viaChat", { session: r.answeredSession.slice(0, 8) })
+              : t("work:requests.outcome.viaSession")}`}
         </span>
       )}
       {r.publishedUrl && (

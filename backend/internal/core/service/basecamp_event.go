@@ -111,7 +111,7 @@ func (s *BasecampService) trackThread(proj *domain.BasecampProject, ev domain.Ba
 		return nil
 	}
 	typ := ev.Recording.Type
-	if ev.Kind == domain.BasecampCommentCreated && ev.Recording.Parent != nil {
+	if (ev.Kind == domain.BasecampCommentCreated || ev.Kind == domain.BasecampCommentEdited) && ev.Recording.Parent != nil {
 		typ = ev.Recording.Parent.Type
 	}
 	at := ev.CreatedAt
@@ -126,6 +126,7 @@ func (s *BasecampService) trackThread(proj *domain.BasecampProject, ev domain.Ba
 		AuthorUserID: author.userID(), AuthorPersonID: author.wire.ID, AuthorMatched: author.matched,
 		NoReply: author.person != nil && author.person.NoReplyExpected,
 		Excerpt: domain.BasecampPlainText(ev.Recording.Content, basecampExcerpt)}
+	w.Touched = said || ev.Kind == domain.BasecampMessageEdited || ev.Kind == domain.BasecampCommentEdited
 	switch ev.Kind {
 	case domain.BasecampTodoCompleted, domain.BasecampTodoUncompleted:
 		closed := ev.Kind == domain.BasecampTodoCompleted
@@ -135,6 +136,9 @@ func (s *BasecampService) trackThread(proj *domain.BasecampProject, ev domain.Ba
 	if err != nil {
 		lg.Warn(fmt.Sprintf("basecamp: updating thread %d of org %s: %v", targetID, proj.OrgID, err))
 		return nil
+	}
+	if w.Touched && s.requests != nil {
+		s.requests.ThreadChanged(proj.OrgID, targetID)
 	}
 	return thread
 }

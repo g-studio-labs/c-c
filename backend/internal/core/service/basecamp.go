@@ -833,6 +833,11 @@ func (s *BasecampService) HandleWebhook(secret string, body []byte) error {
 		// Nada que reintentar: un cuerpo así no mejora.
 		return nil
 	}
+	// A rewritten message only moves its thread: it is not news to anybody.
+	if (ev.Kind == domain.BasecampMessageEdited || ev.Kind == domain.BasecampCommentEdited) && ev.Recording.Bucket.ID == proj.ProjectID {
+		s.trackThread(proj, ev, s.authorOf(proj.OrgID, ev.Creator, nil))
+		return nil
+	}
 	switch {
 	case ev.Kind == domain.BasecampCommentCreated, ev.Kind == domain.BasecampMessageCreated,
 		ev.Kind == domain.BasecampTodoCompleted, ev.Kind == domain.BasecampTodoUncompleted,

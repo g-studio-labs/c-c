@@ -100,6 +100,21 @@ type Request struct {
 	RoutedAt     *time.Time `json:"-"`
 	// Misrouted: la marca «no debió llegarme» (fase 3).
 	Misrouted []byte `gorm:"type:jsonb" json:"-"`
+	// command-and-control-779.
+	WithdrawReason string `gorm:"type:varchar(40)" json:"-"`
+	WithdrawNote   string `gorm:"type:text" json:"-"`
+	// CreatorSession: the agent session that asked, where a question goes back to.
+	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
+	// TextSessions: every session that rewrote the text; none of them checks it.
+	TextSessions []byte `gorm:"type:jsonb" json:"-"`
+	// AnsweredSession: which session recorded an answer said in chat.
+	AnsweredSession string `gorm:"type:varchar(80)" json:"-"`
+	// ThreadComment: the person wrote on the thread and that did not answer it.
+	ThreadComment []byte `gorm:"type:jsonb" json:"-"`
+	// KeepOpen: the person brought it back; no fact retires it again.
+	KeepOpen    bool   `gorm:"not null;default:false" json:"-"`
+	Sources     []byte `gorm:"type:jsonb" json:"-"`
+	SourceCheck []byte `gorm:"type:jsonb" json:"-"`
 }
 
 func (Request) TableName() string { return "requests" }
@@ -410,7 +425,25 @@ type RequestAnswer struct {
 	Option string `json:"option,omitempty"`
 	// run: lo que salió, pegado (con pasos a mano, sólo la nota).
 	Output string `json:"output,omitempty"`
-	Note   string `json:"note,omitempty"`
+	// Declined: the person will not run it; Reason says why.
+	Declined bool   `json:"declined,omitempty"`
+	Note     string `json:"note,omitempty"`
+	// Session: which session records what was said in chat. Not part of the
+	// stored answer.
+	Session string `json:"session,omitempty"`
+}
+
+// ThreadComment: what the person wrote on the Basecamp thread of a request that
+// a comment does not answer.
+type ThreadComment struct {
+	Excerpt string    `json:"excerpt"`
+	URL     string    `json:"url,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+type DeclineRequest struct {
+	Reason  string `json:"reason"  validate:"required,max=2000"`
+	Session string `json:"session" validate:"max=80"`
 }
 
 var ErrRequestAnswer = errors.New("request-answer-invalid")
@@ -471,6 +504,18 @@ func (a RequestAnswer) Normalize(kind RequestKind, body RequestBody) (RequestAns
 		}
 		return a, answerErr("option must be one of: " + strings.Join(labels, ", "))
 	case RequestRun:
+		if a.Declined {
+			reason := t(a.Reason)
+			if reason == "" {
+				reason = note
+			}
+			if reason == "" {
+				return a, answerErr("«I will not run it» needs its reason")
+			}
+			// Note repeats it for older clients and a rolled-back server, which
+			// do not know `declined` and would show a bare «done».
+			return RequestAnswer{Declined: true, Reason: reason, Note: "NOT RUN: " + reason}, nil
+		}
 		return RequestAnswer{Output: strings.TrimRight(a.Output, " \n\t"), Note: note}, nil
 	case RequestObtain:
 		return RequestAnswer{Note: note}, nil
@@ -494,6 +539,10 @@ type CreateRequestRequest struct {
 	Surface  string          `json:"surface" validate:"max=120"`
 	MinClass int             `json:"minClass"`
 	Context  *RequestContext `json:"context"`
+	// Rules: RequestRules from a client that knows the gates.
+	Rules   int             `json:"rules"`
+	Session string          `json:"session" validate:"max=80"`
+	Sources []RequestSource `json:"sources"`
 }
 
 // UpdateRequestRequest rehace un pedido abierto; lo que no se manda se queda.
@@ -506,6 +555,9 @@ type UpdateRequestRequest struct {
 	Surface     *string         `json:"surface" validate:"omitempty,max=120"`
 	MinClass    *int            `json:"minClass"`
 	Context     *RequestContext `json:"context"`
+	Session string `json:"session" validate:"max=80"`
+	// Sources replaces the list; nil leaves it.
+	Sources []RequestSource `json:"sources"`
 }
 
 type PublishedRequest struct {
@@ -597,6 +649,24 @@ type RequestView struct {
 	Published   string         `json:"publishedUrl,omitempty"`
 	PublishedAt *time.Time     `json:"publishedAt,omitempty"`
 	WithdrawnAt *time.Time     `json:"withdrawnAt,omitempty"`
+	// Why it was withdrawn; empty for requests withdrawn without saying.
+	WithdrawReason string `json:"withdrawReason,omitempty"`
+	WithdrawNote   string `json:"withdrawNote,omitempty"`
+	// Only while open: what the task says, which group this goes in and the
+	// deliverable that groups the start-up ones.
+	TaskContext *RequestTaskContext `json:"taskContext,omitempty"`
+	Stage       string              `json:"stage,omitempty"`
+	Deliverable *RequestTaskRef     `json:"deliverable,omitempty"`
+	// Questions asked from the card, oldest first. Only its recipient sees them.
+	Questions []RequestQuestion `json:"questions,omitempty"`
+	Seal      *RequestSeal      `json:"seal,omitempty"`
+	// Doubt: a hint that it may no longer be needed; it stays open.
+	Doubt string `json:"doubt,omitempty"`
+	// CanDecline: this server stores «I will not run it». A client that does not
+	// see it must not send it: an older server saves it as done.
+	CanDecline      bool           `json:"canDecline,omitempty"`
+	AnsweredSession string         `json:"answeredSession,omitempty"`
+	ThreadComment   *ThreadComment `json:"threadComment,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

@@ -28,7 +28,8 @@ func (r *RequestRepository) Create(q *domain.Request) error {
 	var err error
 	for range 5 {
 		q.Code = domain.NewRequestCode()
-		if err = r.db.Create(q).Error; err == nil {
+		// Its own savepoint: a code collision must not spoil an outer transaction.
+		if err = r.db.Transaction(func(tx *gorm.DB) error { return tx.Create(q).Error }); err == nil {
 			return nil
 		}
 		if !strings.Contains(err.Error(), "duplicate key") || !strings.Contains(err.Error(), "code") {
@@ -380,4 +381,90 @@ func (r *RequestRepository) IsMember(orgID, userID string) bool {
 	var n int64
 	r.db.Table("org_memberships").Where("org_id = ? AND user_id = ?", orgID, userID).Count(&n)
 	return n > 0
+}
+
+// HasDoneSubtask: something of the deliverable is already finished.
+func (r *RequestRepository) HasDoneSubtask(taskID string) bool {
+	var n int64
+	r.db.Model(&domain.Task{}).Where("parent_id = ? AND status = ?", taskID, domain.ReportResolved).Count(&n)
+	return n > 0
+}
+
+// Questions: what was asked from a request's card, the replies, and which
+// sessions of those computers are alive.
+func (r *RequestRepository) Questions(requestID string, liveSince time.Time) (msgs, replies []domain.PCMessage, live []domain.PCSession, err error) {
+	if err = r.db.Where("request_id = ? AND from_pc = ?", requestID, false).Order("created_at ASC").Find(&msgs).Error; err != nil || len(msgs) == 0 {
+		return
+	}
+	ids, pcs := make([]string, len(msgs)), make([]string, len(msgs))
+	for i, m := range msgs {
+		ids[i], pcs[i] = m.ID, m.PCID
+	}
+	if err = r.db.Where("reply_to_id IN ? AND from_pc = ?", ids, true).Order("created_at ASC").Find(&replies).Error; err != nil {
+		return
+	}
+	err = r.db.Where("pc_id IN ? AND last_seen_at > ?", pcs, liveSince).Find(&live).Error
+	return
+}
+
+// TouchedThreads: of these recordings, the ones written on after `since`.
+func (r *RequestRepository) TouchedThreads(orgID string, recordings []int64, since time.Time) []domain.BasecampThread {
+	var out []domain.BasecampThread
+	if len(recordings) > 0 {
+		r.db.Where("org_id = ? AND recording_id IN ? AND last_touched_at > ?", orgID, recordings, since).
+			Order("last_touched_at DESC").Find(&out)
+	}
+	return out
+}
+
+func (r *RequestRepository) PagesUpdatedSince(orgID string, ids []string, since time.Time) []domain.DocPage {
+	var out []domain.DocPage
+	if len(ids) > 0 {
+		r.db.Select("id", "title", "updated_at").Where("org_id = ? AND id IN ? AND updated_at > ?", orgID, ids, since).Find(&out)
+	}
+	return out
+}
+
+func (r *RequestRepository) SetSourceCheck(id string, raw []byte) error {
+	return r.db.Model(&domain.Request{}).Where("id = ?", id).Update("source_check", raw).Error
+}
+
+// CheckedUnpublished: requests with a check whose message has not been sent.
+func (r *RequestRepository) CheckedUnpublished(orgID string) ([]domain.Request, error) {
+	var out []domain.Request
+	err := r.db.Where("org_id = ? AND source_check IS NOT NULL AND status <> ? AND COALESCE(published_url, '') = ''",
+		orgID, domain.RequestWithdrawn).Find(&out).Error
+	return out, err
+}
+
+// RetireCandidates: the open requests and the published messages.
+func (r *RequestRepository) RetireCandidates(orgIDs []string) (open, published []domain.Request, err error) {
+	if err = r.db.Where("org_id IN ? AND status = ?", orgIDs, domain.RequestOpen).Find(&open).Error; err != nil || len(open) == 0 {
+		return
+	}
+	err = r.db.Where("org_id IN ? AND kind = ? AND COALESCE(published_url, '') <> ''", orgIDs, domain.RequestApproveMessage).
+		Find(&published).Error
+	return
+}
+
+// Reopen undoes a withdrawal made by the server.
+func (r *RequestRepository) Reopen(id string) error {
+	res := r.db.Model(&domain.Request{}).
+		Where("id = ? AND status = ? AND withdraw_reason IN ?", id, domain.RequestWithdrawn,
+			[]string{domain.WithdrawTaskDone, domain.WithdrawAlreadyPublished}).
+		Updates(map[string]any{"status": domain.RequestOpen, "withdrawn_at": nil, "withdraw_reason": "", "keep_open": true})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return domain.ErrNotRetired
+	}
+	return res.Error
+}
+
+// OneAtATime runs fn alone among those of the same key, inside one transaction.
+func (r *RequestRepository) OneAtATime(key string, fn func(*RequestRepository) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 779))", key).Error; err != nil {
+			return err
+		}
+		return fn(&RequestRepository{db: tx})
+	})
 }

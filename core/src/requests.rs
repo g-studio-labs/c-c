@@ -185,6 +185,9 @@ pub struct RequestAnswer {
     pub option: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output: String,
+    /// A `run` the person will not run; `reason` says why.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub declined: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub note: String,
 }
@@ -209,12 +212,24 @@ pub struct RequestContext {
     pub if_no: String,
     pub why_not_agent: String,
     pub links: Vec<String>,
+    /// The ask in one line and what the agent would do. Older requests have neither.
+    pub question: String,
+    pub recommendation: String,
 }
 
 impl RequestContext {
     pub fn is_empty(&self) -> bool {
-        self.why.is_empty() && self.checked.is_empty() && self.if_yes.is_empty() && self.if_no.is_empty() && self.why_not_agent.is_empty() && self.links.is_empty()
+        self.why.is_empty() && self.checked.is_empty() && self.if_yes.is_empty() && self.if_no.is_empty() && self.why_not_agent.is_empty() && self.links.is_empty() && self.question.is_empty() && self.recommendation.is_empty()
     }
+}
+
+/// Where the card's one-line question came from: what was not used is still
+/// shown further down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuestionSource {
+    Context,
+    Body,
+    Summary,
 }
 
 /// La marca «no debió llegarme» de un pedido.
@@ -359,6 +374,116 @@ pub struct ActionRecord {
     pub created_at: String,
 }
 
+/// Something of the task's that the card names, with where it opens when it has a place to.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestContextLink {
+    pub title: String,
+    pub url: String,
+}
+
+/// What the server reads from the request's task, only while it is open
+/// (command-and-control-779).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestTaskContext {
+    /// `where` on the wire: where the task stands, from its handoff.
+    pub where_: String,
+    pub where_at: Option<String>,
+    pub requirements: Vec<RequestContextLink>,
+    pub pages: Vec<RequestContextLink>,
+    pub decisions: Vec<RequestContextLink>,
+    pub prs: Vec<RequestContextLink>,
+}
+
+impl RequestTaskContext {
+    /// Requirements, pages, decisions or PRs: the handoff alone links nothing.
+    pub fn has_links(&self) -> bool {
+        !(self.requirements.is_empty() && self.pages.is_empty() && self.decisions.is_empty() && self.prs.is_empty())
+    }
+}
+
+/// A question asked from the card and what came back. It never answers the request.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestQuestion {
+    pub id: String,
+    pub text: String,
+    pub asked_at: String,
+    /// The linked computer's message state: pending, choose, offered, taken, answered, orphaned.
+    pub state: String,
+    pub session_name: String,
+    /// The session that got it is the one that made the request.
+    pub by_creator: bool,
+    pub reply: Option<RequestReply>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestReply {
+    pub text: String,
+    pub session_name: String,
+    pub at: String,
+}
+
+/// Where the agent searched before asking.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestSource {
+    /// thread, hub, cerebro or cac.
+    pub kind: String,
+    pub name: String,
+    pub url: String,
+    pub date: String,
+    pub found: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct SourceCheck {
+    pub verdict: String,
+    pub what: String,
+    pub at: String,
+}
+
+/// What arrived after the check: a comment or a page.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestChange {
+    pub kind: String,
+    pub who: String,
+    pub title: String,
+    pub url: String,
+    pub excerpt: String,
+    pub at: String,
+}
+
+/// «Source-checked»: computed by the server, never stored as a mark.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestSeal {
+    /// pending, checked, failed or stale.
+    pub state: String,
+    pub sources: Vec<RequestSource>,
+    pub check: Option<SourceCheck>,
+    pub change: Option<RequestChange>,
+}
+
+pub const SEAL_CHECKED: &str = "checked";
+pub const SEAL_FAILED: &str = "failed";
+pub const SEAL_STALE: &str = "stale";
+
+/// The group of the inbox a request waits in before anything of its deliverable is built.
+pub const STAGE_START: &str = "start";
+
 /// La tarea de la que cuelga.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -376,6 +501,17 @@ pub struct RequestTask {
 pub struct RequestFiles {
     pub version: i64,
     pub files: Vec<RequestFile>,
+}
+
+/// What the person wrote on the Basecamp thread that does not answer the request
+/// (`domain.ThreadComment`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestThreadComment {
+    pub excerpt: String,
+    pub url: String,
+    pub at: String,
 }
 
 /// Un pedido tal como lo leen las apps (`domain.RequestView`).
@@ -417,6 +553,22 @@ pub struct AgentRequest {
     pub context: Option<RequestContext>,
     pub routed_reason: String,
     pub misrouted: Option<RequestMisrouted>,
+    /// Only while open (command-and-control-779).
+    pub task_context: Option<RequestTaskContext>,
+    pub stage: String,
+    pub deliverable: Option<RequestTask>,
+    /// Why it was withdrawn; empty for requests withdrawn without saying.
+    pub withdraw_reason: String,
+    pub withdraw_note: String,
+    pub questions: Vec<RequestQuestion>,
+    pub seal: Option<RequestSeal>,
+    /// `task_done`: maybe no longer needed; it stays answerable.
+    pub doubt: String,
+    /// The server stores «I will not run it»; an older one does not send this.
+    pub can_decline: bool,
+    pub thread_comment: Option<RequestThreadComment>,
+    /// Which session recorded an answer said in chat.
+    pub answered_session: String,
 }
 
 /// Las clases de acción: 1 actúa solo, 2 actúa y avisa, 3 pregunta al dueño
@@ -451,6 +603,50 @@ impl AgentRequest {
     /// pudiendo), así que sólo sale con el mapa mandando.
     pub fn answers_in_person(&self, mode: PolicyMode) -> bool {
         mode == PolicyMode::Enforce && self.effective_class() == CLASS_HUMAN && (self.surface.starts_with("tcg:") || self.surface.starts_with("client:"))
+    }
+
+    /// The deliverable whose start-up group this goes in, if it is in one.
+    pub fn starting(&self) -> Option<&RequestTask> {
+        self.deliverable.as_ref().filter(|_| self.status == RequestStatus::Open && self.stage == STAGE_START)
+    }
+
+    fn context_text(&self, pick: impl Fn(&RequestContext) -> &str) -> Option<&str> {
+        self.context.as_ref().map(|context| pick(context).trim()).filter(|text| !text.is_empty())
+    }
+
+    /// The ask in one line, and where it was taken from.
+    pub fn question(&self) -> (&str, QuestionSource) {
+        if let Some(question) = self.context_text(|context| &context.question) {
+            (question, QuestionSource::Context)
+        } else if !self.body.question.trim().is_empty() {
+            (&self.body.question, QuestionSource::Body)
+        } else {
+            (&self.summary, QuestionSource::Summary)
+        }
+    }
+
+    /// What the agent would do. In a decision the recommended option says it
+    /// when the request does not.
+    pub fn recommendation(&self) -> Option<&str> {
+        self.context_text(|context| &context.recommendation)
+            .or_else(|| (self.kind == RequestKind::Decide).then(|| self.body.options.iter().find(|option| option.recommended).map(|option| option.label.as_str())).flatten())
+    }
+
+    /// «If you say no» is only for what a yes would set in motion: approving
+    /// and running. A decision says each consequence in its option.
+    pub fn if_no(&self) -> Option<&str> {
+        matches!(self.kind, RequestKind::ApproveMessage | RequestKind::Run).then(|| self.context_text(|context| &context.if_no)).flatten()
+    }
+
+    /// Something arrived after the sources were checked: approving the text as
+    /// it is gets refused.
+    pub fn seal_stale(&self) -> bool {
+        self.seal.as_ref().is_some_and(|seal| seal.state == SEAL_STALE)
+    }
+
+    /// What cac withdrew on its own can be brought back.
+    pub fn can_reopen(&self) -> bool {
+        self.status == RequestStatus::Withdrawn && matches!(self.withdraw_reason.as_str(), "task_done" | "already_published")
     }
 
     /// «command-and-control-12 · Título», o sólo el título.
@@ -695,6 +891,8 @@ pub enum AnswerDraft {
     Fails { note: String, screenshot_url: String },
     Choose { option: String, note: String },
     Done { note: String, output: String },
+    /// «I will not run it»: the reason is required.
+    Decline { reason: String },
 }
 
 /// Lo que se manda al contestar, o `None` si falta lo que el tipo exige:
@@ -736,6 +934,13 @@ pub fn build_answer(draft: &AnswerDraft) -> Option<RequestAnswer> {
         AnswerDraft::Choose { option, note } => RequestAnswer { option: option.clone(), note: trim(note), ..base },
         // La salida se pega como salió: sólo sobra el final en blanco.
         AnswerDraft::Done { note, output } => RequestAnswer { output: output.trim_end().to_string(), note: trim(note), ..base },
+        AnswerDraft::Decline { reason } => {
+            let reason = trim(reason);
+            if reason.is_empty() {
+                return None;
+            }
+            RequestAnswer { declined: true, reason, ..base }
+        }
     })
 }
 
@@ -743,7 +948,19 @@ pub fn build_answer(draft: &AnswerDraft) -> Option<RequestAnswer> {
 pub fn request_outcome(request: &AgentRequest, locale: Locale) -> String {
     let answer = request.answer.clone().unwrap_or_default();
     if request.status == RequestStatus::Withdrawn {
-        return text(locale, "work:requests.outcome.withdrawn");
+        let reason = match request.withdraw_reason.as_str() {
+            "" => return text(locale, "work:requests.outcome.withdrawn"),
+            // The person can give this one too, from the doubt mark.
+            "already_done" => return text(locale, "work:requests.outcome.alreadyDone"),
+            own @ ("task_done" | "already_published") => {
+                let reason = text(locale, &format!("work:requests.outcome.withdrawReason.{own}"));
+                return text_with(locale, "work:requests.outcome.retiredItself", &[("reason", &reason)]);
+            }
+            known @ ("agent_resolved" | "plan_changed" | "replaced" | "badly_made") => known,
+            _ => "other",
+        };
+        let reason = text(locale, &format!("work:requests.outcome.withdrawReason.{reason}"));
+        return text_with(locale, "work:requests.outcome.withdrawnBecause", &[("reason", &reason)]);
     }
     match request.kind {
         RequestKind::ApproveMessage if answer.approved == Some(true) => {
@@ -753,8 +970,29 @@ pub fn request_outcome(request: &AgentRequest, locale: Locale) -> String {
         RequestKind::Test if answer.works == Some(true) => text(locale, "work:requests.outcome.works"),
         RequestKind::Test => text_with(locale, "work:requests.outcome.fails", &[("note", &answer.note)]),
         RequestKind::Decide => text_with(locale, "work:requests.outcome.chose", &[("option", &answer.option)]),
+        RequestKind::Run if answer.declined => text_with(locale, "work:requests.outcome.declined", &[("reason", &answer.reason)]),
         _ => text(locale, "work:requests.outcome.done"),
     }
+}
+
+/// The start-up requests first, together by deliverable and in the order they
+/// were asked for; the rest after, in the server's order. Deliverables go by
+/// their oldest request.
+fn start_first(open: Vec<AgentRequest>) -> Vec<AgentRequest> {
+    let asked = |request: &AgentRequest| chrono::DateTime::parse_from_rfc3339(&request.created_at).ok();
+    let (mut start, rest): (Vec<_>, Vec<_>) = open.into_iter().partition(|request| request.starting().is_some());
+    start.sort_by_key(asked);
+    let mut deliverables: Vec<String> = Vec::new();
+    for request in &start {
+        if let Some(deliverable) = request.starting() {
+            if !deliverables.contains(&deliverable.id) {
+                deliverables.push(deliverable.id.clone());
+            }
+        }
+    }
+    start.sort_by_key(|request| deliverables.iter().position(|id| request.starting().is_some_and(|deliverable| &deliverable.id == id)));
+    start.extend(rest);
+    start
 }
 
 /// «Espera a Ana, Luis»: la marca de una tarea con pedidos abiertos.
@@ -973,7 +1211,7 @@ impl Requests {
         }
         let mut closed: Vec<AgentRequest> = linked_closed.into_iter().filter(|request| !data.all_closed.iter().any(|listed| listed.code == request.code)).cloned().collect();
         closed.extend(data.all_closed.iter().filter(mine_here).cloned());
-        data.state.open = open;
+        data.state.open = start_first(open);
         data.state.closed = closed;
         data.state.mine_count = data.team_open.iter().filter(mine_here).filter(|request| request.can_answer).filter(|request| !enforced || request.needs_a_person()).count() as i64;
         data.state.policy_mode = policy.mode;
@@ -1341,13 +1579,7 @@ impl Requests {
     pub async fn mark_misrouted(&self, code: &str, reason: MisroutedReason, note: &str) -> Result<AgentRequest, ApiError> {
         let body = serde_json::json!({ "reason": reason.wire(), "note": note.trim() });
         let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/misrouted"), Some(body)).await?;
-        self.change(|data| {
-            for list in [&mut data.all_open, &mut data.all_closed, &mut data.linked, &mut data.team_open] {
-                for listed in list.iter_mut().filter(|listed| listed.code == done.code) {
-                    *listed = done.clone();
-                }
-            }
-        });
+        self.change(|data| Self::replace(data, &done));
         Ok(done)
     }
 
@@ -1389,10 +1621,72 @@ impl Requests {
         let Some(answer) = build_answer(&draft) else {
             return Err(ApiError::Server { status: 400, code: "request-invalid".into(), message: "missing what this kind needs".into() });
         };
-        let body = serde_json::to_value(&answer).unwrap_or_default();
-        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/answer"), Some(body)).await?;
+        // A decline has its own route: a server without it answers 404 and
+        // stores nothing, where /answer would save a bare «done».
+        let (route, body) = match answer.declined {
+            true => ("decline", serde_json::json!({ "reason": answer.reason })),
+            false => ("answer", serde_json::to_value(&answer).unwrap_or_default()),
+        };
+        let done: AgentRequest = match self.core.call("POST", &format!("/api/v1/requests/{code}/{route}"), Some(body)).await {
+            Ok(done) => done,
+            Err(error) => {
+                // «not-found» is a server that has the route and not the request.
+                if answer.declined && matches!(&error, ApiError::Server { status: 404, code, .. } if code != "not-found") {
+                    let message = "this server cannot store a decline yet".into();
+                    return Err(ApiError::Server { status: 404, code: "request-decline-unsupported".into(), message });
+                }
+                // The card did not know yet: read it again so it shows what changed.
+                if matches!(&error, ApiError::Server { code, .. } if code == "source-check-stale") {
+                    self.open_changed().await;
+                }
+                return Err(error);
+            }
+        };
         self.settle(done.clone());
         Ok(done)
+    }
+
+    /// «Preguntar»: the question goes to a session through the linked computer.
+    /// It answers nothing; the card shows the thread the server sends back.
+    pub async fn ask(&self, code: &str, question: &str) -> Result<AgentRequest, ApiError> {
+        let body = serde_json::json!({ "text": question.trim() });
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/questions"), Some(body)).await?;
+        self.change(|data| Self::replace(data, &done));
+        Ok(done)
+    }
+
+    /// «No longer needed» on a doubtful request: it is withdrawn as already done.
+    pub async fn no_longer_needed(&self, code: &str) -> Result<AgentRequest, ApiError> {
+        let body = serde_json::json!({ "reason": "already_done" });
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/withdraw"), Some(body)).await?;
+        self.settle(done.clone());
+        Ok(done)
+    }
+
+    /// «Still needed»: the server drops the doubt.
+    pub async fn still_needed(&self, code: &str) -> Result<AgentRequest, ApiError> {
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/keep"), None).await?;
+        self.change(|data| Self::replace(data, &done));
+        Ok(done)
+    }
+
+    /// Brings back what cac withdrew on its own.
+    pub async fn reopen(&self, code: &str) -> Result<AgentRequest, ApiError> {
+        let done: AgentRequest = self.core.call("POST", &format!("/api/v1/requests/{code}/reopen"), None).await?;
+        self.change(|data| {
+            data.all_closed.retain(|listed| listed.code != done.code);
+            data.linked.retain(|listed| listed.code != done.code);
+        });
+        self.open_changed().await;
+        Ok(done)
+    }
+
+    fn replace(data: &mut RequestsData, done: &AgentRequest) {
+        for list in [&mut data.all_open, &mut data.all_closed, &mut data.linked, &mut data.team_open] {
+            for listed in list.iter_mut().filter(|listed| listed.code == done.code) {
+                *listed = done.clone();
+            }
+        }
     }
 
     /// Sube la captura de un pedido de prueba a la tarea del pedido
@@ -1901,6 +2195,118 @@ mod tests {
         data.policy.insert("org-1".into(), OrgPolicy::default());
         Requests::project(&mut data, &crate::orgs::OrgsState { current_org_id: Some("org-1".into()), ..Default::default() });
         assert!(!data.state.policy_known && !data.state.shows_class(&classed("req-4", 4)), "el modo no se leyó: sin chip");
+    }
+
+    /// What the card says up front. Breakages caught: losing the fallback of an
+    /// old request, taking the recommended option outside a decision, offering
+    /// «if you say no» in a decision.
+    #[test]
+    fn the_card_says_its_question_recommendation_and_no() {
+        let mut old = AgentRequest { kind: RequestKind::Decide, summary: "summary".into(), ..Default::default() };
+        old.body.options = vec![RequestOption { label: "Keep".into(), consequence: "slow".into(), recommended: false }, RequestOption { label: "Drop".into(), consequence: "fast".into(), recommended: true }];
+        assert_eq!(old.question(), ("summary", QuestionSource::Summary));
+        assert_eq!(old.recommendation(), Some("Drop"));
+        old.body.question = "which?".into();
+        assert_eq!(old.question(), ("which?", QuestionSource::Body));
+        let context = RequestContext { question: "one line?".into(), recommendation: "do it".into(), if_no: "nothing moves".into(), ..Default::default() };
+        let new = AgentRequest { context: Some(context), ..old.clone() };
+        assert_eq!((new.question(), new.recommendation(), new.if_no()), (("one line?", QuestionSource::Context), Some("do it"), None));
+        for (kind, shown) in [(RequestKind::ApproveMessage, true), (RequestKind::Run, true), (RequestKind::Test, false), (RequestKind::Obtain, false)] {
+            assert_eq!(AgentRequest { kind, ..new.clone() }.if_no(), shown.then_some("nothing moves"), "{kind:?}");
+        }
+        assert_eq!(AgentRequest { kind: RequestKind::Run, ..old }.recommendation(), None);
+    }
+
+    /// Breakages caught: a decline without reason that answers; a decline sent
+    /// as done; the outcome of a decline or of a withdrawal hiding why.
+    #[test]
+    fn declining_needs_its_reason_and_the_outcome_says_why() {
+        assert_eq!(build_answer(&AnswerDraft::Decline { reason: "  ".into() }), None);
+        let answer = build_answer(&AnswerDraft::Decline { reason: " not today ".into() }).unwrap();
+        assert_eq!(serde_json::to_value(&answer).unwrap(), serde_json::json!({ "declined": true, "reason": "not today" }));
+        let mut run = AgentRequest { kind: RequestKind::Run, status: RequestStatus::Answered, answer: Some(answer), ..Default::default() };
+        assert_eq!(request_outcome(&run, Locale::Es), "No se va a correr: not today");
+        run.status = RequestStatus::Withdrawn;
+        assert_eq!(request_outcome(&run, Locale::Es), "Retirado por el agente");
+        for (wire, said) in [("agent_resolved", "lo resolvió el agente"), ("already_done", "ya estaba hecho"), ("plan_changed", "cambió el plan"), ("replaced", "lo reemplazó otro pedido"), ("badly_made", "estaba mal hecho"), ("other", "otro motivo"), ("something_new", "otro motivo")] {
+            run.withdraw_reason = wire.into();
+            let who = if wire == "already_done" { "Retirado" } else { "Retirado por el agente" };
+            assert_eq!(request_outcome(&run, Locale::Es), format!("{who}: {said}"));
+        }
+    }
+
+    /// Breakages caught: the newest start-up request first; two deliverables
+    /// interleaved; a `rest` or closed one moving into the start-up group; the
+    /// rest losing the server's order.
+    #[test]
+    fn start_up_requests_go_first_by_deliverable_and_age() {
+        let of = |code: &str, stage: &str, deliverable: &str, at: &str| AgentRequest {
+            stage: stage.into(),
+            deliverable: Some(RequestTask { id: deliverable.into(), ..Default::default() }),
+            created_at: at.into(),
+            ..request(code, "t1", "Ana")
+        };
+        let ordered = start_first(vec![
+            of("rest-new", "rest", "d1", "2026-12-26T10:00:00Z"),
+            of("d1-second", "start", "d1", "2026-12-26T09:00:00.5Z"),
+            of("d2-first", "start", "d2", "2026-12-26T08:00:00Z"),
+            of("rest-old", "rest", "d1", "2026-12-20T10:00:00Z"),
+            of("d1-first", "start", "d1", "2026-12-26T07:00:00Z"),
+            of("d2-second", "start", "d2", "2026-12-26T09:00:00Z"),
+        ]);
+        assert_eq!(codes(&ordered), ["d1-first", "d1-second", "d2-first", "d2-second", "rest-new", "rest-old"]);
+        let mut closed = of("closed", "start", "d1", "2026-12-26T07:00:00Z");
+        closed.status = RequestStatus::Answered;
+        assert!(closed.starting().is_none());
+    }
+
+    /// Breakages caught: losing the task's context, `where` or a withdrawal's
+    /// reason when reading the wire.
+    #[test]
+    fn the_task_context_reads_from_the_wire() {
+        let request: AgentRequest = serde_json::from_value(serde_json::json!({
+            "code": "req-1", "stage": "start", "deliverable": { "id": "d1", "ref": "demo-1", "title": "Import", "link": "/tasks?task=d1" },
+            "taskContext": { "where": "Rehearsed", "whereAt": "2026-12-26T10:00:00Z", "prs": [{ "title": "#8", "url": "https://example.test/8" }], "decisions": [{ "title": "Keep 30 days" }] },
+            "context": { "question": "q", "recommendation": "r" }, "withdrawReason": "replaced", "withdrawNote": "by req-2"
+        }))
+        .unwrap();
+        let task = request.task_context.as_ref().unwrap();
+        assert_eq!((task.where_.as_str(), task.where_at.as_deref(), task.prs[0].url.as_str(), task.decisions[0].url.as_str()), ("Rehearsed", Some("2026-12-26T10:00:00Z"), "https://example.test/8", ""));
+        assert!(task.has_links() && !RequestTaskContext { where_: "x".into(), ..Default::default() }.has_links());
+        assert_eq!(request.starting().map(|d| d.title.as_str()), Some("Import"));
+        assert_eq!((request.withdraw_reason.as_str(), request.withdraw_note.as_str()), ("replaced", "by req-2"));
+        let context = request.context.unwrap();
+        assert_eq!((context.question.as_str(), context.recommendation.as_str(), context.is_empty()), ("q", "r", false));
+    }
+
+    /// Breakages caught: losing a field of the seal, the thread or the doubt on
+    /// the wire; offering to reopen what an agent withdrew; a self-retirement
+    /// blamed on the agent.
+    #[test]
+    fn the_seal_the_questions_and_the_retirements_read_from_the_wire() {
+        let request: AgentRequest = serde_json::from_value(serde_json::json!({
+            "code": "req-1", "doubt": "task_done",
+            "questions": [{ "id": "q1", "text": "why?", "askedAt": "2026-12-26T10:14:00Z", "state": "answered", "sessionName": "import", "byCreator": true, "reply": { "text": "because", "sessionName": "import", "at": "2026-12-26T10:16:00Z" } }],
+            "seal": { "state": "stale", "sources": [{ "kind": "thread", "name": "Sales", "url": "https://example.test/t", "date": "2026-12-26", "found": "nothing" }],
+                "check": { "verdict": "PASA", "what": "read", "at": "2026-12-26T09:48:00Z" }, "change": { "kind": "comment", "who": "Marta", "excerpt": "leave them", "at": "2026-12-26T11:20:00Z" } }
+        }))
+        .unwrap();
+        let question = &request.questions[0];
+        assert_eq!((question.text.as_str(), question.state.as_str(), question.session_name.as_str(), question.by_creator, question.reply.as_ref().unwrap().text.as_str()), ("why?", "answered", "import", true, "because"));
+        let seal = request.seal.as_ref().unwrap();
+        assert_eq!((seal.sources[0].found.as_str(), seal.check.as_ref().unwrap().verdict.as_str(), seal.change.as_ref().unwrap().who.as_str()), ("nothing", "PASA", "Marta"));
+        assert!(request.seal_stale() && request.doubt == "task_done");
+        let mut gone = AgentRequest { status: RequestStatus::Withdrawn, ..Default::default() };
+        for (reason, said) in [("task_done", "Se retiró solo: la tarea se terminó"), ("already_published", "Se retiró solo: ese mensaje ya se publicó")] {
+            gone.withdraw_reason = reason.into();
+            assert!(gone.can_reopen());
+            assert_eq!(request_outcome(&gone, Locale::Es), said);
+        }
+        gone.withdraw_reason = "replaced".into();
+        assert!(!gone.can_reopen());
+        gone.status = RequestStatus::Open;
+        gone.withdraw_reason = "task_done".into();
+        assert!(!gone.can_reopen());
     }
 
     /// La respuesta del servidor se lee con sus nombres de cable.

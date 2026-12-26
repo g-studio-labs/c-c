@@ -390,6 +390,10 @@ type RequestContext struct {
 	ChangesWhatClientSeesOrPays *bool    `json:"changesWhatClientSeesOrPays,omitempty"`
 	WhyNotAgent                 string   `json:"whyNotAgent,omitempty"`
 	Links                       []string `json:"links,omitempty"`
+	// The card's first two lines (command-and-control-779): the question in one
+	// line and what the agent recommends.
+	Question       string `json:"question,omitempty"`
+	Recommendation string `json:"recommendation,omitempty"`
 }
 
 func (c *RequestContext) Normalize() *RequestContext {
@@ -398,7 +402,8 @@ func (c *RequestContext) Normalize() *RequestContext {
 	}
 	t := strings.TrimSpace
 	out := &RequestContext{Why: t(c.Why), Checked: t(c.Checked), IfYes: t(c.IfYes), IfNo: t(c.IfNo),
-		ChangesWhatClientSeesOrPays: c.ChangesWhatClientSeesOrPays, WhyNotAgent: t(c.WhyNotAgent)}
+		ChangesWhatClientSeesOrPays: c.ChangesWhatClientSeesOrPays, WhyNotAgent: t(c.WhyNotAgent),
+		Question: t(c.Question), Recommendation: t(c.Recommendation)}
 	for _, l := range c.Links {
 		if l = t(l); l != "" {
 			out.Links = append(out.Links, l)

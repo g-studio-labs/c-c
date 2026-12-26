@@ -74,9 +74,15 @@ type PCMessage struct {
 	TakenAt         *time.Time
 	AnsweredAt      *time.Time
 	// Tried: las sesiones que lo dejaron pasar, separadas por saltos de línea.
-	Tried     string    `gorm:"type:text"`
-	ReplyToID string    `gorm:"type:varchar(36)"`
-	CreatedAt time.Time `gorm:"not null;index:idx_pc_messages_pc,priority:2"`
+	Tried     string `gorm:"type:text"`
+	ReplyToID string `gorm:"type:varchar(36)"`
+	// A question asked from a request's card (command-and-control-779): the
+	// request, its organization and what the person typed, without the header
+	// the session receives.
+	RequestID    string    `gorm:"type:varchar(36);index"`
+	RequestOrgID string    `gorm:"type:varchar(36)"`
+	Question     string    `gorm:"type:text"`
+	CreatedAt    time.Time `gorm:"not null;index:idx_pc_messages_pc,priority:2"`
 }
 
 // PCSession: una sesión que declaró estar escuchando.

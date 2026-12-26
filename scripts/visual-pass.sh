@@ -21,6 +21,19 @@ root="$(cd "$here/.." && pwd)"
 declare -A LINKS=(
   [my-work]="-"
   [requests]="cac://requests"
+  [requests-approve]="cac://requests?open=req-t9wfh4"
+  [requests-run]="cac://requests?open=req-b3xn8s"
+  [requests-withdrawn]="cac://requests"
+  [requests-chat]="cac://requests"
+  [requests-comment]="cac://requests?open=req-c8mn4t"
+  [requests-no-decline]="cac://requests?open=req-n5rq7w"
+  [requests-doubt]="cac://requests?open=req-m4cq7h"
+  [requests-asked]="cac://requests?open=req-k7m2qd"
+  [requests-fold]="cac://requests?open=req-t9wfh4"
+  [requests-sealed]="cac://requests?open=req-v8kd3n"
+  [requests-sources]="cac://requests?open=req-v8kd3n"
+  [requests-unchecked]="cac://requests?open=req-p4nd9c"
+  [requests-stale]="cac://requests?open=req-s5tq2m"
   [organization]="cac://organization"
   [authority]="cac://organization?tab=authority"
   [task]="cac://tasks?task=7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c"
@@ -31,6 +44,13 @@ declare -A LINKS=(
   [task-links]="cac://tasks?task=11111111-2222-4333-8444-555555555555"
   [task-links-inherited]="cac://tasks?task=22222222-3333-4444-8555-666666666666"
   [task-links-missing]="cac://tasks?task=33333333-4444-4555-8666-777777777777"
+)
+# Screens that need something pressed before the picture: «x,y» inside the window, one click each.
+declare -A CLICKS=(
+  [requests-withdrawn]="599,224"
+  [requests-chat]="518,224"
+  [requests-fold]="475,698"
+  [requests-sources]="558,284"
 )
 # Screens whose session is a superadmin's: the review's verdicts (sign, request
 # changes) are only offered to one (command-and-control-616).
@@ -141,6 +161,14 @@ capture() {
     fi
     sleep 3
   done
+  if [[ -n "${CLICKS[$screen]:-}" ]]; then
+    local at
+    for at in ${CLICKS[$screen]}; do
+      DISPLAY="$display" xdotool mousemove --window "$wid" "${at%,*}" "${at#*,}" click 1
+      sleep 2
+    done
+    DISPLAY="$display" maim -u ${wid:+-i "$wid"} "$png"
+  fi
   echo "visual-pass: $png"
   local unmatched
   unmatched="$(tail -n +"$((mark + 1))" "$work/server.log" | grep '^unmatched ' | sort -u || true)"

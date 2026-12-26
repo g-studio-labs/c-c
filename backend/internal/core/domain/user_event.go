@@ -48,6 +48,7 @@ const (
 	// UserEventCerebroSpecApproved: a spec of that tenant became approved. One
 	// per spec and version. Only in the journal.
 	UserEventCerebroSpecApproved = "cerebro:spec-approved"
+	RequestSealStaleEvent        = "request:seal-stale"
 )
 
 // JournalEventTypes: every type the journal writes. The listen skill's table
@@ -55,7 +56,7 @@ const (
 var JournalEventTypes = []string{
 	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
 	UserEventAgentMessage, UserEventCerebroChanged, UserEventCerebroSpecApproved,
-	UserEventBriefReady, UserEventGap, UserEventSkipped,
+	UserEventBriefReady, UserEventGap, UserEventSkipped, RequestSealStaleEvent,
 }
 
 // Retención del diario.

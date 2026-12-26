@@ -4542,7 +4542,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "create_request",
-            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Use universal `internal:*` / `client:*` (or `dwit:*` / `tcg:*`) surfaces; stack, engineering architecture, and infrastructure decisions are internal-only and forbidden on `client:*` and `tcg:*`. Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. In `enforce`, class 3 goes to the task's or module's owner (in shadow, to whom you ask); a question to the client (`question.client`) goes out only with `context.changesWhatClientSeesOrPays: true` and its why, else it is rerouted to class 3 (decide-internally); a class 4 needs `context` with why, ifYes and ifNo (400 request-context-missing without them); and a class 4 towards TCG or a client is answered by the person in the app, never from a session (403 answer-in-person): give them the link and wait with wait_request. Then park the task and follow it with wait_request or get_request. Needs `tasks:write`.",
+            "description": "BEFORE ASKING, classify_action: classes 1 and 2 are not asked for, you do them and log them with record_action; only class 3 (an internal owner) and class 4 (a person's approval, with `context`) are requests, and the server, not you, picks the class and who gets it (`action`, `surface`, `minClass` and `context` say what and why). Use universal `internal:*` / `client:*` (or `dwit:*` / `tcg:*`) surfaces; stack, engineering architecture, and infrastructure decisions are internal-only and forbidden on `client:*` and `tcg:*`. Leave a request for a person on a task, when you need them and cannot go on alone: it waits in their «Por atender» inbox in the app (with a notification) and survives this session. Returns its short `code` (req-…): tell the user, who can answer with a button or here. Kinds and their `body`: approve_message {draft: the exact text, destination, destinationUrl?} — you may only publish the approved `finalText`; test {url?, steps[], expected}; decide {question?, options: 2-4 of {label, consequence, recommended?}} — the recommended one goes first; run {command, where, expected, undo?} — ONLY for a command the person pastes and runs; for something to do BY HAND (create an organization in a provider's panel, click through a settings page) use run with `steps[]` instead of `command`: {steps[], where (the screen or panel), expected, undo?}, shown as a numbered list that asks for an optional note, not command output; obtain {what, from}. One request goes to ONE person; for two people, make two. FILES: when the person has to paste or run a file you wrote (apply.sql, restore.sql), ATTACH it with `files` instead of writing «paste all of /path/apply.sql»: its content travels with the request and the app shows it with a «Copy apply.sql» button next to the command (role apply) or under undo (role undo). Never name a file by its bare name (apply.sql): write its ABSOLUTE path or attach it. Links are clickable in the app: write full URLs (https://…), ABSOLUTE file paths (/home/…, ~/…, C:\\…) and cac links (/app/tasks?task=…) in any text field; never relative paths, one path per mention, no wrapping quotes needed. In `enforce`, class 3 goes to the task's or module's owner (in shadow, to whom you ask); a question to the client (`question.client`) goes out only with `context.changesWhatClientSeesOrPays: true` and its why, else it is rerouted to class 3 (decide-internally); a class 4 needs `context` with why, ifYes and ifNo (400 request-context-missing without them); and a class 4 towards TCG or a client is best answered with the button: give them the link and wait with wait_request; record a yes said in this session only when they named this request or had it in front of them (an older server in `enforce` refuses it: 403 answer-in-person). Then park the task and follow it with wait_request or get_request; the person can ask you about it from the card, which arrives through «Mi PC», so keep that listener running when a computer is linked (skill cac-listen, section 7). A question is never an approval. ONE open request per task and destination (409 request-duplicate: change that one with update_request). Automatic notices (a deadline passing, a watcher) are not requests: write them on the task. `context.checked` is required: what you read before asking (the destination thread or page and the task). Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4555,9 +4555,10 @@ fn tool_defs() -> Value {
                     "action": { "type": "string", "description": "What you want allowed, as the authority map names it (message.client, message.tcg, prod.data_change, merge, decision.stack.change…). Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
                     "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it: the server decides the class and who gets it." },
-                    "context": { "type": "object", "description": "What the person needs to answer without asking back: why, checked (what you already looked up and where), ifYes, ifNo, changesWhatClientSeesOrPays (boolean, for question.client), whyNotAgent (kind run), links. A class 4 request needs why, ifYes and ifNo." }
+                    "sources": { "type": "array", "description": "Where you looked before asking: [{kind: thread|hub|cerebro|cac, name, url, date, found}]. Required for a question to a client. Another session checks them with check_request_sources.", "items": { "type": "object" } },
+                    "context": { "type": "object", "description": "What the person needs to answer without asking back: why, checked (what you already looked up and where), ifYes, ifNo, changesWhatClientSeesOrPays (boolean, for question.client), whyNotAgent (kind run), links. A class 4 request needs why, ifYes and ifNo. checked is always required." }
                 },
-                "required": ["taskId", "kind", "summary", "body"]
+                "required": ["taskId", "kind", "summary", "body", "context"]
             }
         },
         {
@@ -4596,6 +4597,7 @@ fn tool_defs() -> Value {
                     "action": { "type": "string", "description": "What you want allowed, as the authority map names it. Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
                     "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it." },
+                    "sources": { "type": "array", "description": "Replaces the sources; the text or sources changing drops an earlier check.", "items": { "type": "object" } },
                     "context": { "type": "object", "description": "why, checked, ifYes, ifNo, changesWhatClientSeesOrPays, whyNotAgent, links: what the person needs to answer without asking back." },
                     "publishedUrl": { "type": "string", "description": "Only this, on an approved message: where you published it." }
                 },
@@ -4603,8 +4605,21 @@ fn tool_defs() -> Value {
             }
         },
         {
+            "name": "check_request_sources",
+            "description": "Check the sources of a request another session wrote: open each one, confirm the answer is not already there and the text says nothing they contradict, then record PASA or FALLA. A pass marks it «Source-checked» until a new comment, page or text change. Never your own request. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "req-… code." },
+                    "verdict": { "type": "string", "enum": ["PASA", "FALLA"] },
+                    "what": { "type": "string", "description": "What you opened and what you found, one paragraph." }
+                },
+                "required": ["id", "verdict", "what"]
+            }
+        },
+        {
             "name": "answer_request",
-            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). In `enforce` mode only (in shadow it works as before), a class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
+            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). It also covers production, money, access and client messages, and cac keeps that it was answered from a session. An older server in `enforce` mode refuses a class 4 towards TCG or a client (403 answer-in-person): then give them the link. Only for a request made to the token's owner, and only with what they said, when they named this request or had it in front of them: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?} or {declined: true, reason}; obtain {}; `note` on any. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4613,6 +4628,7 @@ fn tool_defs() -> Value {
                     "finalText": { "type": "string" },
                     "reason": { "type": "string" },
                     "works": { "type": "boolean" },
+                    "declined": { "type": "boolean", "description": "run: they will not run it; needs `reason`." },
                     "option": { "type": "string" },
                     "output": { "type": "string" },
                     "note": { "type": "string" }
@@ -4622,11 +4638,15 @@ fn tool_defs() -> Value {
         },
         {
             "name": "withdraw_request",
-            "description": "Withdraw an open request you no longer need (it leaves the person's inbox; it cannot be reopened — create a new one). Needs `tasks:write`.",
+            "description": "Withdraw an open request you no longer need (it leaves the person's inbox), saying why. If the person already told you the answer in the chat, do not withdraw it: record it with answer_request. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string", "description": "req-… code." } },
-                "required": ["id"]
+                "properties": {
+                    "id": { "type": "string", "description": "req-… code." },
+                    "reason": { "type": "string", "enum": ["agent_resolved", "already_done", "plan_changed", "replaced", "badly_made", "other"] },
+                    "note": { "type": "string", "description": "A line more, when the reason is not enough." }
+                },
+                "required": ["id", "reason"]
             }
         },
         {
@@ -5018,6 +5038,16 @@ fn attach_request_files(args: &Value, body: &mut Value) -> Result<(), String> {
 
 /// `action`, `surface`, `minClass` y `context` de un pedido (command-and-control-605):
 /// el agente dice qué quiere y por qué; la clase la calcula el servidor.
+/// The server holds a new request to its gates only for a client that says it
+/// knows them (command-and-control-779), and needs the asking session to send
+/// the person's questions back to it.
+fn declare_request_rules(body: &mut Value) {
+    body["rules"] = json!(1);
+    if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+        body["session"] = json!(session);
+    }
+}
+
 fn push_authority_fields(args: &Value, body: &mut Value) -> Result<(), String> {
     for key in ["action", "surface"] {
         if let Some(v) = arg_str(args, key) {
@@ -8628,7 +8658,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             body["body"] = args.get("body").cloned().unwrap_or(json!({}));
             attach_request_files(args, &mut body["body"])?;
+            if let Some(sources) = args.get("sources") {
+                body["sources"] = sources.clone();
+            }
             push_authority_fields(args, &mut body)?;
+            declare_request_rules(&mut body);
             let out = api_post(cfg, "/api/v1/requests", body)?;
             Ok(request_written(&out))
         }
@@ -8677,9 +8711,24 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 attach_request_files(args, &mut body["body"])?;
             }
+            if let Some(sources) = args.get("sources") {
+                body["sources"] = sources.clone();
+            }
             push_authority_fields(args, &mut body)?;
+            if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+                body["session"] = json!(session);
+            }
             let out = api_patch(cfg, &format!("/api/v1/requests/{}", urlencode(&id)), body)?;
             Ok(request_written(&out))
+        }
+
+        "check_request_sources" => {
+            let id = request_id(args)?;
+            let session = std::env::var("CLAUDE_CODE_SESSION_ID").map_err(|_| "only a Claude Code session checks sources")?;
+            let body = json!({ "verdict": arg_str(args, "verdict").ok_or("verdict is required")?,
+                "what": arg_str(args, "what").ok_or("what is required")?, "session": session });
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/source-check", urlencode(&id)), body)?;
+            Ok(request_view(&out))
         }
 
         "answer_request" => {
@@ -8695,7 +8744,20 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     body[key] = json!(v);
                 }
             }
-            let out = api_post(cfg, &format!("/api/v1/requests/{}/answer", urlencode(&id)), body)
+            let mut verb = "answer";
+            if args.get("declined").and_then(|v| v.as_bool()) == Some(true) {
+                // An older server saves a decline sent to /answer as done.
+                let current = api_get(cfg, &format!("/api/v1/requests/{}", urlencode(&id)))?;
+                if current.get("canDecline").and_then(|v| v.as_bool()) != Some(true) {
+                    return Err("not sent: this cac server cannot store «I will not run it» and would save it as done. Keep the request open and write the reason on the task.".into());
+                }
+                let reason = arg_str(args, "reason").or_else(|| arg_str(args, "note")).ok_or("declined needs its reason")?;
+                (verb, body) = ("decline", json!({ "reason": reason }));
+            }
+            if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+                body["session"] = json!(session);
+            }
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/{verb}", urlencode(&id)), body)
                 .map_err(|e| explain_answer_in_person(cfg, &id, e))?;
             Ok(request_view(&out))
         }
@@ -8788,7 +8850,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
 
         "withdraw_request" => {
             let id = request_id(args)?;
-            let out = api_post(cfg, &format!("/api/v1/requests/{}/withdraw", urlencode(&id)), json!({}))?;
+            let reason = arg_str(args, "reason").ok_or(
+                "reason is required: agent_resolved, already_done, plan_changed, replaced, badly_made or other (if the person told you in the chat, use answer_request)",
+            )?;
+            let body = json!({ "reason": reason, "note": arg_str(args, "note").unwrap_or_default() });
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/withdraw", urlencode(&id)), body)?;
             Ok(request_view(&out))
         }
 
@@ -13101,10 +13167,11 @@ mod tests {
     fn the_request_tools_are_declared_with_what_they_need() {
         let defs = annotate(tool_defs());
         let req = |n: &str| tool(&defs, n)["inputSchema"]["required"].clone();
-        assert_eq!(req("create_request"), json!(["taskId", "kind", "summary", "body"]));
-        for name in ["get_request", "update_request", "answer_request", "withdraw_request", "open_request", "wait_request"] {
+        assert_eq!(req("create_request"), json!(["taskId", "kind", "summary", "body", "context"]));
+        for name in ["get_request", "update_request", "answer_request", "open_request", "wait_request"] {
             assert_eq!(req(name), json!(["id"]), "{name}");
         }
+        assert_eq!(req("withdraw_request"), json!(["id", "reason"]));
         let said = tool(&defs, "create_request")["description"].as_str().unwrap();
         for kind in ["approve_message", "test", "decide", "run", "obtain", "ONE person", "finalText"] {
             assert!(said.contains(kind), "{kind}: {said}");
@@ -13190,8 +13257,67 @@ mod tests {
         let log = seen.lock().unwrap();
         let (m, p, b) = log.last().unwrap();
         assert_eq!((m.as_str(), p.as_str()), ("POST", "/api/v1/requests"));
-        assert_eq!(*b, json!({ "taskId": "t1", "kind": "test", "summary": "Mira", "requestedOf": "jose",
-            "body": { "steps": ["abrir"], "expected": "07:30" } }));
+        let mut sent = b.clone();
+        // The session comes from the environment, which a test run may not have.
+        sent.as_object_mut().unwrap().remove("session");
+        assert_eq!(sent, json!({ "taskId": "t1", "kind": "test", "summary": "Mira", "requestedOf": "jose",
+            "body": { "steps": ["abrir"], "expected": "07:30" }, "rules": 1 }));
+    }
+
+    /// Catches: withdrawing without saying why; dropping the reason on the way.
+    #[test]
+    fn withdrawing_a_request_says_why() {
+        let (cfg, seen) = fake_cac(|_, _, _| a_request("withdrawn"));
+        let refused = call_tool(&cfg, "withdraw_request", &json!({ "id": "req-7k2m9x" })).unwrap_err();
+        assert!(refused.contains("answer_request"), "{refused}");
+        assert!(seen.lock().unwrap().is_empty());
+        call(&cfg, "withdraw_request", json!({ "id": "req-7k2m9x", "reason": "already_done" }));
+        let log = seen.lock().unwrap();
+        let (_, p, b) = log.last().unwrap();
+        assert_eq!(p, "/api/v1/requests/req-7k2m9x/withdraw");
+        assert_eq!(*b, json!({ "reason": "already_done", "note": "" }));
+    }
+
+    /// Catches: sources dropped on the way; a check sent without the session,
+    /// which would let the author check itself.
+    #[test]
+    fn a_source_check_carries_the_sources_and_the_checking_session() {
+        let (cfg, seen) = fake_cac(|_, _, _| a_request("open"));
+        std::env::set_var("CLAUDE_CODE_SESSION_ID", "checker");
+        call(&cfg, "create_request", json!({ "taskId": "cac-10", "kind": "obtain", "summary": "s",
+            "body": { "what": "w" }, "context": { "checked": "c" }, "sources": [{ "kind": "hub", "name": "Hub" }] }));
+        call(&cfg, "check_request_sources", json!({ "id": "req-7k2m9x", "verdict": "PASA", "what": "read" }));
+        let log = seen.lock().unwrap();
+        let (_, _, sent) = log.iter().find(|(_, p, _)| p == "/api/v1/requests").unwrap();
+        assert_eq!(sent["sources"], json!([{ "kind": "hub", "name": "Hub" }]));
+        let (_, p, b) = log.last().unwrap();
+        assert_eq!(p, "/api/v1/requests/req-7k2m9x/source-check");
+        assert_eq!(*b, json!({ "verdict": "PASA", "what": "read", "session": "checker" }));
+    }
+
+    /// Catches: a decline sent to a server that would save it as done; sent
+    /// through /answer; the recording session dropped.
+    #[test]
+    fn a_decline_is_only_sent_to_a_server_that_stores_it() {
+        std::env::set_var("CLAUDE_CODE_SESSION_ID", "checker");
+        let said = json!({ "id": "req-7k2m9x", "declined": true, "reason": "not today" });
+        let (cfg, seen) = fake_cac(|_, _, _| a_request("open"));
+        let refused = call_tool(&cfg, "answer_request", &said).unwrap_err();
+        assert!(refused.contains("cannot store"), "{refused}");
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"));
+
+        let (cfg, seen) = fake_cac(|_, _, _| {
+            let mut v = a_request("open");
+            v["canDecline"] = json!(true);
+            v
+        });
+        call(&cfg, "answer_request", said);
+        call(&cfg, "answer_request", json!({ "id": "req-7k2m9x", "works": true }));
+        let log = seen.lock().unwrap();
+        let posts: Vec<_> = log.iter().filter(|(m, _, _)| m == "POST").collect();
+        assert_eq!(posts[0].1, "/api/v1/requests/req-7k2m9x/decline");
+        assert_eq!(posts[0].2, json!({ "reason": "not today", "session": "checker" }));
+        assert_eq!(posts[1].2, json!({ "works": true, "session": "checker" }));
     }
 
     /// Un pedido adjunta el contenido de los ficheros que nombra por su ruta
@@ -13305,8 +13431,10 @@ mod tests {
     fn answering_sends_what_the_person_said() {
         let (cfg, seen) = fake_cac(|_, _, _| a_request("answered"));
         call(&cfg, "answer_request", json!({ "id": "REQ-7K2M9X", "works": false, "note": "sale 07:00" }));
-        let log = seen.lock().unwrap();
-        assert_eq!(*log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
+        let mut log = seen.lock().unwrap().clone();
+        // Sent only inside a Claude Code session.
+        log[0].2.as_object_mut().unwrap().remove("session");
+        assert_eq!(log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
             json!({ "works": false, "note": "sale 07:00" }))]);
     }
 
@@ -17379,15 +17507,15 @@ mod tests {
     /// agente en sombra creería que no puede contestar desde la terminal, o
     /// que el servidor ya manda el pedido al dueño.
     ///
-    /// Roturas que atrapa: quitar «In `enforce` mode only» de la descripción
-    /// de `answer_request`; quitar «en `enforce`» o «en sombra» de la fila de
+    /// Roturas que atrapa: quitar de `answer_request` que queda registrado, o
+    /// que solo un servidor anterior en `enforce` lo rechaza; quitar «en `enforce`» o «en sombra» de la fila de
     /// la clase 3; quitar «en `enforce`» del `answer-in-person` del
     /// orquestador.
     #[test]
     fn what_only_enforce_does_says_so_where_an_agent_reads_it() {
         let tools = tool_defs();
         let answer = tools.as_array().unwrap().iter().find(|tool| tool["name"] == "answer_request").unwrap()["description"].as_str().unwrap().to_string();
-        assert!(answer.contains("In `enforce` mode only") && answer.contains("in shadow it works as before"), "{answer}");
+        assert!(answer.contains("answered from a session") && answer.contains("An older server in `enforce` mode"), "{answer}");
         let task_skill = include_str!("../../.claude/skills/task/SKILL.md");
         let orchestrator = task_skill.lines().find(|line| line.contains("`answer-in-person`")).expect("el orquestador y el answer-in-person");
         assert!(orchestrator.contains("en `enforce`") && orchestrator.contains("en sombra"), "{orchestrator}");

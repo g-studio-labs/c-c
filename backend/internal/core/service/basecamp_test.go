@@ -922,10 +922,11 @@ func TestTheTokenRenewsItselfAndAFailureTellsTheAdmins(t *testing.T) {
 func TestABasecampCommentAnswersTheRequestWaitingOnThatPerson(t *testing.T) {
 	f := newBasecampFixture(t)
 	f.linkTodo(t)
+	lowRisk := int16(domain.ClassAskOwner)
 	mk := func(code, of string, kind domain.RequestKind) {
 		q := &domain.Request{Code: code, OrgID: "org-1", TaskID: "t-1", Kind: kind, Summary: "falta " + code,
 			Body: []byte(`{"what":"el acceso","from":"el cliente"}`), RequestedOfID: of, RequestedByID: "u-bob",
-			Status: domain.RequestOpen}
+			Status: domain.RequestOpen, ActionClass: &lowRisk}
 		mustCreate(t, f.db, q)
 	}
 	mk("req-ana001", "u-ana", domain.RequestObtain)
@@ -1179,10 +1180,11 @@ func TestATodoCompletedAgainIsAnotherLine(t *testing.T) {
 func TestABasecampCommentAnswersOnlyAnUnambiguousRequest(t *testing.T) {
 	f := newBasecampFixture(t)
 	f.linkTodo(t)
+	lowRisk := int16(domain.ClassAskOwner)
 	mk := func(code string, kind domain.RequestKind) {
 		mustCreate(t, f.db, &domain.Request{Code: code, OrgID: "org-1", TaskID: "t-1", Kind: kind, Summary: "falta " + code,
 			Body: []byte(`{"what":"el acceso","from":"el cliente","command":"make","where":"gstd"}`), RequestedOfID: "u-ana",
-			RequestedByID: "u-bob", Status: domain.RequestOpen})
+			RequestedByID: "u-bob", Status: domain.RequestOpen, ActionClass: &lowRisk})
 	}
 	get := func(code string) domain.Request {
 		var q domain.Request
