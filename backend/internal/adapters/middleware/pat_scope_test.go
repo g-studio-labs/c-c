@@ -415,6 +415,7 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/published"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/open"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/misrouted"),
+		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/source-check"),
 	} {
 		if got, ok := patScopeFor(r); !ok || got != domain.ScopeTasksWrite {
 			t.Errorf("%s %s → %q %v, want tasks:write", r.Method, r.URL.Path, got, ok)
@@ -422,6 +423,11 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 	}
 	if _, ok := patScopeFor(req(http.MethodPost, "/api/v1/requests/req-7k2m9x/opened")); ok {
 		t.Error("«lo abrí» es de la app: un token no lo puede decir")
+	}
+	for _, path := range []string{"questions", "reopen"} {
+		if _, ok := patScopeFor(req(http.MethodPost, "/api/v1/requests/req-7k2m9x/"+path)); ok {
+			t.Errorf("%s belongs to the person in the app, not to a token", path)
+		}
 	}
 }
 
