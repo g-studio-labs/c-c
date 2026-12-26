@@ -21,7 +21,7 @@ su nombre (`meeting_rule_test.go`, `report_project_patch_test.go`,
 Hay una skill para el ritual: `/mutar`. **Un mutante vivo se investiga, no se
 ignora.**
 
-## Las trampas que ya han mordido
+## Incidentes
 
 **Hay dos máquinas de estados, no una.** `ReportStatus.CanTransitionTo` sólo
 conoce el estado, así que sólo puede contestar por la del **cliente**, que es
@@ -470,8 +470,8 @@ no se liga la carpeta personal, `/` ni nada que las contenga. La regla está **d
 
 **Los hooks de cac** (`.claude/hooks/`) corren en cada sesión de Claude Code:
 al arrancar meten en el contexto el espacio, lo que está en curso con su
-«dónde quedó» y las trampas abiertas; en cada prompt que nombra un servidor o
-un área que ya mordió (`gstd`, `cert-manager`…), le ponen delante esos
+«dónde quedó» y los incidentes abiertos; en cada prompt que nombra un servidor o
+un área con incidentes (`gstd`, `cert-manager`…), le ponen delante esos
 incidentes, una vez por sesión (`cac-prompt`); al editar un fichero, los
 incidentes cuya prueba guardián vive ahí (`cac-edit`, por la ruta, el nombre,
 el módulo de Rust o el paquete de Go del guardián; la misma «una vez por

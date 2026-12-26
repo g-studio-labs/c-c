@@ -62,7 +62,7 @@ cd <worktree> && (unset CLAUDE_CONFIG_DIR; command claude --bg \
 - la ref y qué se hace, en dos o tres frases;
 - el criterio de aceptación;
 - el plan, si lo hubo;
-- lo que ya sabes que muerde ahí (la trampa del CLAUDE.md, el incidente);
+- los incidentes conocidos ahí (los del CLAUDE.md y los registrados);
 - su Postgres desechable, si toca Go, en memoria y sin `fsync` (`docker run -d --rm --name cac-test-pg-<n> --tmpfs /var/lib/postgresql/data -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=cac -p 127.0.0.1:<puerto>:5432 postgres:16 -c fsync=off -c synchronous_commit=off -c full_page_writes=off`), nunca la de otro proyecto;
 - que sólo corra sus propias pruebas, nunca una suite entera (paso 6).
 
@@ -110,7 +110,7 @@ gh pr merge <PR> --squash --auto                                                
 
 - `update_task handoff`: qué quedó, en qué commits, cómo se comprueba que salió, qué falta. Firma qué agentes y modelos lo hicieron.
 - **done sólo si está publicado.** Backend: con el deploy de `backend.yml` en verde. Tauri, nativa y MCP: cuando salga su release. Mientras, en curso con «sale con …».
-- Lo que mordió y morderá al siguiente: `record_incident` con la prueba que lo guarda.
+- Un incidente que puede repetirse: `record_incident` con la prueba que lo guarda.
 
 ## Antes de pedir: clasifica (builder y reviewer)
 

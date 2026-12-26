@@ -1633,7 +1633,7 @@ fn repo_doc_view(d: &Value, section: Option<&str>, full: bool) -> Result<Value, 
         return Ok(out);
     }
     if let Some(wanted) = section {
-        let sec = find_section(body, wanted)?;
+        let (_, sec) = locate_section(body, None, wanted)?;
         out["section"] = json!(sec.heading);
         out["text"] = json!(&body[sec.start..sec.end]);
         return Ok(out);
@@ -3972,7 +3972,7 @@ fn tool_defs() -> Value {
                     "areas": { "type": "array", "items": { "type": "string" }, "description": "What it is about, as short words someone touching it would use: k8s, cert-manager, ssh, ansible, webkit… Normalized to lowercase with dashes." },
                     "commits": { "type": "array", "items": { "type": "string" }, "description": "The commits that fix it: a sha (7 to 40 hex) or owner/repo@sha. A commit cac already saw comes back with its title and link." },
                     "guards": { "type": "array", "items": { "type": "string" }, "description": "The tests that guard it, as they are found in the repo: `ansible::tests::cert_manager_can_clean_its_cloudflare_challenge`." },
-                    "status": { "type": "string", "enum": ["open", "fixed"], "description": "open (default) while it can still bite; fixed once the fix is in." },
+                    "status": { "type": "string", "enum": ["open", "fixed"], "description": "open (default) while it can still happen; fixed once the fix is in." },
                     "originTaskId": { "type": "string", "description": "The task it happened in (ref like command-and-control-283, or id), of the same organization." },
                     "supersedes": { "type": "string", "description": "The id of an incident this one replaces (it was wrong or incomplete). The old one leaves the map, the list and search." },
                     "dryRun": { "type": "boolean" }
@@ -9930,11 +9930,16 @@ fn shorten_thread(d: &mut Value) {
     let text = |c: &Value, key: &str| c.get(key).and_then(Value::as_str).unwrap_or_default().to_string();
     // RFC 3339 in UTC sorts as text.
     let newer = |c: &Value| !handoff_at.is_empty() && text(c, "createdAt") > handoff_at;
-    let keep = comments.iter().filter(|c| newer(c)).count().clamp(THREAD_RECENT, THREAD_NEWS);
-    if comments.len() <= keep {
+    // Status moves ride along but do not take the place of what somebody wrote.
+    let written = |c: &Value| c.get("kind").and_then(Value::as_str) != Some("system");
+    let keep = comments.iter().filter(|c| written(c) && newer(c)).count().clamp(THREAD_RECENT, THREAD_NEWS);
+    let Some((cut, _)) = comments.iter().enumerate().rev().filter(|(_, c)| written(c)).nth(keep - 1) else {
+        return;
+    };
+    if cut == 0 {
         return;
     }
-    let omitted: Vec<Value> = comments.drain(..comments.len() - keep).collect();
+    let omitted: Vec<Value> = comments.drain(..cut).collect();
     let lines: Vec<String> = omitted
         .iter()
         .map(|c| {
@@ -15693,6 +15698,23 @@ mod tests {
         let out = call_tool(&thread(Some("2026-01-02T12:00:00Z"), 1..=20), "get_task", &json!({ "id": "t1" })).unwrap();
         assert_eq!(out["comments"].as_array().unwrap().len(), 8);
         assert_eq!(out["commentsOmitted"]["newerThanHandoff"], 10);
+    }
+
+    #[test]
+    fn get_task_does_not_let_status_moves_take_the_place_of_comments() {
+        let mut comments: Vec<Value> = (1..=5).map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "authorName": "Ana", "body": format!("note {d}") })).collect();
+        comments.extend((6..=9).map(|d| json!({ "createdAt": format!("2026-01-{d:02}T00:00:00Z"), "kind": "system", "source": "app", "body": format!("moved {d}") })));
+        let cfg = fake_cac(move |_, _, _| json!({ "task": { "id": "t1" }, "comments": comments })).0;
+        let out = call_tool(&cfg, "get_task", &json!({ "id": "t1" })).unwrap();
+        assert_eq!(days_of(&out)[..3], ["note 3", "note 4", "note 5"]);
+        assert_eq!(out["commentsOmitted"]["count"], 2);
+    }
+
+    #[test]
+    fn a_repo_doc_section_is_found_by_either_incidents_title() {
+        let doc = json!({ "body": "# P\n\n## Incidentes\n\n- one\n" });
+        let out = repo_doc_view(&doc, Some("Trampas que ya han mordido"), false).unwrap();
+        assert_eq!(out["section"], "Incidentes");
     }
 
     const P1: &str = "11111111-1111-4111-8111-111111111111";
