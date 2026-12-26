@@ -105,6 +105,8 @@ type Request struct {
 	WithdrawNote   string `gorm:"type:text" json:"-"`
 	// CreatorSession: the agent session that asked, where a question goes back to.
 	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
+	// TextSession: the last session that rewrote it; it does not check itself.
+	TextSession    string `gorm:"type:varchar(80)" json:"-"`
 	// KeepOpen: the person brought it back; no fact retires it again.
 	KeepOpen    bool   `gorm:"not null;default:false" json:"-"`
 	Sources     []byte `gorm:"type:jsonb" json:"-"`
@@ -531,6 +533,7 @@ type UpdateRequestRequest struct {
 	Surface     *string         `json:"surface" validate:"omitempty,max=120"`
 	MinClass    *int            `json:"minClass"`
 	Context     *RequestContext `json:"context"`
+	Session string `json:"session" validate:"max=80"`
 	// Sources replaces the list; nil leaves it.
 	Sources []RequestSource `json:"sources"`
 }

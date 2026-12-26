@@ -834,7 +834,7 @@ func (s *BasecampService) HandleWebhook(secret string, body []byte) error {
 		return nil
 	}
 	// A rewritten message only moves its thread: it is not news to anybody.
-	if ev.Kind == domain.BasecampMessageEdited && ev.Recording.Bucket.ID == proj.ProjectID {
+	if (ev.Kind == domain.BasecampMessageEdited || ev.Kind == domain.BasecampCommentEdited) && ev.Recording.Bucket.ID == proj.ProjectID {
 		s.trackThread(proj, ev, s.authorOf(proj.OrgID, ev.Creator, nil))
 		return nil
 	}

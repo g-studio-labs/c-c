@@ -10,7 +10,7 @@ import (
 
 // gate: what a new request has to pass before it reaches a person
 // (command-and-control-779). `body` is the normalized one.
-func (s *RequestService) gate(task *domain.Task, of string, req domain.CreateRequestRequest, body []byte) error {
+func (s *RequestService) gate(task *domain.Task, req domain.CreateRequestRequest, body []byte) error {
 	var b domain.RequestBody
 	_ = json.Unmarshal(body, &b)
 	// An older client keeps working as it did.
@@ -28,20 +28,28 @@ func (s *RequestService) gate(task *domain.Task, of string, req domain.CreateReq
 		s.authority.repo.RequiresAction(task.OrgID) {
 		return domain.ErrRequestActionMissing
 	}
-	key := b.DedupeKey(req.Kind)
+	return nil
+}
+
+// duplicate: another open request of the task, for the same person, going to the
+// same place.
+func duplicate(repo *repository.RequestRepository, q *domain.Request) error {
+	var b domain.RequestBody
+	_ = json.Unmarshal(q.Body, &b)
+	key := b.DedupeKey(q.Kind)
 	if key == "" {
 		return nil
 	}
-	open, err := s.repo.List(repository.RequestFilter{OrgIDs: []string{task.OrgID}, TaskID: task.ID,
-		RequestedOf: of, Kinds: []domain.RequestKind{req.Kind}, Statuses: []domain.RequestStatus{domain.RequestOpen}})
+	open, err := repo.List(repository.RequestFilter{OrgIDs: []string{q.OrgID}, TaskID: q.TaskID,
+		RequestedOf: q.RequestedOfID, Kinds: []domain.RequestKind{q.Kind}, Statuses: []domain.RequestStatus{domain.RequestOpen}})
 	if err != nil {
 		return err
 	}
-	for _, q := range open {
+	for _, x := range open {
 		var other domain.RequestBody
-		_ = json.Unmarshal(q.Body, &other)
-		if other.DedupeKey(q.Kind) == key {
-			return &domain.RequestDuplicateError{Code: q.Code}
+		_ = json.Unmarshal(x.Body, &other)
+		if x.ID != q.ID && other.DedupeKey(x.Kind) == key {
+			return &domain.RequestDuplicateError{Code: x.Code}
 		}
 	}
 	return nil

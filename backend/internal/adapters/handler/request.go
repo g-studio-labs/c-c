@@ -43,6 +43,20 @@ func (h *RequestHandler) Reopen(w http.ResponseWriter, r *http.Request) {
 	sendRequest(w, http.StatusOK, v)
 }
 
+// Keep: POST /api/v1/requests/{id}/keep, «it is still needed».
+func (h *RequestHandler) Keep(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	v, err := h.svc.Keep(q, user.UserID)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
 // SourceCheck: POST /api/v1/requests/{id}/source-check {verdict, what, session}.
 func (h *RequestHandler) SourceCheck(w http.ResponseWriter, r *http.Request) {
 	q, user, ok := h.request(w, r, true)

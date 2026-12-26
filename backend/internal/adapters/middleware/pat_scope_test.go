@@ -424,7 +424,7 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 	if _, ok := patScopeFor(req(http.MethodPost, "/api/v1/requests/req-7k2m9x/opened")); ok {
 		t.Error("«lo abrí» es de la app: un token no lo puede decir")
 	}
-	for _, path := range []string{"questions", "reopen"} {
+	for _, path := range []string{"questions", "reopen", "keep"} {
 		if _, ok := patScopeFor(req(http.MethodPost, "/api/v1/requests/req-7k2m9x/"+path)); ok {
 			t.Errorf("%s belongs to the person in the app, not to a token", path)
 		}

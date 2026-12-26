@@ -2,6 +2,8 @@ package service
 
 import (
 	"encoding/json"
+	"strings"
+	"time"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 )
@@ -16,19 +18,29 @@ func finishedSince(t *domain.Task, q *domain.Request) bool {
 }
 
 // protected: money, production, access and client messages. A finished task
-// does not say they are no longer needed.
+// does not say they are no longer needed. Declaring the action is optional, so
+// a request without a class is protected too: nothing says what it touches.
 func protected(q *domain.Request) bool {
-	return q.ActionClass != nil && *q.ActionClass == 4 || domain.IsOutward(q.Surface)
+	if q.ActionClass == nil || domain.ActionClass(*q.ActionClass) == domain.ClassHuman {
+		return true
+	}
+	action := strings.ToLower(q.Action)
+	for _, family := range []string{"prod.", "money.", "secret.", "credential.", "provisioning.", "message."} {
+		if strings.HasPrefix(action, family) {
+			return true
+		}
+	}
+	return domain.IsOutward(q.Surface) || strings.Contains(strings.ToLower(q.Surface), ":prod")
 }
 
 // retirement is the fact that retires an open request, or "".
-func (s *RequestService) retirement(q *domain.Request, published map[string]bool) string {
+func (s *RequestService) retirement(q *domain.Request, published map[string]time.Time) string {
 	if q.KeepOpen {
 		return ""
 	}
 	switch q.Kind {
 	case domain.RequestApproveMessage:
-		if published[messageKey(q)] {
+		if sentAt, ok := published[messageKey(q)]; ok && sentAt.After(q.CreatedAt) {
 			return domain.WithdrawAlreadyPublished
 		}
 	// A test is asked for after the work is finished, so it is never retired.
@@ -43,9 +55,14 @@ func (s *RequestService) retirement(q *domain.Request, published map[string]bool
 	return ""
 }
 
-func messageKey(q *domain.Request) string {
+func messageKey(q *domain.Request) string { return messageKeyOf(q, "") }
+
+func messageKeyOf(q *domain.Request, sent string) string {
 	var b domain.RequestBody
 	_ = json.Unmarshal(q.Body, &b)
+	if sent != "" {
+		b.Draft = sent
+	}
 	if b.Draft == "" || b.Destination == "" && b.DestinationURL == "" {
 		return ""
 	}
@@ -59,10 +76,14 @@ func (s *RequestService) sweep(orgIDs []string) {
 	if err != nil {
 		return
 	}
-	sent := map[string]bool{}
+	// What went out is the approved text, which the person may have rewritten.
+	sent := map[string]time.Time{}
 	for i := range published {
-		if k := messageKey(&published[i]); k != "" {
-			sent[k] = true
+		p := &published[i]
+		var a domain.RequestAnswer
+		_ = json.Unmarshal(p.Answer, &a)
+		if k := messageKeyOf(p, a.FinalText); k != "" && p.PublishedAt != nil && p.PublishedAt.After(sent[k]) {
+			sent[k] = *p.PublishedAt
 		}
 	}
 	for i := range open {
@@ -90,6 +111,23 @@ func (s *RequestService) doubt(q *domain.Request) string {
 		return domain.DoubtTaskDone
 	}
 	return ""
+}
+
+// Keep: the person says a doubted request is still needed.
+func (s *RequestService) Keep(q *domain.Request, userID string) (*domain.RequestView, error) {
+	if q.RequestedOfID != userID {
+		return nil, ErrRequestNotYours
+	}
+	if err := s.repo.Settle(q.ID, map[string]any{"keep_open": true}); err != nil {
+		return nil, err
+	}
+	fresh, err := s.repo.Find(q.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.announce(domain.RequestUpdatedEvent, fresh)
+	v := s.View(fresh, userID, false)
+	return &v, nil
 }
 
 // Reopen brings back what the server withdrew; it is not retired again.

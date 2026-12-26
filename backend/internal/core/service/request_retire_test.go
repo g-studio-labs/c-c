@@ -33,6 +33,8 @@ func TestAFinishedTaskRetiresOnlyWhatItAnswers(t *testing.T) {
 	client := ask(domain.RequestObtain, `{"what":"other","from":"x"}`)
 	f.db.Exec("UPDATE requests SET surface = 'client:billing' WHERE code = ?", client)
 
+	f.db.Exec("UPDATE requests SET action_class = 3 WHERE code IN ?", []string{decide, client})
+
 	// Finished before the request was made: that is no news.
 	past := time.Now().Add(-time.Hour)
 	f.db.Exec("UPDATE items SET status = ?, resolved_at = ? WHERE id = 'it-0'", domain.ReportResolved, past)
@@ -52,6 +54,12 @@ func TestAFinishedTaskRetiresOnlyWhatItAnswers(t *testing.T) {
 		t.Fatalf("%q", q.WithdrawReason)
 	}
 
+	if _, err := f.svc.Keep(f.find(t, msg), "u-bea"); !errors.Is(err, ErrRequestNotYours) {
+		t.Fatalf("somebody else: %v", err)
+	}
+	if v, err := f.svc.Keep(f.find(t, msg), "u-ana"); err != nil || v.Doubt != "" {
+		t.Fatalf("kept: %v %+v", err, v)
+	}
 	if _, err := f.svc.Reopen(f.find(t, decide), "u-bea"); !errors.Is(err, ErrRequestNotYours) {
 		t.Fatalf("somebody else: %v", err)
 	}
@@ -72,10 +80,12 @@ func TestAFinishedTaskRetiresOnlyWhatItAnswers(t *testing.T) {
 func TestAMessageAlreadyPublishedIsRetired(t *testing.T) {
 	f := newRequestFixture(t)
 	const body = `{"draft":"Shipped.","destination":"thread"}`
-	first := f.create(t, "it-0", "u-ana", "ana", domain.ViaMCP, domain.RequestApproveMessage, body).Code
-	f.db.Exec("UPDATE requests SET status = 'answered', published_url = 'https://x.test/1' WHERE code = ?", first)
-	again := f.create(t, "it-0", "u-ana", "ana", domain.ViaMCP, domain.RequestApproveMessage, body).Code
-	other := f.create(t, "it-0", "u-ana", "ana", domain.ViaMCP, domain.RequestApproveMessage, `{"draft":"Another.","destination":"thread"}`).Code
+	ask := func(b string) string {
+		return f.create(t, "it-0", "u-ana", "ana", domain.ViaMCP, domain.RequestApproveMessage, b).Code
+	}
+	first, again, other := ask(body), ask(body), ask(`{"draft":"Another.","destination":"thread"}`)
+	f.db.Exec("UPDATE requests SET status = 'answered', published_url = 'https://x.test/1', published_at = ?, answer = ? WHERE code = ?",
+		time.Now().Add(time.Minute), `{"approved":true}`, first)
 	got := f.openCodes(t)
 	if _, open := got[again]; open || len(got) != 1 || got[other].Code == "" {
 		t.Fatalf("%+v", got)

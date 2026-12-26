@@ -28,7 +28,8 @@ func (r *RequestRepository) Create(q *domain.Request) error {
 	var err error
 	for range 5 {
 		q.Code = domain.NewRequestCode()
-		if err = r.db.Create(q).Error; err == nil {
+		// Its own savepoint: a code collision must not spoil an outer transaction.
+		if err = r.db.Transaction(func(tx *gorm.DB) error { return tx.Create(q).Error }); err == nil {
 			return nil
 		}
 		if !strings.Contains(err.Error(), "duplicate key") || !strings.Contains(err.Error(), "code") {
@@ -456,4 +457,14 @@ func (r *RequestRepository) Reopen(id string) error {
 		return domain.ErrNotRetired
 	}
 	return res.Error
+}
+
+// OneAtATime runs fn alone among those of the same key, inside one transaction.
+func (r *RequestRepository) OneAtATime(key string, fn func(*RequestRepository) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 779))", key).Error; err != nil {
+			return err
+		}
+		return fn(&RequestRepository{db: tx})
+	})
 }

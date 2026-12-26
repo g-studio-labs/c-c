@@ -146,7 +146,7 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 	if err != nil {
 		return nil, err
 	}
-	if err := s.gate(task, of, req, body); err != nil {
+	if err := s.gate(task, req, body); err != nil {
 		return nil, err
 	}
 	sources, err := domain.NormalizeSources(req.Sources)
@@ -163,7 +163,18 @@ func (s *RequestService) Create(task *domain.Task, callerID, via string, req dom
 	if len(sources) > 0 {
 		q.Sources, _ = json.Marshal(sources)
 	}
-	if err := s.repo.Create(q); err != nil {
+	// An older client is not held to one open request per destination.
+	if req.Rules < domain.RequestRules {
+		err = s.repo.Create(q)
+	} else {
+		err = s.repo.OneAtATime(q.TaskID, func(repo *repository.RequestRepository) error {
+			if err := duplicate(repo, q); err != nil {
+				return err
+			}
+			return repo.Create(q)
+		})
+	}
+	if err != nil {
 		return nil, err
 	}
 	s.announce(domain.RequestCreatedEvent, q)
@@ -302,6 +313,22 @@ func (s *RequestService) Update(q *domain.Request, callerID, via string, req dom
 		}
 		pol.fields(fields)
 	}
+	session := strings.TrimSpace(req.Session)
+	if session != "" {
+		fields["text_session"] = session
+		// Rewritten by a current client: it cannot move onto another open one.
+		next := *q
+		next.Kind = kind
+		if b, ok := fields["body"].([]byte); ok {
+			next.Body = b
+		}
+		if of, ok := fields["requested_of_id"].(string); ok {
+			next.RequestedOfID = of
+		}
+		if err := duplicate(s.repo, &next); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.repo.Reissue(*q, fields); err != nil {
 		return nil, err
 	}
@@ -328,9 +355,6 @@ func (s *RequestService) Answer(q *domain.Request, callerID string, viaSession b
 	}
 	if q.Status != domain.RequestOpen {
 		return nil, repository.ErrRequestNotOpen
-	}
-	if viaSession && s.answeredInPerson(q) {
-		return nil, ErrAnswerInPerson
 	}
 	answeredVia := domain.AnsweredViaApp
 	if viaSession {

@@ -279,8 +279,9 @@ type BasecampCompany struct {
 const (
 	BasecampCommentCreated = "comment_created"
 	BasecampMessageCreated = "message_created"
-	// The only rewrite Basecamp documents: comment edits send no event.
+	// Rewrites; the documented lifecycle events apply to every type.
 	BasecampMessageEdited = "message_content_updated"
+	BasecampCommentEdited = "comment_content_updated"
 	BasecampTodoCompleted = "todo_completed"
 	// Fase 3 (command-and-control-557): un to-do o una tarjeta nuevos o
 	// asignados son una tarea enlazada; reabrir un to-do es una línea más.

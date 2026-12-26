@@ -5,12 +5,11 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
-
-const requestSealStaleEvent = "request:seal_stale"
 
 func storedSources(raw []byte) []domain.RequestSource {
 	var out []domain.RequestSource
@@ -42,7 +41,7 @@ func (s *RequestService) seal(q *domain.Request) *domain.RequestSeal {
 		out.State = domain.SealFailed
 	default:
 		out.State = domain.SealChecked
-		if change := s.changedSince(q.OrgID, body, sources, check.At); change != nil {
+		if change := s.changedSince(q.OrgID, body, sources, check.At, outgoing(q, body)); change != nil {
 			out.State, out.Change = domain.SealStale, change
 		}
 	}
@@ -66,8 +65,11 @@ func requestThreads(body domain.RequestBody, sources []domain.RequestSource) []i
 // changedSince: the first thing that changed after the check among what cac
 // receives: comments of linked Basecamp threads and pages of cac. The hub and
 // the cerebro send nothing.
-func (s *RequestService) changedSince(orgID string, body domain.RequestBody, sources []domain.RequestSource, at time.Time) *domain.RequestChange {
+func (s *RequestService) changedSince(orgID string, body domain.RequestBody, sources []domain.RequestSource, at time.Time, own string) *domain.RequestChange {
 	for _, t := range s.repo.TouchedThreads(orgID, requestThreads(body, sources), at) {
+		if isOwnText(t.LastTouchedExcerpt, own) {
+			continue
+		}
 		return &domain.RequestChange{Kind: "comment", Who: t.LastTouchedName, Title: t.Title, URL: t.AppURL,
 			Excerpt: t.LastTouchedExcerpt, At: *t.LastTouchedAt}
 	}
@@ -94,7 +96,7 @@ func (s *RequestService) CheckSources(q *domain.Request, callerID string, req do
 		return nil, domain.ErrSourceInvalid
 	case len(sources) == 0:
 		return nil, domain.ErrSourcesMissing
-	case session == q.CreatorSession:
+	case session == q.CreatorSession || session == q.TextSession:
 		return nil, domain.ErrSourceCheckOwn
 	case q.Status == domain.RequestWithdrawn || q.PublishedURL != "":
 		return nil, repository.ErrRequestNotOpen
@@ -136,10 +138,37 @@ func (s *RequestService) ThreadChanged(orgID string, recordingID int64) {
 		s.announce(domain.RequestUpdatedEvent, q)
 		if journalOut != nil && q.RequestedByID != "" {
 			_, _, _ = journalOut.Append(domain.UserEventInput{
-				UserID: q.RequestedByID, OrgID: q.OrgID, Type: requestSealStaleEvent,
-				Key: requestSealStaleEvent + ":" + q.ID + ":" + seal.Change.At.UTC().Format(time.RFC3339), Mine: true,
+				UserID: q.RequestedByID, OrgID: q.OrgID, Type: domain.RequestSealStaleEvent,
+				Key: domain.RequestSealStaleEvent + ":" + q.ID + ":" + seal.Change.At.UTC().Format(time.RFC3339), Mine: true,
 				Data: map[string]any{"code": q.Code, "session": q.CreatorSession},
 			})
 		}
 	}
+}
+
+// outgoing: the approved text, once there is one.
+func outgoing(q *domain.Request, body domain.RequestBody) string {
+	var a domain.RequestAnswer
+	if json.Unmarshal(q.Answer, &a) != nil || a.Approved == nil || !*a.Approved {
+		return ""
+	}
+	if a.FinalText != "" {
+		return a.FinalText
+	}
+	return body.Draft
+}
+
+// isOwnText: the thread's last comment is this message, published. The excerpt
+// is plain text and cut, so only letters and digits are compared, as a prefix.
+func isOwnText(excerpt, own string) bool {
+	plain := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, s)
+	}
+	e, o := plain(excerpt), plain(own)
+	return e != "" && strings.HasPrefix(o, e) && (len(e) >= 40 || e == o)
 }
