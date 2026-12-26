@@ -92,20 +92,25 @@ impl FakeServer {
 
     /// Lo mismo, retocando la configuración (las esperas del stream).
     pub fn install_with(&self, cx: &mut TestAppContext, edit: impl FnOnce(&mut Config)) {
-        let mut config = Config::new(self.proxy.uri());
-        config.client = Some("desktop".into());
-        config.stream_backoff = Duration::from_millis(20);
-        edit(&mut config);
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            crate::theme::apply(gpui_kit::component::ThemeMode::Dark, cx);
-            cx.set_global(SystemLanguage(Some("es_MX.UTF-8".into())));
-            // Como `main.rs`: sin quién es la app, el sistema no enseña sus
-            // avisos (y la plataforma de pruebas tampoco).
-            cx.set_app_identity(crate::identity::APP_ID, crate::identity::APP_NAME);
-            Backend::install(config, Arc::new(MemoryStorage::default()), cx).unwrap();
-        });
+        install_at(self.proxy.uri(), cx, edit);
     }
+}
+
+/// The app's core talking to the server at `url`, in Spanish: the fake one, or a real one.
+pub fn install_at(url: String, cx: &mut TestAppContext, edit: impl FnOnce(&mut Config)) {
+    let mut config = Config::new(url);
+    config.client = Some("desktop".into());
+    config.stream_backoff = Duration::from_millis(20);
+    edit(&mut config);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply(gpui_kit::component::ThemeMode::Dark, cx);
+        cx.set_global(SystemLanguage(Some("es_MX.UTF-8".into())));
+        // Como `main.rs`: sin quién es la app, el sistema no enseña sus
+        // avisos (y la plataforma de pruebas tampoco).
+        cx.set_app_identity(crate::identity::APP_ID, crate::identity::APP_NAME);
+        Backend::install(config, Arc::new(MemoryStorage::default()), cx).unwrap();
+    });
 }
 
 /// Espera a algo que viene de otro hilo (el runtime del core).

@@ -977,6 +977,13 @@
     "from": "Who has it",
     "ready": "Got it",
     "errAnswer": "Couldn't answer",
+    "thread": {
+      "mine": "You left a comment on the thread",
+      "theirs": "{{name}} left a comment on the thread",
+      "note": "It does not answer this request: confirm with the buttons or by chat.",
+      "open": "See the comment"
+    },
+    "declineUnsupported": "“I won’t run it” is not available: this server does not know how to store it yet.",
     "outcome": {
       "approved": "Approved",
       "approvedEdited": "Approved with changes",
@@ -988,6 +995,7 @@
       "withdrawn": "Withdrawn by the agent",
       "by": "{{name}} · {{when}}",
       "viaSession": "from a session",
+      "viaChat": "recorded by chat, session {{session}}",
       "published": "See where it was published",
       "declined": "Won't be run: {{reason}}",
       "withdrawnBecause": "Withdrawn by the agent: {{reason}}",

@@ -59,6 +59,7 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
         {t("work:requests.waitsOn", { name: r.requestedOf.name })}
       </p>
       <KindBody request={r} />
+      {r.status === "open" && r.threadComment && <ThreadComment request={r} />}
       {r.status === "open" ? (
         r.canAnswer ? (
           <AnswerControls request={r} />
@@ -69,6 +70,29 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
         <Outcome request={r} />
       )}
     </article>
+  );
+}
+
+/** The person wrote on the thread; that answers nothing, so the buttons stay. */
+function ThreadComment({ request: r }: { request: AgentRequest }) {
+  const { t } = useT();
+  const myId = useAuthStore((s) => s.session?.id);
+  const comment = r.threadComment!;
+  return (
+    <div className="flex flex-col gap-1 rounded-md border border-dashed p-3">
+      <span className="font-medium">
+        {r.requestedOf.id === myId
+          ? t("work:requests.thread.mine")
+          : t("work:requests.thread.theirs", { name: r.requestedOf.name })}
+      </span>
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{comment.excerpt}</p>
+      <p className="text-xs text-muted-foreground">{t("work:requests.thread.note")}</p>
+      {comment.url && (
+        <button type="button" className="self-start text-xs text-primary hover:underline" onClick={() => void openExternal(comment.url!)}>
+          {t("work:requests.thread.open")}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -448,13 +472,16 @@ function Outcome({ request: r }: { request: AgentRequest }) {
           {t("work:requests.reopen")}
         </Button>
       )}
-      {a?.note && r.kind !== "test" && <span className="whitespace-pre-wrap">{a.note}</span>}
+      {a?.note && !a.declined && r.kind !== "test" && <span className="whitespace-pre-wrap">{a.note}</span>}
       {a?.output && <pre className="overflow-x-auto whitespace-pre-wrap text-xs">{a.output}</pre>}
       {a?.finalText && a.edited && <pre className="whitespace-pre-wrap font-sans text-xs">{a.finalText}</pre>}
       {r.answeredBy && (
         <span className="text-xs text-muted-foreground">
           {t("work:requests.outcome.by", { name: r.answeredBy.name, when: desde(r.answeredAt) })}
-          {r.answeredVia === "session" && ` · ${t("work:requests.outcome.viaSession")}`}
+          {r.answeredVia === "session" &&
+            ` · ${r.answeredSession
+              ? t("work:requests.outcome.viaChat", { session: r.answeredSession.slice(0, 8) })
+              : t("work:requests.outcome.viaSession")}`}
         </span>
       )}
       {r.publishedUrl && (

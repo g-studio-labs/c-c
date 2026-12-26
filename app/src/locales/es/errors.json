@@ -300,6 +300,7 @@
   "grant-mismatch": "La autorización no casa con lo que se quiere correr: hay que pedirla otra vez.",
   "in-person-only": "Esto lo decide una persona en la app, no un token.",
   "no-linked-pc": "No hay un equipo enlazado en Mi PC",
+  "request-decline-unsupported": "No se mandó: este servidor todavía no sabe guardar «no lo voy a correr». Tu motivo sigue escrito.",
   "source-check-stale": "Llegó algo nuevo después de comprobar las fuentes: hay que revisarlo otra vez.",
   "request-not-retired": "Sólo se vuelve a abrir lo que cac retiró solo.",
   "request-kind": "Ese tipo de pedido no existe.",

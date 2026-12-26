@@ -1153,7 +1153,8 @@ impl RequestsView {
                 )
             })
             .children(seal)
-            .child(self.render_body(request, cx));
+            .child(self.render_body(request, cx))
+            .children(request.thread_comment.as_ref().filter(|_| open).map(|comment| self.render_comment(request, comment, cx)));
         column = if open {
             if request.can_answer {
                 column
@@ -1206,9 +1207,68 @@ impl RequestsView {
             column = column.child(self.render_misrouted(request, cx));
         }
         if let Some(problem) = self.problems.get(&code) {
-            column = column.child(div().id(SharedString::from(format!("request-problem-{code}"))).leading_xs().text_color(theme.danger).child(problem.clone()).test_support());
+            column = column.child(div().id(SharedString::from(format!("request-problem-{code}"))).leading_xs().text_color(theme.danger).aria_label(problem.clone()).child(problem.clone()).test_support());
         }
         column.test_support().into_any_element()
+    }
+
+    fn decline_unsupported(code: &str, cx: &App) -> AnyElement {
+        let line = tr(cx, "work:requests.declineUnsupported");
+        div()
+            .id(SharedString::from(format!("request-decline-unsupported-{code}")))
+            .leading_xs()
+            .text_color(cx.theme().muted_foreground)
+            .aria_label(line.clone())
+            .child(line)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// What the person wrote on the thread. It answers nothing: the buttons stay.
+    fn render_comment(&mut self, request: &AgentRequest, comment: &cac_core::RequestThreadComment, cx: &mut Context<Self>) -> AnyElement {
+        let code = request.code.clone();
+        let muted = cx.theme().muted_foreground;
+        let title = match request.can_answer {
+            true => tr(cx, "work:requests.thread.mine"),
+            false => cac_core::text_with(locale(cx), "work:requests.thread.theirs", &[("name", &request.requested_of.name)]),
+        };
+        let excerpt = self.rich(format!("request-comment-excerpt-{code}"), &comment.excerpt, &request.org_id, cx);
+        let link = (!comment.url.is_empty()).then(|| {
+            let (url, org) = (comment.url.clone(), request.org_id.clone());
+            div()
+                .flex()
+                .child(
+                    div()
+                        .id(SharedString::from(format!("request-comment-open-{code}")))
+                        .leading_xs()
+                        .text_color(cx.theme().link)
+                        .cursor_pointer()
+                        .hover(|style| style.underline())
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(url.clone(), org.clone(), cx)))
+                        .child(tr(cx, "work:requests.thread.open"))
+                        .test_support(),
+                )
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_3()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(cx.theme().info)
+            .child(
+                div()
+                    .id(SharedString::from(format!("request-comment-{code}")))
+                    .font_weight(FontWeight::MEDIUM)
+                    .aria_label(title.clone())
+                    .child(title)
+                    .test_support(),
+            )
+            .child(div().whitespace_normal().child(excerpt))
+            .child(div().leading_xs().text_color(muted).child(tr(cx, "work:requests.thread.note")))
+            .children(link)
+            .into_any_element()
     }
 
     /// «Recomiendo» and «Si dices que no»: a label and its line.
@@ -2115,6 +2175,7 @@ impl RequestsView {
                 });
                 div().flex().flex_col().gap_2().children(options.collect::<Vec<_>>()).children(beside(ask).map(|ask| div().flex().child(ask))).child(note_box(false, cx)).into_any_element()
             }
+            // Kept open even if the server stops offering it: the reason is theirs.
             RequestKind::Run if mode == Mode::Decline => {
                 let send_code = code.clone();
                 let typed = !Self::value(&decline, cx).trim().is_empty();
@@ -2124,9 +2185,10 @@ impl RequestsView {
                     .flex_col()
                     .gap_2()
                     .child(Self::textarea(format!("request-decline-reason-{code}"), &decline, false, cx).test_support())
+                    .children((!request.can_decline).then(|| Self::decline_unsupported(&code, cx)))
                     .child(
                         row()
-                            .child(Button::new(id("send-decline")).danger().small().label(tr(cx, "work:requests.sendDecline")).disabled(busy || !typed).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(Button::new(id("send-decline")).danger().small().label(tr(cx, "work:requests.sendDecline")).disabled(busy || !typed || !request.can_decline).on_click(cx.listener(move |this, _, _, cx| {
                                 let reason = Self::value(&why, cx);
                                 this.send(send_code.clone(), AnswerDraft::Decline { reason }, cx)
                             })))
@@ -2152,9 +2214,10 @@ impl RequestsView {
                                 let (note, output) = if by_hand { (Self::value(&typed, cx), String::new()) } else { (String::new(), Self::value(&pasted, cx)) };
                                 this.send(done_code.clone(), AnswerDraft::Done { note, output }, cx)
                             })))
-                            .child(Button::new(id("decline")).outline().small().label(tr(cx, "work:requests.decline")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.set_mode(&decline_code, Mode::Decline, cx))))
+                            .children(request.can_decline.then(|| Button::new(id("decline")).outline().small().label(tr(cx, "work:requests.decline")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.set_mode(&decline_code, Mode::Decline, cx)))))
                             .children(beside(ask)),
                     )
+                    .children((!request.can_decline).then(|| Self::decline_unsupported(&code, cx)))
                     .into_any_element()
             }
             RequestKind::Obtain => {
@@ -2184,7 +2247,12 @@ impl RequestsView {
             let when = cac_core::time_ago(request.answered_at.as_deref().unwrap_or_default(), &chrono::Utc::now(), language);
             let mut line = cac_core::text_with(language, "work:requests.outcome.by", &[("name", &person.name), ("when", &when)]);
             if request.answered_via == "session" {
-                line = format!("{line} · {}", tr(cx, "work:requests.outcome.viaSession"));
+                let session: String = request.answered_session.chars().take(8).collect();
+                let how = match session.is_empty() {
+                    true => tr(cx, "work:requests.outcome.viaSession"),
+                    false => cac_core::text_with(language, "work:requests.outcome.viaChat", &[("session", &session)]),
+                };
+                line = format!("{line} · {how}");
             }
             line
         });
@@ -2198,7 +2266,8 @@ impl RequestsView {
             .rounded(px(6.))
             .bg(theme.muted)
             .child(div().font_weight(FontWeight::MEDIUM).child(Self::selectable(format!("request-outcome-{code}"), cac_core::request_outcome(request, language))))
-            .when(!answer.note.is_empty() && request.kind != RequestKind::Test, |this| this.child(Self::selectable(format!("request-outcome-note-{code}"), answer.note.clone())))
+            // A decline's note repeats its reason, for clients that do not know it.
+            .when(!answer.note.is_empty() && !answer.declined && request.kind != RequestKind::Test, |this| this.child(Self::selectable(format!("request-outcome-note-{code}"), answer.note.clone())))
             .when(request.status == RequestStatus::Withdrawn && !request.withdraw_note.is_empty(), |this| this.child(Self::selectable(format!("request-outcome-withdraw-note-{code}"), request.withdraw_note.clone())))
             .children(output_block)
             .when(answer.edited && !answer.final_text.is_empty(), |this| this.child(div().leading_xs().child(Self::selectable(format!("request-outcome-final-{code}"), answer.final_text.clone()))))
@@ -3853,10 +3922,10 @@ mod tests {
     fn a_run_can_be_declined_with_its_reason_and_hand_steps_are_listed(cx: &mut TestAppContext) {
         let ana = ("u1", "Ana Ruiz");
         let (server, _) = one_of(vec![
-            request("req-n1", "run", "t1", ana, true, json!({ "command": "make key", "where": "laptop", "expected": "ok" })),
+            declinable("req-n1"),
             request("req-n2", "run", "t1", ana, true, json!({ "steps": ["Open the console", "Create the key"], "where": "console", "expected": "a key" })),
         ]);
-        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-n1/answer")).respond_with(ok(json!({ "code": "req-n1", "status": "answered" }))));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-n1/decline")).respond_with(ok(json!({ "code": "req-n1", "status": "answered" }))));
         let window = open_sized(&server, 2400., cx);
         show_list(window, "req-n1", cx);
         wait_until(cx, "the second card", |cx| on_screen(window, "request-req-n2", cx));
@@ -3867,11 +3936,126 @@ mod tests {
         click(window, "request-decline-req-n1", cx);
         click(window, "request-send-decline-req-n1", cx);
         cx.run_until_parked();
-        assert!(answers(&server, "req-n1").is_empty(), "a decline needs its reason");
+        assert!(declines(&server, "req-n1").is_empty(), "a decline needs its reason");
         type_in(window, "request-decline-reason-req-n1", "not today", cx);
         click(window, "request-send-decline-req-n1", cx);
-        wait_until(cx, "the decline, sent", |_| answers(&server, "req-n1").len() == 1);
-        assert_eq!(answers(&server, "req-n1")[0], json!({ "declined": true, "reason": "not today" }));
+        wait_until(cx, "the decline, sent", |_| declines(&server, "req-n1").len() == 1);
+        assert_eq!(declines(&server, "req-n1")[0], json!({ "reason": "not today" }));
+        assert!(answers(&server, "req-n1").is_empty(), "never as an answer, which an older server saves as done");
+        stop(cx);
+    }
+
+    fn declinable(code: &str) -> Value {
+        let mut run = request(code, "run", "t1", ("u1", "Ana Ruiz"), true, json!({ "command": "make key", "where": "laptop", "expected": "ok" }));
+        run["canDecline"] = json!(true);
+        run
+    }
+
+    fn declines(server: &FakeServer, code: &str) -> Vec<Value> {
+        let route = format!("/api/v1/requests/{code}/decline");
+        server.requests().iter().filter(|request| request.method.as_str() == "POST" && request.url.path() == route).map(|request| serde_json::from_slice(&request.body).unwrap()).collect()
+    }
+
+    /// A server that does not say it stores declines is not offered one, and
+    /// the card says why.
+    ///
+    /// Breakages caught: the button offered to an older server; no reason said;
+    /// «Hecho» lost with it.
+    #[gpui_kit::test]
+    fn an_older_server_is_not_offered_a_decline(cx: &mut TestAppContext) {
+        let (server, _) = one_of(vec![request("req-o1", "run", "t1", ("u1", "Ana Ruiz"), true, json!({ "command": "make key", "where": "laptop", "expected": "ok" }))]);
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-o1", cx);
+        assert!(on_screen(window, "request-done-req-o1", cx));
+        assert!(!on_screen(window, "request-decline-req-o1", cx));
+        assert_eq!(label(window, "request-decline-unsupported-req-o1", cx), "«No lo voy a correr» no está disponible: este servidor todavía no sabe guardarlo.");
+        stop(cx);
+    }
+
+    /// The server was rolled back under an open card: the 404 keeps what was
+    /// typed and says why it did not go.
+    ///
+    /// Breakages caught: the card closed or its reason wiped on a refusal; a
+    /// bare «not found»; the second try sending something else.
+    #[gpui_kit::test]
+    fn a_refused_decline_keeps_the_reason_and_says_why(cx: &mut TestAppContext) {
+        let (server, _) = one_of(vec![declinable("req-n3")]);
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-n3/decline")).respond_with(ResponseTemplate::new(404).set_body_string("404 page not found")));
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-n3", cx);
+        click(window, "request-decline-req-n3", cx);
+        type_in(window, "request-decline-reason-req-n3", "not today", cx);
+        click(window, "request-send-decline-req-n3", cx);
+        wait_until(cx, "the refusal", |cx| on_screen(window, "request-problem-req-n3", cx));
+        assert_eq!(label(window, "request-problem-req-n3", cx), "No se mandó: este servidor todavía no sabe guardar «no lo voy a correr». Tu motivo sigue escrito.");
+        click(window, "request-send-decline-req-n3", cx);
+        wait_until(cx, "the second try", |_| declines(&server, "req-n3").len() == 2);
+        assert_eq!(declines(&server, "req-n3")[1], json!({ "reason": "not today" }));
+        assert!(answers(&server, "req-n3").is_empty());
+        stop(cx);
+    }
+
+    /// A comment on the thread that does not answer is shown on the open card,
+    /// with its link; the usual buttons stay.
+    ///
+    /// Breakages caught: the comment dropped; another person's told as «tuyo»;
+    /// a link that does not open; the card without its buttons.
+    #[gpui_kit::test]
+    fn a_thread_comment_is_shown_and_answers_nothing(cx: &mut TestAppContext) {
+        let said = json!({ "excerpt": "thanks, I will look later", "url": "https://example.test/thread#c1", "at": "2026-11-24T10:00:00Z" });
+        let with = |code: &str, mine: bool| {
+            let mut run = request(code, "run", "t1", ("u1", "Ana Ruiz"), mine, json!({ "command": "make key", "where": "laptop", "expected": "ok" }));
+            run["threadComment"] = said.clone();
+            run
+        };
+        let (server, _) = one_of(vec![with("req-h1", true), with("req-h2", false), request("req-h3", "obtain", "t1", ("u1", "Ana Ruiz"), true, json!({ "what": "a key", "from": "Bea" }))]);
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-h1", cx);
+        wait_until(cx, "the last card", |cx| on_screen(window, "request-req-h3", cx));
+        assert_eq!(label(window, "request-comment-req-h1", cx), "Hay un comentario tuyo en el hilo");
+        assert_eq!(label(window, "request-comment-req-h2", cx), "Hay un comentario de Ana Ruiz en el hilo");
+        assert!(!on_screen(window, "request-comment-req-h3", cx));
+        assert_eq!(select_and_copy(window, "request-comment-excerpt-req-h1", cx).as_deref(), Some("thanks, I will look later"));
+        assert!(on_screen(window, "request-done-req-h1", cx), "still to be confirmed");
+        click_start(window, "request-comment-open-req-h1", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.test/thread#c1"));
+        stop(cx);
+    }
+
+    /// An answer recorded by chat says so and by which session; a declined
+    /// command does not repeat its reason in the note the server keeps for
+    /// older clients.
+    ///
+    /// Breakages caught: the session not named or named whole; an older
+    /// server's answer losing its line; the reason said twice.
+    #[gpui_kit::test]
+    fn an_answer_by_chat_names_its_session(cx: &mut TestAppContext) {
+        let by_chat = |code: &str, session: Option<&str>| {
+            let mut value = resolved(code);
+            value["answeredVia"] = json!("session");
+            value["answeredBy"] = json!({ "id": "u1", "name": "Ana Ruiz" });
+            value["answeredAt"] = json!("2026-11-24T10:00:00Z");
+            if let Some(session) = session {
+                value["answeredSession"] = json!(session);
+            }
+            value
+        };
+        let mut declined = by_chat("req-c3", None);
+        declined["kind"] = json!("run");
+        declined["answer"] = json!({ "declined": true, "reason": "not today", "note": "NOT RUN: not today" });
+        let closed = vec![by_chat("req-c1", Some("1a2b3c4d-5e6f-7a8b")), by_chat("req-c2", None), declined];
+        let server = live_server(&Arc::new(Mutex::new(Vec::new())), &Arc::new(Mutex::new(closed)));
+        let window = open_sized(&server, 2400., cx);
+        wait_until(cx, "the panel", |cx| on_screen(window, "panel-requests", cx));
+        click(window, "panel-requests", cx);
+        wait_until(cx, "«Resueltos»", |cx| on_screen(window, "requests-resolved", cx));
+        click(window, "requests-resolved", cx);
+        wait_until(cx, "the outcomes", |cx| on_screen(window, "request-outcome-req-c3", cx));
+        let by = select_and_copy(window, "request-outcome-by-req-c1", cx).unwrap_or_default();
+        assert!(by.ends_with("· registrado por chat, sesión 1a2b3c4d"), "{by}");
+        let by = select_and_copy(window, "request-outcome-by-req-c2", cx).unwrap_or_default();
+        assert!(by.ends_with("· desde una sesión"), "{by}");
+        assert!(!on_screen(window, "request-outcome-note-req-c3", cx), "the reason is said once");
         stop(cx);
     }
 
@@ -4099,6 +4283,53 @@ mod tests {
         wait_until(cx, "the mark goes", |cx| !on_screen(window, "request-doubt-req-d2", cx));
         assert!(on_screen(window, "request-approve-req-d2", cx), "kept, still to be answered");
         assert_eq!(server.hits("/api/v1/requests/req-d2/keep"), 1);
+        stop(cx);
+    }
+
+    /// The app against a real backend: it lists what a personal token asked,
+    /// shows the card, declines the command and reads it back. Ignored in a
+    /// normal run: `scripts/real-backend-pass.sh` sets the server up.
+    #[gpui_kit::test]
+    #[ignore = "needs a real backend: scripts/real-backend-pass.sh"]
+    fn against_a_real_server_a_run_is_listed_seen_and_declined(cx: &mut TestAppContext) {
+        let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set: run scripts/real-backend-pass.sh"));
+        let (url, password, run, chat) = (var("CAC_REAL_URL"), var("CAC_REAL_PASSWORD"), var("CAC_REAL_RUN"), var("CAC_REAL_CHAT"));
+        crate::testing::install_at(url, cx, |_| {});
+        // Signed in before the window opens, as `main.rs` does.
+        cx.executor().allow_parking();
+        let signed_in = cx.update(|cx| Backend::ask(cx, move |core| async move { core.login("ana", &password).await }));
+        signed_in.blocking_recv().expect("login ran").expect("the real server lets Ana in");
+        cx.run_until_parked();
+        let window = cx.update(|cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds { origin: Point::default(), size: size(px(1200.), px(2400.)) })),
+                ..WindowOptions::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Workspace::new(window, cx))).expect("open test window").0
+        });
+        let id = |name: &str| format!("request-{name}-{run}");
+        wait_until(cx, "the panel", |cx| on_screen(window, "panel-requests-count", cx));
+        click(window, "panel-requests", cx);
+        // The list: the command and the question are open; the third was answered.
+        wait_until(cx, "the run request", |cx| on_screen(window, &format!("request-{run}"), cx));
+        assert!(!on_screen(window, &format!("request-{chat}"), cx));
+        assert_eq!(select_and_copy(window, &id("summary"), cx).as_deref(), Some("Run the restore drill on the copy"));
+        assert!(on_screen(window, &id("output"), cx) && on_screen(window, &id("done"), cx));
+        assert!(!on_screen(window, &id("decline-unsupported"), cx), "this server says it can store a decline");
+
+        click(window, &id("decline"), cx);
+        type_in(window, &id("decline-reason"), "not this week", cx);
+        click(window, &id("send-decline"), cx);
+        wait_until(cx, "it leaves the open ones", |cx| !on_screen(window, &id("send-decline"), cx));
+        assert!(!on_screen(window, &id("problem"), cx));
+
+        wait_until(cx, "«Resueltos»", |cx| on_screen(window, "requests-resolved", cx));
+        click(window, "requests-resolved", cx);
+        wait_until(cx, "the outcomes", |cx| on_screen(window, &id("outcome"), cx) && on_screen(window, &format!("request-outcome-{chat}"), cx));
+        assert_eq!(select_and_copy(window, &id("outcome"), cx).as_deref(), Some("No se va a correr: not this week"));
+        assert!(!on_screen(window, &id("outcome-note"), cx));
+        let by = select_and_copy(window, &format!("request-outcome-by-{chat}"), cx).unwrap_or_default();
+        assert!(by.ends_with("· registrado por chat, sesión e2e5e551"), "{by}");
         stop(cx);
     }
 }

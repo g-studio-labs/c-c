@@ -503,6 +503,17 @@ pub struct RequestFiles {
     pub files: Vec<RequestFile>,
 }
 
+/// What the person wrote on the Basecamp thread that does not answer the request
+/// (`domain.ThreadComment`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct RequestThreadComment {
+    pub excerpt: String,
+    pub url: String,
+    pub at: String,
+}
+
 /// Un pedido tal como lo leen las apps (`domain.RequestView`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -553,6 +564,11 @@ pub struct AgentRequest {
     pub seal: Option<RequestSeal>,
     /// `task_done`: maybe no longer needed; it stays answerable.
     pub doubt: String,
+    /// The server stores «I will not run it»; an older one does not send this.
+    pub can_decline: bool,
+    pub thread_comment: Option<RequestThreadComment>,
+    /// Which session recorded an answer said in chat.
+    pub answered_session: String,
 }
 
 /// Las clases de acción: 1 actúa solo, 2 actúa y avisa, 3 pregunta al dueño
@@ -940,7 +956,7 @@ pub fn request_outcome(request: &AgentRequest, locale: Locale) -> String {
                 let reason = text(locale, &format!("work:requests.outcome.withdrawReason.{own}"));
                 return text_with(locale, "work:requests.outcome.retiredItself", &[("reason", &reason)]);
             }
-            known @ ("agent_resolved" | "already_done" | "plan_changed" | "replaced" | "badly_made") => known,
+            known @ ("agent_resolved" | "plan_changed" | "replaced" | "badly_made") => known,
             _ => "other",
         };
         let reason = text(locale, &format!("work:requests.outcome.withdrawReason.{reason}"));
@@ -1605,10 +1621,20 @@ impl Requests {
         let Some(answer) = build_answer(&draft) else {
             return Err(ApiError::Server { status: 400, code: "request-invalid".into(), message: "missing what this kind needs".into() });
         };
-        let body = serde_json::to_value(&answer).unwrap_or_default();
-        let done: AgentRequest = match self.core.call("POST", &format!("/api/v1/requests/{code}/answer"), Some(body)).await {
+        // A decline has its own route: a server without it answers 404 and
+        // stores nothing, where /answer would save a bare «done».
+        let (route, body) = match answer.declined {
+            true => ("decline", serde_json::json!({ "reason": answer.reason })),
+            false => ("answer", serde_json::to_value(&answer).unwrap_or_default()),
+        };
+        let done: AgentRequest = match self.core.call("POST", &format!("/api/v1/requests/{code}/{route}"), Some(body)).await {
             Ok(done) => done,
             Err(error) => {
+                // «not-found» is a server that has the route and not the request.
+                if answer.declined && matches!(&error, ApiError::Server { status: 404, code, .. } if code != "not-found") {
+                    let message = "this server cannot store a decline yet".into();
+                    return Err(ApiError::Server { status: 404, code: "request-decline-unsupported".into(), message });
+                }
                 // The card did not know yet: read it again so it shows what changed.
                 if matches!(&error, ApiError::Server { code, .. } if code == "source-check-stale") {
                     self.open_changed().await;

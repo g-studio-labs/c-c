@@ -977,6 +977,13 @@
     "from": "Lo tiene",
     "ready": "Ya está",
     "errAnswer": "No se pudo contestar",
+    "thread": {
+      "mine": "Hay un comentario tuyo en el hilo",
+      "theirs": "Hay un comentario de {{name}} en el hilo",
+      "note": "No contesta este pedido: confírmalo con los botones o por chat.",
+      "open": "Ver el comentario"
+    },
+    "declineUnsupported": "«No lo voy a correr» no está disponible: este servidor todavía no sabe guardarlo.",
     "outcome": {
       "approved": "Aprobado",
       "approvedEdited": "Aprobado con cambios",
@@ -988,6 +995,7 @@
       "withdrawn": "Retirado por el agente",
       "by": "{{name}} · {{when}}",
       "viaSession": "desde una sesión",
+      "viaChat": "registrado por chat, sesión {{session}}",
       "published": "Ver dónde se publicó",
       "declined": "No se va a correr: {{reason}}",
       "withdrawnBecause": "Retirado por el agente: {{reason}}",

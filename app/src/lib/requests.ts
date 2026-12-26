@@ -62,6 +62,13 @@ export interface RequestPerson {
   name: string;
 }
 
+/** What the person wrote on the Basecamp thread that does not answer the request. */
+export interface RequestThreadComment {
+  excerpt: string;
+  url?: string;
+  at: string;
+}
+
 export interface AgentRequest {
   id: string;
   code: string;
@@ -87,6 +94,9 @@ export interface AgentRequest {
   withdrawReason?: string;
   canAnswer: boolean;
   link: string;
+  threadComment?: RequestThreadComment;
+  /** Which session recorded an answer said in chat. */
+  answeredSession?: string;
 }
 
 export type RequestScope = "mine" | "team";

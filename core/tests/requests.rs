@@ -656,3 +656,34 @@ async fn a_link_shows_its_request_under_any_filter_until_the_filter_changes() {
     rig.core.requests().set_filter(cac_core::RequestFilter::default()).await;
     assert!(!rig.core.requests().state().closed.iter().any(|r| r.code == "req-old"), "cambiar de filtro lo suelta");
 }
+
+/// «No lo voy a correr» has its own route: a server that does not know it
+/// answers 404 and stores nothing, instead of saving a bare «done» on /answer.
+///
+/// Breakages caught: the decline sent to /answer; the reason lost on the way;
+/// the older server's 404 read as anything but «it cannot store it yet»; a
+/// request that is really gone blamed on the server's age.
+#[tokio::test]
+async fn a_decline_goes_to_its_own_route_and_a_server_without_it_says_so() {
+    let rig = rig().await;
+    let decline = || AnswerDraft::Decline { reason: " not today ".into() };
+    let mut done = request("req-a1", "t1", ("u1", "Ana Ruiz"), true);
+    done["kind"] = json!("run");
+    done["status"] = json!("answered");
+    done["answer"] = json!({ "declined": true, "reason": "not today" });
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a1/decline")).respond_with(ok(done)).mount(&rig.server).await;
+    rig.core.requests().answer("req-a1", decline()).await.unwrap();
+    assert_eq!(posted(&rig.server, "/api/v1/requests/req-a1/decline").await, [json!({ "reason": "not today" })]);
+    assert!(posted(&rig.server, "/api/v1/requests/req-a1/answer").await.is_empty());
+
+    // An older server: the route is not there, the router's plain 404.
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-a2/decline")).respond_with(ResponseTemplate::new(404).set_body_string("404 page not found")).mount(&rig.server).await;
+    let refused = rig.core.requests().answer("req-a2", decline()).await.unwrap_err();
+    assert!(matches!(&refused, cac_core::ApiError::Server { status: 404, code, .. } if code == "request-decline-unsupported"), "{refused:?}");
+    assert!(posted(&rig.server, "/api/v1/requests/req-a2/answer").await.is_empty(), "nothing is stored as done");
+
+    let gone = ResponseTemplate::new(404).set_body_json(json!({ "success": false, "error": "not-found", "message": "Not found" }));
+    Mock::given(method("POST")).and(path("/api/v1/requests/req-l1/decline")).respond_with(gone).mount(&rig.server).await;
+    let refused = rig.core.requests().answer("req-l1", decline()).await.unwrap_err();
+    assert!(!matches!(&refused, cac_core::ApiError::Server { code, .. } if code == "request-decline-unsupported"), "{refused:?}");
+}

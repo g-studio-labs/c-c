@@ -182,3 +182,46 @@ describe("closed requests", () => {
     expect(screen.queryByRole("button", { name: "Reopen" })).toBeNull();
   });
 });
+
+/**
+ * Breakages caught: a thread comment dropped or told as «yours» to someone
+ * else; a comment that takes the buttons away; an answer by chat that does not
+ * name its session; a declined command whose reason is said twice.
+ */
+describe("what the server says about an answer", () => {
+  const threadComment = { excerpt: "thanks, I will look later", url: "https://example.test/thread#c1", at: new Date().toISOString() };
+  const obtain = (): AgentRequest => ({ ...base("obtain"), body: { what: "the key", from: "Bea" }, threadComment });
+
+  it("shows the thread comment with its link and keeps the buttons", () => {
+    useAuthStore.setState({ session: { id: "me", username: "jose" } });
+    mount(obtain());
+    expect(screen.getByText("You left a comment on the thread")).toBeTruthy();
+    expect(screen.getByText("thanks, I will look later")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "See the comment" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Got it" })).toBeTruthy();
+    cleanup();
+    mount({ ...obtain(), canAnswer: false, requestedOf: { id: "bea", name: "Bea" } });
+    expect(screen.getByText("Bea left a comment on the thread")).toBeTruthy();
+    cleanup();
+    mount({ ...obtain(), status: "answered", canAnswer: false });
+    expect(screen.queryByText("You left a comment on the thread")).toBeNull();
+  });
+
+  it("an answer recorded by chat names its session", () => {
+    const answered = (answeredSession?: string): AgentRequest => ({
+      ...base("obtain"), status: "answered", canAnswer: false, body: { what: "k", from: "b" }, answer: {},
+      answeredVia: "session", answeredBy: { id: "me", name: "Jose" }, answeredAt: new Date().toISOString(), answeredSession,
+    });
+    mount(answered("1a2b3c4d-5e6f-7a8b"));
+    expect(screen.getByText(/· recorded by chat, session 1a2b3c4d$/)).toBeTruthy();
+    cleanup();
+    mount(answered());
+    expect(screen.getByText(/· from a session$/)).toBeTruthy();
+  });
+
+  it("says a declined command's reason once", () => {
+    mount({ ...base("run"), status: "answered", canAnswer: false, body: { command: "make drill" }, answer: { declined: true, reason: "not today", note: "NOT RUN: not today" } });
+    expect(screen.getByText("Won't be run: not today")).toBeTruthy();
+    expect(screen.queryByText("NOT RUN: not today")).toBeNull();
+  });
+});

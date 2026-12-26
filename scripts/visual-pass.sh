@@ -24,6 +24,9 @@ declare -A LINKS=(
   [requests-approve]="cac://requests?open=req-t9wfh4"
   [requests-run]="cac://requests?open=req-b3xn8s"
   [requests-withdrawn]="cac://requests"
+  [requests-chat]="cac://requests"
+  [requests-comment]="cac://requests?open=req-c8mn4t"
+  [requests-no-decline]="cac://requests?open=req-n5rq7w"
   [requests-doubt]="cac://requests?open=req-m4cq7h"
   [requests-asked]="cac://requests?open=req-k7m2qd"
   [requests-fold]="cac://requests?open=req-t9wfh4"
@@ -44,7 +47,8 @@ declare -A LINKS=(
 )
 # Screens that need something pressed before the picture: «x,y» inside the window, one click each.
 declare -A CLICKS=(
-  [requests-withdrawn]="518,224"
+  [requests-withdrawn]="599,224"
+  [requests-chat]="518,224"
   [requests-fold]="475,698"
   [requests-sources]="558,284"
 )

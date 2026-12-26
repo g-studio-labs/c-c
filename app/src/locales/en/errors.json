@@ -300,6 +300,7 @@
   "grant-mismatch": "The grant doesn't match what you want to run: ask again.",
   "in-person-only": "A person decides this in the app, not a token.",
   "no-linked-pc": "No computer is linked in My PC",
+  "request-decline-unsupported": "Not sent: this server does not know how to store “I won’t run it” yet. Your reason is still there.",
   "source-check-stale": "Something arrived after the sources were checked: it has to be checked again.",
   "request-not-retired": "Only what cac withdrew on its own can be reopened.",
   "request-kind": "That kind of request doesn't exist.",

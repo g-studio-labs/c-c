@@ -190,7 +190,42 @@ fn follow_ups(mut cards: Vec<Value>) -> Vec<Value> {
     let mut stale = sales("req-s5tq2m", 50, "stale", "Esperar: el hilo cambió después de comprobarlo y la respuesta puede estar ahí.");
     stale["seal"]["change"] = json!({ "kind": "comment", "who": "Marta", "title": "Ventas › Cotizaciones abiertas", "url": "https://example.test/thread", "excerpt": "Las vencidas déjenlas en rojo por ahora.", "at": ago(20) });
     cards.push(stale);
+    // Served by a server without the decline route: no `canDecline`.
+    cards.push(seeded(Seed {
+        code: "req-n5rq7w", kind: "run", class: None, task: ("demo-188", "Los respaldos de reservas se restauran una vez al mes"), minutes_ago: 80,
+        summary: "Borrar la copia del ensayo anterior.",
+        body: json!({ "command": "make drop-drill-copy", "where": "Tu terminal", "expected": "OK" }),
+        context: json!({}), from_task: json!({ "where": "Ensayo terminado." }), stage: "rest", deliverable: ("d4", "Los respaldos de reservas se restauran una vez al mes"),
+    }));
+    // A comment on the thread that answers nothing, on a command this server can store a decline for.
+    let mut commented = seeded(Seed {
+        code: "req-c8mn4t", kind: "run", class: None, task: ("demo-188", "Los respaldos de reservas se restauran una vez al mes"), minutes_ago: 70,
+        summary: "Correr el ensayo de restauración en la copia.",
+        body: json!({ "command": "make restore-drill", "where": "Tu terminal", "expected": "OK" }),
+        context: json!({}), from_task: json!({ "where": "Script listo." }), stage: "rest", deliverable: ("d4", "Los respaldos de reservas se restauran una vez al mes"),
+    });
+    commented["canDecline"] = json!(true);
+    commented["threadComment"] = json!({ "excerpt": "Gracias, lo veo más tarde.", "url": "https://example.test/thread#c1", "at": ago(5) });
+    cards.push(commented);
+    for card in &mut cards {
+        if card["code"] == "req-b3xn8s" {
+            card["canDecline"] = json!(true);
+        }
+    }
     cards
+}
+
+/// Answered by what was said in chat, recorded by a session.
+fn by_chat() -> Value {
+    let mut item = request("req-y2ks9d", "decide", None, ("u1", "Ana Ruiz"), false, json!({ "question": "¿Cargamos el historial esta noche?", "options": [{ "label": "Sí", "consequence": "Se aplica hoy." }] }));
+    item["summary"] = json!("¿Cargamos el historial esta noche?");
+    item["status"] = json!("answered");
+    item["answer"] = json!({ "option": "Sí" });
+    item["answeredBy"] = json!({ "id": "u1", "name": "Ana Ruiz" });
+    item["answeredAt"] = json!("2026-11-24T10:00:00Z");
+    item["answeredVia"] = json!("session");
+    item["answeredSession"] = json!("1a2b3c4d-5e6f-4a8b-9c0d-1e2f3a4b5c6d");
+    item
 }
 
 /// What cac withdrew on its own, which can be reopened.
@@ -452,8 +487,10 @@ async fn run() {
         Mock::given(method("GET")).and(path_regex("^/api/v1/task-lists/[^/]+/statuses$")).respond_with(ok(json!([column]))),
         list("team", "open").respond_with(ok(Value::Array(team))),
         list("mine", "open").respond_with(ok(Value::Array(mine))),
-        list("mine", "closed").respond_with(ok(json!([retired(), withdrawn()]))),
-        list("team", "closed").respond_with(ok(json!([retired(), withdrawn()]))),
+        list("mine", "closed").respond_with(ok(json!([by_chat(), retired(), withdrawn()]))),
+        list("team", "closed").respond_with(ok(json!([by_chat(), retired(), withdrawn()]))),
+        list("mine", "withdrawn").respond_with(ok(json!([retired(), withdrawn()]))),
+        list("team", "withdrawn").respond_with(ok(json!([retired(), withdrawn()]))),
         get("/api/v1/requests/req-h6rd3v").respond_with(ok(withdrawn())),
         get("/api/v1/chat/following").respond_with(ok(json!([]))),
         get("/api/v1/chat/latest").respond_with(ok(json!([]))),
