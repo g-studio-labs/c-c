@@ -4555,6 +4555,7 @@ fn tool_defs() -> Value {
                     "action": { "type": "string", "description": "What you want allowed, as the authority map names it (message.client, message.tcg, prod.data_change, merge, decision.stack.change…). Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
                     "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it: the server decides the class and who gets it." },
+                    "sources": { "type": "array", "description": "Where you looked before asking: [{kind: thread|hub|cerebro|cac, name, url, date, found}]. Required for a question to a client. Another session checks them with check_request_sources.", "items": { "type": "object" } },
                     "context": { "type": "object", "description": "What the person needs to answer without asking back: why, checked (what you already looked up and where), ifYes, ifNo, changesWhatClientSeesOrPays (boolean, for question.client), whyNotAgent (kind run), links. A class 4 request needs why, ifYes and ifNo. checked is always required." }
                 },
                 "required": ["taskId", "kind", "summary", "body", "context"]
@@ -4596,10 +4597,24 @@ fn tool_defs() -> Value {
                     "action": { "type": "string", "description": "What you want allowed, as the authority map names it. Run classify_action first. Stack, architecture, and infra decisions are internal-only and forbidden on client:* / tcg:*." },
                     "surface": { "type": "string", "description": "Where it happens (internal:app, internal:prod:…, client:basecamp, client:final, dwit:cac, tcg:basecamp…)." },
                     "minClass": { "type": "integer", "minimum": 1, "maximum": 4, "description": "Raises the class, never lowers it." },
+                    "sources": { "type": "array", "description": "Replaces the sources; the text or sources changing drops an earlier check.", "items": { "type": "object" } },
                     "context": { "type": "object", "description": "why, checked, ifYes, ifNo, changesWhatClientSeesOrPays, whyNotAgent, links: what the person needs to answer without asking back." },
                     "publishedUrl": { "type": "string", "description": "Only this, on an approved message: where you published it." }
                 },
                 "required": ["id"]
+            }
+        },
+        {
+            "name": "check_request_sources",
+            "description": "Check the sources of a request another session wrote: open each one, confirm the answer is not already there and the text says nothing they contradict, then record PASA or FALLA. A pass marks it «Source-checked» until a new comment, page or text change. Never your own request. Needs `tasks:write`.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "req-… code." },
+                    "verdict": { "type": "string", "enum": ["PASA", "FALLA"] },
+                    "what": { "type": "string", "description": "What you opened and what you found, one paragraph." }
+                },
+                "required": ["id", "verdict", "what"]
             }
         },
         {
@@ -8643,6 +8658,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             }
             body["body"] = args.get("body").cloned().unwrap_or(json!({}));
             attach_request_files(args, &mut body["body"])?;
+            if let Some(sources) = args.get("sources") {
+                body["sources"] = sources.clone();
+            }
             push_authority_fields(args, &mut body)?;
             declare_request_rules(&mut body);
             let out = api_post(cfg, "/api/v1/requests", body)?;
@@ -8693,9 +8711,21 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 attach_request_files(args, &mut body["body"])?;
             }
+            if let Some(sources) = args.get("sources") {
+                body["sources"] = sources.clone();
+            }
             push_authority_fields(args, &mut body)?;
             let out = api_patch(cfg, &format!("/api/v1/requests/{}", urlencode(&id)), body)?;
             Ok(request_written(&out))
+        }
+
+        "check_request_sources" => {
+            let id = request_id(args)?;
+            let session = std::env::var("CLAUDE_CODE_SESSION_ID").map_err(|_| "only a Claude Code session checks sources")?;
+            let body = json!({ "verdict": arg_str(args, "verdict").ok_or("verdict is required")?,
+                "what": arg_str(args, "what").ok_or("what is required")?, "session": session });
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/source-check", urlencode(&id)), body)?;
+            Ok(request_view(&out))
         }
 
         "answer_request" => {
@@ -13230,6 +13260,23 @@ mod tests {
         let (_, p, b) = log.last().unwrap();
         assert_eq!(p, "/api/v1/requests/req-7k2m9x/withdraw");
         assert_eq!(*b, json!({ "reason": "already_done", "note": "" }));
+    }
+
+    /// Catches: sources dropped on the way; a check sent without the session,
+    /// which would let the author check itself.
+    #[test]
+    fn a_source_check_carries_the_sources_and_the_checking_session() {
+        let (cfg, seen) = fake_cac(|_, _, _| a_request("open"));
+        std::env::set_var("CLAUDE_CODE_SESSION_ID", "checker");
+        call(&cfg, "create_request", json!({ "taskId": "cac-10", "kind": "obtain", "summary": "s",
+            "body": { "what": "w" }, "context": { "checked": "c" }, "sources": [{ "kind": "hub", "name": "Hub" }] }));
+        call(&cfg, "check_request_sources", json!({ "id": "req-7k2m9x", "verdict": "PASA", "what": "read" }));
+        let log = seen.lock().unwrap();
+        let (_, _, sent) = log.iter().find(|(_, p, _)| p == "/api/v1/requests").unwrap();
+        assert_eq!(sent["sources"], json!([{ "kind": "hub", "name": "Hub" }]));
+        let (_, p, b) = log.last().unwrap();
+        assert_eq!(p, "/api/v1/requests/req-7k2m9x/source-check");
+        assert_eq!(*b, json!({ "verdict": "PASA", "what": "read", "session": "checker" }));
     }
 
     /// Un pedido adjunta el contenido de los ficheros que nombra por su ruta
