@@ -315,7 +315,7 @@
     "emptyTrashBody": "This permanently deletes everything in it. This cannot be undone.",
     "errDelete": "Could not delete",
     "errRestore": "Could not restore",
-    "errLoadTrash": "Couldn't load the trash.",
+    "errLoadTrash": "Could not load the trash",
     "errTrash": "Couldn't move the page to the trash.",
     "errEmptyTrash": "Could not empty the trash",
     "errMove": "Could not move the page",
@@ -328,7 +328,6 @@
     "exportNeedsDesktopBody": "A browser tab can't write a folder to disk.",
     "exportFailed": "Export failed",
     "errSaveNote": "Could not save",
-    "errLoadTrash": "Could not load the trash",
     "errSearch": "Search failed",
     "couldNotLoadPage": "Could not load this page.",
     "linkToPage": "Link to a page (⌘K)",
@@ -989,7 +988,20 @@
       "withdrawn": "Withdrawn by the agent",
       "by": "{{name}} · {{when}}",
       "viaSession": "from a session",
-      "published": "See where it was published"
+      "published": "See where it was published",
+      "declined": "Won't be run: {{reason}}",
+      "withdrawnBecause": "Withdrawn by the agent: {{reason}}",
+      "withdrawReason": {
+        "agent_resolved": "the agent solved it",
+        "already_done": "it was already done",
+        "plan_changed": "the plan changed",
+        "replaced": "another request replaced it",
+        "badly_made": "it was badly made",
+        "other": "another reason",
+        "task_done": "the task was finished",
+        "already_published": "that message was already published"
+      },
+      "retiredItself": "Withdrawn on its own: {{reason}}"
     },
     "class": {
       "1": "Acts alone",
@@ -1040,6 +1052,75 @@
       "revert": "To undo",
       "verified": "Checked",
       "copy": "Copy"
+    },
+    "approvePublish": "Approve and publish",
+    "decline": "I won't run it",
+    "declineReason": "Why you won't run it",
+    "sendDecline": "Don't run it, for this reason",
+    "outputOptional": "Paste what came out here (optional)",
+    "recommendation": "I recommend",
+    "ifNo": "If you say no",
+    "draftTo": "Exact text · goes to",
+    "checkedFold": "What was checked and why it reaches you",
+    "summary": "Summary",
+    "fromTask": {
+      "title": "From the task",
+      "where": "Where it stands",
+      "requirement": "Requirement",
+      "page": "Page",
+      "decision": "Decision",
+      "pr": "PR",
+      "nothing": "No requirement, pages, decisions or PRs linked."
+    },
+    "group": {
+      "start": "To get started · {{title}}",
+      "startNote_one": "{{count}} request",
+      "startNote_other": "{{count}} requests, in the order asked",
+      "rest": "Everything else",
+      "restNote": "urgent first"
+    },
+    "reopen": "Reopen",
+    "doubtTaskDone": "It may no longer be needed: the task was finished after this was asked.",
+    "doubtNote": "It is not withdrawn on its own: you decide.",
+    "ask": {
+      "button": "Ask",
+      "title": "Your question · does not count as an answer",
+      "first": "Your question…",
+      "send": "Send",
+      "you": "You",
+      "session": "Session «{{name}}»",
+      "someSession": "A session",
+      "error": "Could not ask",
+      "state": {
+        "pending": "your computer is not listening · delivered when it is back",
+        "choose": "several sessions · pick who answers in My PC",
+        "offered": "delivered to «{{name}}» · waiting",
+        "taken": "taken by «{{name}}»",
+        "orphaned": "«{{name}}» closed without answering"
+      },
+      "otherSession": "not the session that made the request"
+    },
+    "seal": {
+      "chip": "✓ Source-checked",
+      "chipHint": "Sources checked",
+      "checked": "Sources checked · the answer is not there",
+      "pending": "No seal: it says where it looked, but no other session has checked it yet.",
+      "failed": "No seal: another session checked it and it did not pass.",
+      "checkedBy": "Checked by",
+      "checkLine": "Another session · {{when}} · PASS on this exact text",
+      "failLine": "Another session · {{when}} · FAIL",
+      "kind": {
+        "thread": "Thread",
+        "hub": "Hub",
+        "cerebro": "Cerebro",
+        "cac": "cac"
+      },
+      "staleComment": "A new comment arrived; it has to be checked again",
+      "stalePage": "A cited page changed; it has to be checked again",
+      "staleWho": "{{who}} · {{when}} in",
+      "staleWhen": "{{when}} in",
+      "staleBefore": "Checked at {{when}}, before that change. The session that wrote it has been told.",
+      "staleHint": "«Approve» returns when another session checks it again. With «Edit and approve» you publish it yourself, without the seal."
     }
   },
   "goals": {

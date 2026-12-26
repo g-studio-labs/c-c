@@ -224,7 +224,7 @@ pub use ansi::{ansi_spans, AnsiColor, AnsiSpan};
 pub use prose::prose_for_painting;
 pub use request_links::{link_segments, LinkSegment};
 pub use requests::{
-    because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
+    because_line, build_answer, class_is_shadow, class_label, elsewhere_label, request_outcome, waiting_label, ActionRecord, AgentRequest, AnswerDraft, AuthorityRule, rule_change, rule_replacement, RuleChange, MisroutedReason, PolicyMode, RequestContext, RequestContextLink, RequestTaskContext, QuestionSource, RequestQuestion, RequestReply, RequestSource, RequestSeal, RequestChange, SourceCheck, SEAL_CHECKED, SEAL_FAILED, SEAL_STALE, RequestMisrouted, RequestAnswer, RequestBody, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestOption, RequestPaging, RequestPerson, RequestScope, RequestStatus, RequestStatusFilter,
     RequestTask, Requests, RequestsElsewhere, RequestsState, Screenshot,
 };
 pub use prefs::{first_spoken, folds_panel, is_dark, mutes_call, opens_note_search, opens_search, rail_slot, unread_step, shortcut_text, KeysHeld, ThemePreference, WorkLayout};

@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use cac_core::{because_line, class_is_shadow, class_label, AgentRequest, AnswerDraft, InboxTarget, LinkSegment, MisroutedReason, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestScope, RequestStatus, RequestStatusFilter};
+use cac_core::{because_line, class_is_shadow, class_label, AgentRequest, AnswerDraft, InboxTarget, LinkSegment, MisroutedReason, QuestionSource, RequestContextLink, SEAL_CHECKED, SEAL_FAILED, SEAL_STALE, RequestFile, RequestFileSlot, RequestFilter, RequestKind, RequestScope, RequestStatus, RequestStatusFilter};
 use cac_mcp::host::Opened;
 use cac_mcp::text_file::Refusal;
 use gpui_kit::assets::IconName as Lucide;
@@ -61,6 +61,8 @@ enum Mode {
     Fails,
     /// «No debió llegarme»: se elige la razón y se marca.
     Misrouted,
+    /// «No lo voy a correr»: the reason, required.
+    Decline,
 }
 
 /// Lo que se sabe de una ruta de esta máquina que nombra un pedido: si se
@@ -99,6 +101,10 @@ struct Card {
     misroute_note: Entity<TextareaState>,
     reason: Entity<TextareaState>,
     output: Entity<TextareaState>,
+    /// Why a command will not be run.
+    decline: Entity<TextareaState>,
+    /// «Preguntar».
+    question: Entity<TextareaState>,
     /// La razón elegida de «No debió llegarme»; sin elegir no se puede marcar.
     misroute: Option<MisroutedReason>,
     /// La captura adjunta a un pedido de prueba: su ruta y su nombre.
@@ -324,8 +330,10 @@ impl RequestsView {
         let note = field(tr(cx, "work:requests.noteOptional"), window, cx);
         let misroute_note = field(tr(cx, "work:requests.noteOptional"), window, cx);
         let reason = field(tr(cx, "work:requests.rejectReason"), window, cx);
-        let output = field(tr(cx, "work:requests.output"), window, cx);
-        for input in [&text, &note, &misroute_note, &reason, &output] {
+        let output = field(tr(cx, "work:requests.outputOptional"), window, cx);
+        let decline = field(tr(cx, "work:requests.declineReason"), window, cx);
+        let question = field(tr(cx, "work:requests.ask.first"), window, cx);
+        for input in [&text, &note, &misroute_note, &reason, &output, &decline, &question] {
             // Los botones que piden texto se encienden al escribirlo.
             self._subscriptions.push(cx.subscribe(input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -333,7 +341,7 @@ impl RequestsView {
                 }
             }));
         }
-        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, misroute_note, reason, output, misroute: None, shot: None, shooting: false });
+        self.cards.insert(code.to_string(), Card { mode: Mode::Idle, text, note, misroute_note, reason, output, decline, question, misroute: None, shot: None, shooting: false });
     }
 
     fn value(field: &Entity<TextareaState>, cx: &App) -> String {
@@ -434,6 +442,69 @@ impl RequestsView {
             .ok();
         })
         .detach();
+    }
+
+    /// «Enviar»: the question goes out and the field is left clean. It answers nothing.
+    fn ask(&mut self, code: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.cards.get(&code) else { return };
+        let question = Self::value(&card.question, cx).trim().to_string();
+        if question.is_empty() || !self.busy.insert(code.clone()) {
+            return;
+        }
+        self.problems.remove(&code);
+        cx.notify();
+        let asked = code.clone();
+        let done = Backend::ask(cx, move |core| async move { core.requests().ask(&asked, &question).await });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(result) = done.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                this.busy.remove(&code);
+                match result {
+                    Ok(_) => {
+                        if let Some(card) = this.cards.get(&code) {
+                            card.question.update(cx, |field, cx| field.set_value("", window, cx));
+                        }
+                    }
+                    Err(error) => {
+                        let said = error_text(cx, &error, "work:requests.ask.error");
+                        this.problems.insert(code, said);
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn reopen(&mut self, code: String, cx: &mut Context<Self>) {
+        if !self.busy.insert(code.clone()) {
+            return;
+        }
+        self.problems.remove(&code);
+        cx.notify();
+        let asked = code.clone();
+        let done = Backend::ask(cx, move |core| async move { core.requests().reopen(&asked).await });
+        cx.spawn(async move |this, cx| {
+            let Ok(result) = done.await else { return };
+            this.update(cx, |this, cx| {
+                this.busy.remove(&code);
+                if let Err(error) = result {
+                    let said = error_text(cx, &error, "work:requests.errAnswer");
+                    this.problems.insert(code, said);
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.unfolded.remove(key) {
+            self.unfolded.insert(key.to_string());
+        }
+        cx.notify();
     }
 
     /// «Marcar»: dice por qué no debió llegarle. Con su propia nota (opcional). Sale bien → el pedido sigue donde estaba, con su marca.
@@ -908,6 +979,27 @@ impl RequestsView {
                         )
                     })
             }))
+            .children(request.seal.as_ref().filter(|seal| open && seal.state == SEAL_CHECKED).map(|_| {
+                let key = format!("request-sources-{code}");
+                let hint = tr(cx, "work:requests.seal.chipHint");
+                let label = tr(cx, "work:requests.seal.chip");
+                div()
+                    .id(SharedString::from(format!("request-seal-{code}")))
+                    .px_2()
+                    .py_0p5()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.info)
+                    .text_color(theme.info)
+                    .leading_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
+                    .aria_label(label.clone())
+                    .child(label)
+                    .test_support()
+            }))
             .child(
                 div()
                     .id(SharedString::from(format!("request-task-{code}")))
@@ -942,8 +1034,18 @@ impl RequestsView {
                     .on_click(cx.listener(move |this, _, _, cx| this.copy(copy_code.clone(), Some(copy_code.clone()), cx))),
             );
 
-        let summary = self.rich(format!("request-summary-{code}"), &request.summary, &request.org_id, cx);
-        let summary_paths = self.path_actions(&format!("request-summary-{code}"), &[&request.summary], cx);
+        let (question, source) = request.question();
+        let question_id = match source {
+            QuestionSource::Summary => format!("request-summary-{code}"),
+            QuestionSource::Body | QuestionSource::Context => format!("request-question-{code}"),
+        };
+        let headline = self.rich(question_id.clone(), question, &request.org_id, cx);
+        let headline_paths = self.path_actions(&question_id, &[question], cx);
+        let recommendation = request.recommendation().map(|text| self.said_line("recommendation", "work:requests.recommendation", primary, text, request, cx));
+        let if_no = request.if_no().filter(|_| open).map(|text| self.said_line("ifno", "work:requests.ifNo", muted, text, request, cx));
+        let seal = request.seal.as_ref().filter(|_| open).and_then(|seal| self.render_seal(request, seal, cx));
+        let from_task = request.task_context.as_ref().filter(|_| open).map(|context| self.render_from_task(request, context, cx));
+        let checked = self.render_checked(request, source, asked, because, cx);
         let (tops, anchor, scroll, noted) = (self.tops.clone(), self.anchor.clone(), self.scroll.clone(), code.clone());
         let mut column = div()
             .id(SharedString::from(format!("request-{code}")))
@@ -984,20 +1086,29 @@ impl RequestsView {
             .bg(crate::theme::css_color("raised", cx))
             .leading_sm()
             .child(header)
-            .child(div().whitespace_normal().child(summary))
-            .children(summary_paths)
-            .child(div().leading_xs().text_color(muted).child(asked))
-            .children(because.map(|line| {
-                let text = format!("{} {line}", tr(cx, "work:requests.because.title"));
-                div()
-                    .id(SharedString::from(format!("request-because-{code}")))
-                    .leading_xs()
-                    .text_color(muted)
-                    .aria_label(text.clone())
-                    .child(Self::selectable(format!("request-because-text-{code}"), text))
-                    .test_support()
-            }))
-            .children(self.render_context(request, cx))
+            .child(div().whitespace_normal().text_size(rems(1.)).font_weight(FontWeight::SEMIBOLD).child(headline))
+            .children(headline_paths)
+            .children(recommendation)
+            .children(if_no)
+            .when(open && request.doubt == "task_done", |this| {
+                let line = tr(cx, "work:requests.doubtTaskDone");
+                this.child(
+                    div()
+                        .id(SharedString::from(format!("request-doubt-{code}")))
+                        .flex()
+                        .flex_col()
+                        .px_3()
+                        .py_2()
+                        .rounded(px(6.))
+                        .bg(theme.warning.opacity(0.15))
+                        .leading_xs()
+                        .aria_label(line.clone())
+                        .child(div().text_color(theme.warning).child(line))
+                        .child(div().text_color(muted).child(tr(cx, "work:requests.doubtNote")))
+                        .test_support(),
+                )
+            })
+            .children(seal)
             .child(self.render_body(request, cx));
         column = if open {
             if request.can_answer {
@@ -1016,8 +1127,12 @@ impl RequestsView {
                                 .test_support(),
                         )
                     })
-                    .child(self.render_controls(request, cx))
-                    .child(self.render_misrouted(request, cx))
+                    .map(|this| {
+                        let ask = self.ask_button(request, cx);
+                        let controls = self.render_controls(request, ask, cx);
+                        this.child(controls)
+                    })
+                    .children(self.render_thread(request, cx))
             } else {
                 column.child(
                     div()
@@ -1029,9 +1144,21 @@ impl RequestsView {
                 )
             }
         } else {
-            column.child(self.render_outcome(request, cx))
+            let reopen = (request.can_reopen() && can_mark).then(|| {
+                let again = code.clone();
+                div().flex().child(
+                    Button::new(SharedString::from(format!("request-reopen-{code}")))
+                        .outline()
+                        .small()
+                        .label(tr(cx, "work:requests.reopen"))
+                        .disabled(self.busy.contains(&code))
+                        .on_click(cx.listener(move |this, _, _, cx| this.reopen(again.clone(), cx))),
+                )
+            });
+            column.child(self.render_outcome(request, cx)).children(reopen)
         };
-        if can_mark && !(open && request.can_answer) {
+        column = column.children(from_task).child(checked);
+        if can_mark || (open && request.can_answer) {
             column = column.child(self.render_misrouted(request, cx));
         }
         if let Some(problem) = self.problems.get(&code) {
@@ -1040,41 +1167,414 @@ impl RequestsView {
         column.test_support().into_any_element()
     }
 
-    /// El contexto de una clase 4: por qué, qué se buscó y qué pasa con el sí y
-    /// con el no. Sin nada que decir no se pinta.
-    fn render_context(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let context = request.context.as_ref().filter(|context| !context.is_empty())?;
-        let code = &request.code;
-        let rows = [
-            ("why", "work:requests.context.why", context.why.clone()),
-            ("checked", "work:requests.context.checked", context.checked.clone()),
-            ("ifYes", "work:requests.context.ifYes", context.if_yes.clone()),
-            ("ifNo", "work:requests.context.ifNo", context.if_no.clone()),
-            ("whyNotAgent", "work:requests.context.whyNotAgent", context.why_not_agent.clone()),
+    /// «Recomiendo» and «Si dices que no»: a label and its line.
+    fn said_line(&mut self, name: &str, label: &str, color: Hsla, text: &str, request: &AgentRequest, cx: &mut Context<Self>) -> AnyElement {
+        let value = self.rich(format!("request-{name}-{}", request.code), text, &request.org_id, cx);
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(div().flex_none().w(px(112.)).leading_xs().text_color(color).child(tr(cx, label)))
+            .child(div().flex_1().min_w_0().whitespace_normal().child(value))
+            .into_any_element()
+    }
+
+    /// One row of «De la tarea»: a title that opens when it has somewhere to.
+    fn task_row(&mut self, id: String, label: &str, link: &RequestContextLink, org_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let value = div().id(SharedString::from(id.clone())).flex_1().min_w_0().whitespace_normal().aria_label(link.title.clone());
+        let value = if link.url.is_empty() {
+            value.child(Self::selectable(format!("{id}-text"), link.title.clone()))
+        } else {
+            let (url, org) = (link.url.clone(), org_id.to_string());
+            let hint = link.url.clone();
+            value
+                .cursor_pointer()
+                .text_color(cx.theme().link)
+                .hover(|style| style.underline())
+                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
+                .on_click(cx.listener(move |this, _, _, cx| this.open_link(url.clone(), org.clone(), cx)))
+                .child(link.title.clone())
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap_3()
+            .child(div().flex_none().w(px(112.)).leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, label)))
+            .child(value.test_support())
+            .into_any_element()
+    }
+
+    /// What the server read from the task: where it stands and what is linked
+    /// to it. The agent writes none of it.
+    fn render_from_task(&mut self, request: &AgentRequest, context: &cac_core::RequestTaskContext, cx: &mut Context<Self>) -> AnyElement {
+        let code = request.code.clone();
+        let org = request.org_id.clone();
+        let muted = cx.theme().muted_foreground;
+        let mut rows: Vec<AnyElement> = Vec::new();
+        if !context.has_links() {
+            let line = tr(cx, "work:requests.fromTask.nothing");
+            rows.push(div().id(SharedString::from(format!("request-from-nothing-{code}"))).leading_xs().text_color(muted).aria_label(line.clone()).child(line).test_support().into_any_element());
+        }
+        if !context.where_.is_empty() {
+            let day = context.where_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| cac_core::short_date(locale(cx), at.with_timezone(&chrono::Local).date_naive()));
+            let title = match day {
+                Some(day) => format!("{day} · {}", context.where_),
+                None => context.where_.clone(),
+            };
+            let link = RequestContextLink { title, url: String::new() };
+            rows.push(self.task_row(format!("request-from-where-{code}"), "work:requests.fromTask.where", &link, &org, cx));
+        }
+        for (name, label, links) in [
+            ("requirement", "work:requests.fromTask.requirement", &context.requirements),
+            ("page", "work:requests.fromTask.page", &context.pages),
+            ("decision", "work:requests.fromTask.decision", &context.decisions),
+            ("pr", "work:requests.fromTask.pr", &context.prs),
+        ] {
+            for (n, link) in links.iter().enumerate() {
+                rows.push(self.task_row(format!("request-from-{name}-{code}-{n}"), label, link, &org, cx));
+            }
+        }
+        let open_task = (!context.has_links()).then(|| {
+            let asked = request.clone();
+            div().flex().child(Button::new(SharedString::from(format!("request-from-open-{code}"))).ghost().small().label(tr(cx, "work:requests.openTask")).on_click(move |_, _, cx| {
+                let asked = asked.clone();
+                Backend::run(cx, move |core| async move {
+                    core.requests().open_task(&asked).await;
+                });
+            }))
+        });
+        div()
+            .id(SharedString::from(format!("request-from-{code}")))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .pt_3()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(Self::field_label(tr(cx, "work:requests.fromTask.title"), cx))
+            .children(rows)
+            .children(open_task)
+            .test_support()
+            .into_any_element()
+    }
+
+    /// «Lo comprobado y por qué te llega», folded: everything the card does not
+    /// need to be answered.
+    fn render_checked(&mut self, request: &AgentRequest, source: QuestionSource, asked: String, because: Option<String>, cx: &mut Context<Self>) -> AnyElement {
+        let code = request.code.clone();
+        let key = format!("request-checked-{code}");
+        let unfolded = self.unfolded.contains(&key);
+        let (muted, foreground) = (cx.theme().muted_foreground, cx.theme().foreground);
+        let label = tr(cx, "work:requests.checkedFold");
+        let toggle = {
+            let key = key.clone();
+            div()
+                .id(SharedString::from(key.clone()))
+                .flex()
+                .items_center()
+                .gap_1()
+                .leading_xs()
+                .text_color(muted)
+                .cursor_pointer()
+                .hover(move |style| style.text_color(foreground))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.unfolded.remove(&key) {
+                        this.unfolded.insert(key.clone());
+                    }
+                    cx.notify();
+                }))
+                .child(Icon::new(if unfolded { Lucide::ChevronDown } else { Lucide::ChevronRight }).size_4())
+                .aria_label(label.clone())
+                .child(label)
+                .test_support()
+        };
+        let column = div().flex().flex_col().gap_2().child(toggle);
+        if !unfolded {
+            return column.into_any_element();
+        }
+        let context = request.context.clone().unwrap_or_default();
+        let org = request.org_id.clone();
+        let mut fields: Vec<AnyElement> = Vec::new();
+        if source != QuestionSource::Summary && !request.summary.is_empty() {
+            let id = format!("request-summary-{code}");
+            let text = self.rich(id.clone(), &request.summary, &org, cx);
+            let paths = self.path_actions(&id, &[&request.summary], cx);
+            fields.push(Self::field(tr(cx, "work:requests.summary"), text, paths.into_iter().collect(), cx).into_any_element());
+        }
+        if source == QuestionSource::Context && !request.body.question.is_empty() && request.body.question != context.question {
+            let id = format!("request-body-question-{code}");
+            let text = self.rich(id.clone(), &request.body.question, &org, cx);
+            let paths = self.path_actions(&id, &[&request.body.question], cx);
+            fields.push(div().flex().flex_col().gap_1().child(text).children(paths).into_any_element());
+        }
+        // «If you say no» is up front for approving and running, and a decision
+        // has each consequence in its option; any other kind keeps it here.
+        let if_no = match request.kind {
+            RequestKind::ApproveMessage | RequestKind::Run | RequestKind::Decide => String::new(),
+            _ => context.if_no.clone(),
+        };
+        for (name, label, text) in [
+            ("why", "work:requests.context.why", context.why),
+            ("checked", "work:requests.context.checked", context.checked),
+            ("ifYes", "work:requests.context.ifYes", context.if_yes),
+            ("ifNo", "work:requests.context.ifNo", if_no),
+            ("whyNotAgent", "work:requests.context.whyNotAgent", context.why_not_agent),
             ("links", "work:requests.context.links", context.links.join("\n")),
-        ];
-        let fields: Vec<AnyElement> = rows
-            .into_iter()
-            .filter(|(_, _, text)| !text.is_empty())
-            .map(|(key, label, text)| {
-                let org = request.org_id.clone();
-                let block = self.block(format!("request-context-{key}-{code}"), text, false, Some(&org), cx).test_support();
-                Self::field(tr(cx, label), block, Vec::new(), cx).into_any_element()
-            })
-            .collect();
-        let theme = cx.theme();
+        ] {
+            if text.is_empty() {
+                continue;
+            }
+            let lines: Vec<AnyElement> = text.lines().enumerate().map(|(n, line)| self.rich(format!("request-context-{name}-{code}-line-{n}"), line, &org, cx)).collect();
+            let block = div().id(SharedString::from(format!("request-context-{name}-{code}"))).flex().flex_col().children(lines).test_support();
+            fields.push(Self::field(tr(cx, label), block, Vec::new(), cx).into_any_element());
+        }
+        let because = because.map(|line| {
+            let text = format!("{} {line}", tr(cx, "work:requests.because.title"));
+            div()
+                .id(SharedString::from(format!("request-because-{code}")))
+                .leading_xs()
+                .text_color(muted)
+                .aria_label(text.clone())
+                .child(Self::selectable(format!("request-because-text-{code}"), text))
+                .test_support()
+        });
+        column
+            .child(div().id(SharedString::from(format!("request-context-{code}"))).flex().flex_col().gap_2().children(fields).child(div().leading_xs().text_color(muted).child(asked)).children(because).test_support())
+            .into_any_element()
+    }
+
+    /// A moment as the card says it: the hour, with the day when it is not today.
+    fn clock(iso: &str, cx: &App) -> String {
+        let Ok(at) = chrono::DateTime::parse_from_rfc3339(iso) else { return String::new() };
+        let at = at.with_timezone(&chrono::Local);
+        let time = at.format("%H:%M").to_string();
+        match at.date_naive() == chrono::Local::now().date_naive() {
+            true => time,
+            false => format!("{} {time}", cac_core::short_date(locale(cx), at.date_naive())),
+        }
+    }
+
+    /// Where the agent looked, and what became of the check: a stale seal says
+    /// what arrived, a checked one shows its sources when its chip is pressed,
+    /// and without a seal they are in view.
+    fn render_seal(&mut self, request: &AgentRequest, seal: &cac_core::RequestSeal, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let code = request.code.clone();
+        let language = locale(cx);
+        let theme = cx.theme().clone();
+        let org = request.org_id.clone();
+        if seal.state == SEAL_STALE {
+            let change = seal.change.clone().unwrap_or_default();
+            let title = tr(cx, if change.kind == "page" { "work:requests.seal.stalePage" } else { "work:requests.seal.staleComment" });
+            let when = Self::clock(&change.at, cx);
+            let who = match change.who.is_empty() {
+                true => cac_core::text_with(language, "work:requests.seal.staleWhen", &[("when", &when)]),
+                false => cac_core::text_with(language, "work:requests.seal.staleWho", &[("who", &change.who), ("when", &when)]),
+            };
+            let link = RequestContextLink { title: change.title.clone(), url: change.url.clone() };
+            let place = self.link_line(format!("request-stale-link-{code}"), &link, &org, cx);
+            let checked = seal.check.as_ref().map(|check| cac_core::text_with(language, "work:requests.seal.staleBefore", &[("when", &Self::clock(&check.at, cx))]));
+            return Some(
+                div()
+                    .id(SharedString::from(format!("request-stale-{code}")))
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .p_3()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.warning)
+                    .aria_label(title.clone())
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_color(theme.warning).child(title))
+                    .child(div().flex().flex_wrap().gap_1().leading_xs().child(who).child(place))
+                    .when(!change.excerpt.is_empty(), |this| this.child(div().leading_xs().child(Self::selectable(format!("request-stale-excerpt-{code}"), format!("«{}»", change.excerpt)))))
+                    .children(checked.map(|line| div().leading_xs().text_color(theme.muted_foreground).child(line)))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        let checked = seal.state == SEAL_CHECKED;
+        if checked && !self.unfolded.contains(&format!("request-sources-{code}")) {
+            return None;
+        }
+        let title = tr(cx, match seal.state.as_str() {
+            SEAL_CHECKED => "work:requests.seal.checked",
+            SEAL_FAILED => "work:requests.seal.failed",
+            _ => "work:requests.seal.pending",
+        });
+        let row = |label: String| div().flex().items_start().gap_3().child(div().flex_none().w(px(112.)).leading_xs().text_color(theme.muted_foreground).child(label));
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (n, source) in seal.sources.iter().enumerate() {
+            let link = RequestContextLink { title: source.name.clone(), url: source.url.clone() };
+            let name = self.link_line(format!("request-source-{code}-{n}"), &link, &org, cx);
+            let day = chrono::NaiveDate::parse_from_str(&source.date, "%Y-%m-%d").map(|day| cac_core::short_date(language, day)).unwrap_or_else(|_| source.date.clone());
+            let value = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().flex().flex_wrap().items_center().gap_1().child(name).when(!day.is_empty(), |this| this.child(div().leading_xs().text_color(theme.muted_foreground).child(format!("· {day}")))))
+                .when(!source.found.is_empty(), |this| this.child(Self::selectable(format!("request-source-found-{code}-{n}"), source.found.clone())));
+            rows.push(row(tr(cx, &format!("work:requests.seal.kind.{}", source.kind))).child(value).into_any_element());
+        }
+        if let Some(check) = &seal.check {
+            let key = if checked { "work:requests.seal.checkLine" } else { "work:requests.seal.failLine" };
+            let mut line = cac_core::text_with(language, key, &[("when", &Self::clock(&check.at, cx))]);
+            if !check.what.is_empty() {
+                line = format!("{line} · {}", check.what);
+            }
+            rows.push(row(tr(cx, "work:requests.seal.checkedBy")).child(div().flex_1().min_w_0().child(Self::selectable(format!("request-source-check-{code}"), line))).into_any_element());
+        }
         Some(
             div()
-                .id(SharedString::from(format!("request-context-{code}")))
+                .id(SharedString::from(format!("request-sources-{code}")))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_3()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(if checked { theme.info } else { theme.border })
+                .aria_label(title.clone())
+                .child(Self::field_label(title, cx))
+                .children(rows)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// A title that opens what it names, when it has somewhere to.
+    fn link_line(&mut self, id: String, link: &RequestContextLink, org_id: &str, cx: &mut Context<Self>) -> AnyElement {
+        let value = div().id(SharedString::from(id.clone())).min_w_0().whitespace_normal().aria_label(link.title.clone());
+        if link.url.is_empty() {
+            return value.child(Self::selectable(format!("{id}-text"), link.title.clone())).test_support().into_any_element();
+        }
+        let (url, org, hint) = (link.url.clone(), org_id.to_string(), link.url.clone());
+        value
+            .cursor_pointer()
+            .text_color(cx.theme().link)
+            .hover(|style| style.underline())
+            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(hint.clone()).build(window, cx))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_link(url.clone(), org.clone(), cx)))
+            .child(link.title.clone())
+            .test_support()
+            .into_any_element()
+    }
+
+    /// «Preguntar», while there is no thread yet: it opens the box.
+    fn ask_button(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let key = format!("request-ask-box-{}", request.code);
+        if !request.questions.is_empty() || self.unfolded.contains(&key) {
+            return None;
+        }
+        let info = cx.theme().info;
+        let label = tr(cx, "work:requests.ask.button");
+        Some(
+            div()
+                .id(SharedString::from(format!("request-ask-{}", request.code)))
+                .px_3()
+                .py_1()
+                .rounded(px(8.))
+                .border_1()
+                .border_dashed()
+                .border_color(info)
+                .text_color(info)
+                .leading_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
+                .aria_label(label.clone())
+                .child(label)
+                .test_support()
+                .into_any_element(),
+        )
+    }
+
+    /// «Tu pregunta · no cuenta como respuesta»: what was asked, where it got,
+    /// what came back, and the box for the next one.
+    fn render_thread(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let code = request.code.clone();
+        if request.questions.is_empty() && !self.unfolded.contains(&format!("request-ask-box-{code}")) {
+            return None;
+        }
+        let card = self.cards.get(&code)?;
+        let field = card.question.clone();
+        let empty = Self::value(&field, cx).trim().is_empty();
+        let busy = self.busy.contains(&code);
+        let language = locale(cx);
+        let theme = cx.theme().clone();
+        let org = request.org_id.clone();
+        let mut messages: Vec<AnyElement> = Vec::new();
+        for question in &request.questions {
+            let id = &question.id;
+            let name = match question.session_name.is_empty() {
+                true => tr(cx, "work:requests.ask.someSession"),
+                false => question.session_name.clone(),
+            };
+            let mut meta = vec![tr(cx, "work:requests.ask.you"), Self::clock(&question.asked_at, cx)];
+            if matches!(question.state.as_str(), "pending" | "choose" | "offered" | "taken" | "orphaned") {
+                meta.push(cac_core::text_with(language, &format!("work:requests.ask.state.{}", question.state), &[("name", &name)]));
+            }
+            if !question.by_creator && !question.session_name.is_empty() {
+                meta.push(tr(cx, "work:requests.ask.otherSession"));
+            }
+            let meta = meta.join(" · ");
+            let text = self.rich(format!("request-asked-{code}-{id}"), &question.text, &org, cx);
+            messages.push(
+                div()
+                    .flex()
+                    .justify_end()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("request-question-meta-{code}-{id}")))
+                            .max_w(relative(0.8))
+                            .px_3()
+                            .py_2()
+                            .rounded(px(8.))
+                            .bg(theme.secondary)
+                            .aria_label(meta.clone())
+                            .child(text)
+                            .child(div().leading_xs().text_color(theme.muted_foreground).child(meta))
+                            .test_support(),
+                    )
+                    .into_any_element(),
+            );
+            if let Some(reply) = &question.reply {
+                let who = match reply.session_name.is_empty() {
+                    true => tr(cx, "work:requests.ask.someSession"),
+                    false => cac_core::text_with(language, "work:requests.ask.session", &[("name", &reply.session_name)]),
+                };
+                let meta = format!("{who} · {}", Self::clock(&reply.at, cx));
+                let text = self.rich(format!("request-reply-{code}-{id}"), &reply.text, &org, cx);
+                messages.push(
+                    div()
+                        .flex()
+                        .child(div().max_w(relative(0.9)).px_3().py_2().rounded(px(8.)).border_1().border_color(theme.border).bg(theme.muted).child(text).child(div().leading_xs().text_color(theme.muted_foreground).child(meta)))
+                        .into_any_element(),
+                );
+            }
+        }
+        let send_code = code.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("request-thread-{code}")))
                 .flex()
                 .flex_col()
                 .gap_2()
                 .p_3()
                 .rounded(px(8.))
                 .border_1()
-                .border_color(theme.border)
-                .child(div().font_weight(FontWeight::MEDIUM).child(tr(cx, "work:requests.context.title")))
-                .children(fields)
+                .border_dashed()
+                .border_color(theme.info)
+                .child(Self::field_label(tr(cx, "work:requests.ask.title"), cx))
+                .children(messages)
+                .child(
+                    div()
+                        .flex()
+                        .items_end()
+                        .gap_2()
+                        .child(div().flex_1().min_w_0().child(Self::textarea(format!("request-ask-text-{code}"), &field, false, cx).test_support()))
+                        .child(Button::new(SharedString::from(format!("request-ask-send-{code}"))).outline().small().label(tr(cx, "work:requests.ask.send")).disabled(busy || empty).on_click(cx.listener(move |this, _, window, cx| this.ask(send_code.clone(), window, cx)))),
+                )
                 .test_support()
                 .into_any_element(),
         )
@@ -1318,9 +1818,8 @@ impl RequestsView {
                         this.said = Some(tr(cx, "work:requests.draftCopied"));
                     }));
                 let draft_paths = paths(self, "draft", &[&body.draft], cx);
-                column
-                    .child(Self::field(tr(cx, "work:requests.destination"), destination, Vec::new(), cx))
-                    .child(Self::field(tr(cx, "work:requests.draft"), div().flex().items_start().gap_2().child(draft_block.flex_1().test_support()).child(copy_draft), draft_paths, cx))
+                let label = div().flex().flex_wrap().items_center().gap_1().leading_xs().child(Self::field_label(tr(cx, "work:requests.draftTo"), cx)).child(destination);
+                column.child(div().flex().flex_col().gap_1().child(label).child(div().flex().items_start().gap_2().child(draft_block.flex_1().test_support()).child(copy_draft)).children(draft_paths))
             }
             RequestKind::Test => {
                 let steps: Vec<AnyElement> = body
@@ -1350,11 +1849,8 @@ impl RequestsView {
                     .child(Self::field(tr(cx, "work:requests.steps"), div().flex().flex_col().gap_1().children(steps), step_paths, cx))
                     .child(Self::field(tr(cx, "work:requests.expected"), expected, expected_paths, cx))
             }
-            RequestKind::Decide => {
-                let question = self.rich(format!("request-question-{code}"), &body.question, &org, cx);
-                let question_paths = paths(self, "question", &[&body.question], cx);
-                column.when(!body.question.is_empty(), |this| this.child(div().font_weight(FontWeight::MEDIUM).child(question)).children(question_paths))
-            }
+            // The question is the card's headline, and the options are the buttons.
+            RequestKind::Decide => column,
             RequestKind::Run => {
                 let command = body.command.clone();
                 let (where_, expected, undo) = (
@@ -1369,6 +1865,12 @@ impl RequestsView {
                 let mut undo_below = paths(self, "undo", &[&body.undo], cx);
                 undo_below.extend(self.files_in(request, RequestFileSlot::Undo, cx));
                 let has_undo = !body.undo.is_empty() || !undo_below.is_empty();
+                let steps: Vec<AnyElement> = body
+                    .steps
+                    .iter()
+                    .enumerate()
+                    .map(|(n, step)| div().flex().gap_1p5().child(div().flex_none().child(format!("{}.", n + 1))).child(div().min_w_0().child(self.rich(format!("request-step-{code}-{n}"), step, &org, cx))).into_any_element())
+                    .collect();
                 let command_block = self.block(format!("request-command-{code}"), body.command.clone(), true, Some(&org), cx);
                 let command_row = div().flex().items_start().gap_2().child(command_block.flex_1().test_support()).child(
                     Button::new(SharedString::from(format!("request-copy-command-{code}")))
@@ -1383,7 +1885,10 @@ impl RequestsView {
                 );
                 column
                     .child(Self::field(tr(cx, "work:requests.where"), where_, where_paths, cx))
-                    .child(Self::field(tr(cx, "work:requests.command"), command_row, command_below, cx))
+                    .map(|this| match steps.is_empty() {
+                        true => this.child(Self::field(tr(cx, "work:requests.command"), command_row, command_below, cx)),
+                        false => this.child(Self::field(tr(cx, "work:requests.steps"), div().flex().flex_col().gap_1().children(steps), command_below, cx)),
+                    })
                     .child(Self::field(tr(cx, "work:requests.expected"), expected, expected_paths, cx))
                     .when(has_undo, |this| this.child(Self::field(tr(cx, "work:requests.undo"), div().when(!body.undo.is_empty(), |this| this.child(undo)), undo_below, cx)))
             }
@@ -1415,14 +1920,16 @@ impl RequestsView {
     }
 
     /// Los botones del tipo.
-    fn render_controls(&mut self, request: &AgentRequest, cx: &mut Context<Self>) -> AnyElement {
+    fn render_controls(&mut self, request: &AgentRequest, ask: Option<AnyElement>, cx: &mut Context<Self>) -> AnyElement {
         let code = request.code.clone();
         let Some(card) = self.cards.get(&code) else { return div().into_any_element() };
-        let (mode, text, note, reason, output) = (card.mode, card.text.clone(), card.note.clone(), card.reason.clone(), card.output.clone());
+        let (mode, text, note, reason, output, decline) = (card.mode, card.text.clone(), card.note.clone(), card.reason.clone(), card.output.clone(), card.decline.clone());
         let busy = self.busy.contains(&code);
         let note_typed = !Self::value(&note, cx).trim().is_empty();
         let row = || div().flex().flex_wrap().gap_2();
         let id = |name: &str| SharedString::from(format!("request-{name}-{code}"));
+        let beside = |ask: Option<AnyElement>| ask.map(|ask| div().ml_auto().child(ask));
+        let stale = request.seal_stale();
         // Cuando la nota es obligatoria se dice encima: el campo es el mismo,
         // y lo escrito antes de saberlo no se pierde.
         let note_box = |required: bool, cx: &mut Context<Self>| {
@@ -1445,7 +1952,7 @@ impl RequestsView {
                     .child(Self::textarea(format!("request-text-{code}"), &text, false, cx).test_support())
                     .child(
                         row()
-                            .child(Button::new(id("approve-text")).primary().small().label(tr(cx, "work:requests.approveThis")).disabled(busy || typed.trim().is_empty()).on_click(cx.listener(move |this, _, _, cx| {
+                            .child(Button::new(id("approve-text")).primary().small().label(tr(cx, "work:requests.approveThis")).disabled(busy || typed.trim().is_empty() || (stale && typed.trim() == original.trim())).on_click(cx.listener(move |this, _, _, cx| {
                                 let edited = Self::value(&text, cx);
                                 this.send(send_code.clone(), AnswerDraft::Approve { edited: Some(edited), original: original.clone() }, cx)
                             })))
@@ -1480,12 +1987,19 @@ impl RequestsView {
             }
             RequestKind::ApproveMessage => {
                 let (approve_code, original, reject_code, edit_request) = (code.clone(), request.body.draft.clone(), code.clone(), request.clone());
-                row()
-                    .child(Button::new(id("approve")).primary().small().label(tr(cx, "work:requests.approve")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
+                let buttons = row()
+                    .child(Button::new(id("approve")).primary().small().label(tr(cx, "work:requests.approvePublish")).disabled(busy || stale).on_click(cx.listener(move |this, _, _, cx| {
                         this.send(approve_code.clone(), AnswerDraft::Approve { edited: None, original: original.clone() }, cx)
                     })))
                     .child(Button::new(id("edit")).outline().small().label(tr(cx, "work:requests.editApprove")).disabled(busy).on_click(cx.listener(move |this, _, window, cx| this.start_edit(&edit_request, window, cx))))
                     .child(Button::new(id("reject")).danger().small().label(tr(cx, "work:requests.reject")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.set_mode(&reject_code, Mode::Reject, cx))))
+                    .children(beside(ask));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(buttons)
+                    .when(stale, |this| this.child(div().leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "work:requests.seal.staleHint"))))
                     .into_any_element()
             }
             RequestKind::Test => {
@@ -1522,6 +2036,7 @@ impl RequestsView {
                                 this.send(fails_code.clone(), AnswerDraft::Fails { note, screenshot_url: fails_shot.clone() }, cx)
                             }))),
                     )
+                    .children(beside(ask).map(|ask| div().flex().child(ask)))
                     .into_any_element()
             }
             RequestKind::Decide => {
@@ -1554,19 +2069,48 @@ impl RequestsView {
                     let button = if option.recommended { button.primary() } else { button.outline() };
                     div().flex().items_center().gap_2().child(text).child(button)
                 });
-                div().flex().flex_col().gap_2().children(options.collect::<Vec<_>>()).child(note_box(false, cx)).into_any_element()
+                div().flex().flex_col().gap_2().children(options.collect::<Vec<_>>()).children(beside(ask).map(|ask| div().flex().child(ask))).child(note_box(false, cx)).into_any_element()
             }
-            RequestKind::Run => {
-                let (done_code, pasted) = (code.clone(), output.clone());
+            RequestKind::Run if mode == Mode::Decline => {
+                let send_code = code.clone();
+                let typed = !Self::value(&decline, cx).trim().is_empty();
+                let why = decline.clone();
                 div()
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(Self::textarea(format!("request-output-{code}"), &output, true, cx).test_support())
-                    .child(row().child(Button::new(id("done")).primary().small().label(tr(cx, "work:requests.done")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
-                        let output = Self::value(&pasted, cx);
-                        this.send(done_code.clone(), AnswerDraft::Done { note: String::new(), output }, cx)
-                    }))))
+                    .child(Self::textarea(format!("request-decline-reason-{code}"), &decline, false, cx).test_support())
+                    .child(
+                        row()
+                            .child(Button::new(id("send-decline")).danger().small().label(tr(cx, "work:requests.sendDecline")).disabled(busy || !typed).on_click(cx.listener(move |this, _, _, cx| {
+                                let reason = Self::value(&why, cx);
+                                this.send(send_code.clone(), AnswerDraft::Decline { reason }, cx)
+                            })))
+                            .child(Button::new(id("cancel")).ghost().small().label(tr(cx, "work:requests.cancel")).on_click(cx.listener({
+                                let code = code.clone();
+                                move |this, _, _, cx| this.set_mode(&code, Mode::Idle, cx)
+                            }))),
+                    )
+                    .into_any_element()
+            }
+            RequestKind::Run => {
+                // Steps done by hand print nothing: what there is to say is a note.
+                let by_hand = !request.body.steps.is_empty();
+                let (done_code, decline_code, pasted, typed) = (code.clone(), code.clone(), output.clone(), note.clone());
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(if by_hand { note_box(false, cx).into_any_element() } else { Self::textarea(format!("request-output-{code}"), &output, true, cx).test_support().into_any_element() })
+                    .child(
+                        row()
+                            .child(Button::new(id("done")).primary().small().label(tr(cx, "work:requests.done")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
+                                let (note, output) = if by_hand { (Self::value(&typed, cx), String::new()) } else { (String::new(), Self::value(&pasted, cx)) };
+                                this.send(done_code.clone(), AnswerDraft::Done { note, output }, cx)
+                            })))
+                            .child(Button::new(id("decline")).outline().small().label(tr(cx, "work:requests.decline")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| this.set_mode(&decline_code, Mode::Decline, cx))))
+                            .children(beside(ask)),
+                    )
                     .into_any_element()
             }
             RequestKind::Obtain => {
@@ -1579,7 +2123,7 @@ impl RequestsView {
                     .child(row().child(Button::new(id("ready")).primary().small().label(tr(cx, "work:requests.ready")).disabled(busy).on_click(cx.listener(move |this, _, _, cx| {
                         let note = Self::value(&typed, cx);
                         this.send(done_code.clone(), AnswerDraft::Done { note, output: String::new() }, cx)
-                    }))))
+                    }))).children(beside(ask)))
                     .into_any_element()
             }
             RequestKind::Unknown => div().into_any_element(),
@@ -1611,6 +2155,7 @@ impl RequestsView {
             .bg(theme.muted)
             .child(div().font_weight(FontWeight::MEDIUM).child(Self::selectable(format!("request-outcome-{code}"), cac_core::request_outcome(request, language))))
             .when(!answer.note.is_empty() && request.kind != RequestKind::Test, |this| this.child(Self::selectable(format!("request-outcome-note-{code}"), answer.note.clone())))
+            .when(request.status == RequestStatus::Withdrawn && !request.withdraw_note.is_empty(), |this| this.child(Self::selectable(format!("request-outcome-withdraw-note-{code}"), request.withdraw_note.clone())))
             .children(output_block)
             .when(answer.edited && !answer.final_text.is_empty(), |this| this.child(div().leading_xs().child(Self::selectable(format!("request-outcome-final-{code}"), answer.final_text.clone()))))
             .children(by.map(|line| div().leading_xs().text_color(theme.muted_foreground).child(Self::selectable(format!("request-outcome-by-{code}"), line))))
@@ -1626,6 +2171,33 @@ impl RequestsView {
                         .child(tr(cx, "work:requests.outcome.published")),
                 )
             })
+            .into_any_element()
+    }
+
+    /// «Para arrancar · deliverable» over its requests, and «Lo demás» over
+    /// the rest. The count is only said once no page is left to bring.
+    fn group_header(first: &AgentRequest, state: &cac_core::RequestsState, cx: &mut Context<Self>) -> AnyElement {
+        let language = locale(cx);
+        let (id, title, note) = match first.starting() {
+            Some(deliverable) => {
+                let count = state.open.iter().filter(|request| request.starting().is_some_and(|other| other.id == deliverable.id)).count() as i64;
+                let note = (!state.open_paging.more).then(|| cac_core::text_count(language, "work:requests.group.startNote", count)).unwrap_or_default();
+                (format!("requests-group-start-{}", deliverable.id), cac_core::text_with(language, "work:requests.group.start", &[("title", &deliverable.title)]), note)
+            }
+            None => ("requests-group-rest".to_string(), tr(cx, "work:requests.group.rest"), tr(cx, "work:requests.group.restNote")),
+        };
+        div()
+            .id(SharedString::from(id))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .pt_2()
+            .aria_label(format!("{title} · {note}"))
+            .child(div().min_w_0().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(div().leading_xs().text_color(cx.theme().muted_foreground).child(note))
+            .test_support()
             .into_any_element()
     }
 
@@ -1729,7 +2301,21 @@ impl Render for RequestsView {
             RequestStatusFilter::Open => false,
             _ => true,
         };
-        let open: Vec<AnyElement> = state.open.iter().map(|request| self.render_card(request, highlight.as_deref() == Some(request.code.as_str()), window, cx)).collect();
+        // The headers go among the cards, so where each card ends up is kept:
+        // `scroll_to_item` counts them too.
+        let mut open: Vec<AnyElement> = Vec::new();
+        let mut open_at: Vec<usize> = Vec::new();
+        let mut group: Option<Option<&str>> = None;
+        let started = state.open.iter().any(|request| request.starting().is_some());
+        for request in &state.open {
+            let here = request.starting().map(|deliverable| deliverable.id.as_str());
+            if started && group != Some(here) {
+                open.push(Self::group_header(request, &state, cx));
+                group = Some(here);
+            }
+            open_at.push(open.len());
+            open.push(self.render_card(request, highlight.as_deref() == Some(request.code.as_str()), window, cx));
+        }
         let closed: Vec<AnyElement> = if resolved_open {
             state.closed.iter().map(|request| self.render_card(request, highlight.as_deref() == Some(request.code.as_str()), window, cx)).collect()
         } else {
@@ -1742,7 +2328,10 @@ impl Render for RequestsView {
         let shown: Vec<&str> = state.open.iter().chain(state.closed.iter().filter(|_| resolved_open)).map(|request| request.code.as_str()).collect();
         let at = highlight.as_deref().and_then(|code| {
             let n = shown.iter().position(|shown| *shown == code)?;
-            Some(before_open + n + if n >= state.open.len() { 1 + usize::from(has_toggle) } else { 0 })
+            Some(before_open + match open_at.get(n) {
+                Some(at) => *at,
+                None => open.len() + 1 + usize::from(has_toggle) + (n - state.open.len()),
+            })
         });
         self.keep_reading(shown.iter().map(|code| code.to_string()).collect());
         if let (Some(_), Some(at)) = (self.scroll_to.as_ref(), at) {
@@ -2961,9 +3550,12 @@ mod tests {
         show_requests(window, cx);
         wait_until(cx, "el chip de sombra", |cx| on_screen(window, "request-shadow-req-a1", cx));
         assert_eq!(label(window, "request-class-req-a1", cx), "4 · Aprobación humana");
+        assert!(!on_screen(window, "request-because-req-a1", cx), "why it arrived is folded away");
+        click(window, "request-checked-req-a1", cx);
         let because = label(window, "request-because-req-a1", cx);
         assert!(because.contains("R-739") && because.contains("message.tcg"), "{because}");
-        for field in ["why", "checked", "ifYes", "ifNo"] {
+        assert!(on_screen(window, "request-ifno-req-a1", cx), "what a no does is up front");
+        for field in ["why", "checked", "ifYes"] {
             assert!(on_screen(window, &format!("request-context-{field}-req-a1"), cx), "falta {field}");
         }
         assert!(!on_screen(window, "request-in-person-req-a1", cx), "en sombra la terminal todavía puede contestar: el aviso sería mentira");
@@ -3122,5 +3714,316 @@ mod tests {
         assert!(!on_screen(window, "requests-solos-toggle", cx), "con el mapa apagado no hay nada que enseñar");
         stop(cx);
     }
-}
 
+    fn with_task(mut value: Value, context: Value, stage: &str, deliverable: (&str, &str)) -> Value {
+        value["taskContext"] = context;
+        value["stage"] = json!(stage);
+        value["deliverable"] = json!({ "id": deliverable.0, "ref": "cac-9", "title": deliverable.1, "link": "/tasks?task=t1" });
+        value
+    }
+
+    fn one_of(values: Vec<Value>) -> (FakeServer, Shared) {
+        let listed: Shared = Arc::new(Mutex::new(values));
+        (live_server(&listed, &Arc::new(Mutex::new(Vec::new()))), listed)
+    }
+
+    /// The card answers without opening anything: the ask, what is recommended,
+    /// what a no does (only to approve or run) and the rest folded.
+    ///
+    /// Breakages caught: the summary as headline when there is a question; a
+    /// decision saying «if you say no»; the checked part unfolded from the
+    /// start, or a summary lost because it was not the question.
+    #[gpui_kit::test]
+    fn the_card_says_the_ask_up_front_and_folds_the_rest(cx: &mut TestAppContext) {
+        let ana = ("u1", "Ana Ruiz");
+        let context = json!({ "question": "How do we load them?", "recommendation": "Load them unassigned", "ifNo": "It waits a day", "why": "Totals change" });
+        let mut decide = request("req-d1", "decide", "t1", ana, true, json!({ "question": "Longer ask", "options": [{ "label": "Unassigned", "consequence": "all go in", "recommended": true }, { "label": "Drop", "consequence": "totals differ" }] }));
+        decide["context"] = context;
+        let mut run = request("req-r1", "run", "t1", ana, true, json!({ "command": "make key", "where": "laptop", "expected": "ok" }));
+        run["context"] = json!({ "ifNo": "Backups stay unchecked" });
+        let (server, _) = one_of(vec![decide, run]);
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-d1", cx);
+        wait_until(cx, "the second card", |cx| on_screen(window, "request-req-r1", cx));
+        assert_eq!(select_and_copy(window, "request-question-req-d1", cx).as_deref(), Some("How do we load them?"));
+        assert_eq!(select_and_copy(window, "request-recommendation-req-d1", cx).as_deref(), Some("Load them unassigned"));
+        assert!(!on_screen(window, "request-ifno-req-d1", cx), "a decision says each consequence in its option");
+        assert!(on_screen(window, "request-ifno-req-r1", cx), "running says what a no does");
+        assert!(on_screen(window, "request-summary-req-r1", cx), "an old request's summary is its question");
+        assert!(!on_screen(window, "request-recommendation-req-r1", cx), "nothing is recommended for it");
+        assert!(!on_screen(window, "request-summary-req-d1", cx) && !on_screen(window, "request-context-why-req-d1", cx), "folded");
+        click(window, "request-checked-req-d1", cx);
+        wait_until(cx, "unfolded", |cx| on_screen(window, "request-context-why-req-d1", cx));
+        assert!(on_screen(window, "request-summary-req-d1", cx) && on_screen(window, "request-body-question-req-d1", cx));
+        assert!(!on_screen(window, "request-context-ifNo-req-d1", cx));
+        stop(cx);
+    }
+
+    /// «De la tarea»: what the server read, each title opening what it names,
+    /// and said outright when the task links nothing.
+    ///
+    /// Breakages caught: a row lost; a title that does not open; the empty
+    /// sentence without the handoff or without the way to the task; the section
+    /// on a request that carries no task context.
+    #[gpui_kit::test]
+    fn the_card_shows_what_the_task_says_and_opens_it(cx: &mut TestAppContext) {
+        let linked = json!({
+            "where": "Rehearsed on the copy", "whereAt": "2026-12-26T12:00:00Z",
+            "requirements": [{ "title": "Migration › History", "url": "https://docs.example/req" }],
+            "pages": [{ "title": "Night plan", "url": "https://docs.example/page" }],
+            "decisions": [{ "title": "2026-12-22 · Read only for 30 days" }],
+            "prs": [{ "title": "#88 Import in batches · draft", "url": "https://github.example/pr/88" }],
+        });
+        let (server, _) = one_of(vec![
+            with_task(approve("req-t1", "one"), linked, "rest", ("t1", "Import")),
+            with_task(approve("req-t2", "two"), json!({ "where": "Script ready" }), "rest", ("t1", "Import")),
+            approve("req-t3", "three"),
+        ]);
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-t1", cx);
+        wait_until(cx, "the last card", |cx| on_screen(window, "request-req-t3", cx));
+        assert!(label(window, "request-from-where-req-t1", cx).ends_with("· Rehearsed on the copy"), "{}", label(window, "request-from-where-req-t1", cx));
+        assert_eq!(label(window, "request-from-requirement-req-t1-0", cx), "Migration › History");
+        assert_eq!(label(window, "request-from-page-req-t1-0", cx), "Night plan");
+        assert_eq!(label(window, "request-from-decision-req-t1-0", cx), "2026-12-22 · Read only for 30 days");
+        assert!(!on_screen(window, "request-from-nothing-req-t1", cx) && !on_screen(window, "request-from-open-req-t1", cx));
+        click_start(window, "request-from-pr-req-t1-0", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://github.example/pr/88"));
+        click_start(window, "request-from-page-req-t1-0", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://docs.example/page"));
+
+        assert_eq!(label(window, "request-from-nothing-req-t2", cx), "Sin requisito, páginas, decisiones ni PR ligados.");
+        assert!(on_screen(window, "request-from-where-req-t2", cx) && on_screen(window, "request-from-open-req-t2", cx));
+        assert!(!on_screen(window, "request-from-req-t3", cx), "without task context there is no section");
+        click(window, "request-from-open-req-t2", cx);
+        wait_until(cx, "the task, opened", |cx| !on_screen(window, "request-req-t2", cx));
+        stop(cx);
+    }
+
+    /// «No lo voy a correr» asks why and sends it; hand steps are listed and
+    /// answered with a note.
+    ///
+    /// Breakages caught: declining without a reason; the decline sent as done;
+    /// steps not shown; the pasted-output field for steps that print nothing.
+    #[gpui_kit::test]
+    fn a_run_can_be_declined_with_its_reason_and_hand_steps_are_listed(cx: &mut TestAppContext) {
+        let ana = ("u1", "Ana Ruiz");
+        let (server, _) = one_of(vec![
+            request("req-n1", "run", "t1", ana, true, json!({ "command": "make key", "where": "laptop", "expected": "ok" })),
+            request("req-n2", "run", "t1", ana, true, json!({ "steps": ["Open the console", "Create the key"], "where": "console", "expected": "a key" })),
+        ]);
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-n1/answer")).respond_with(ok(json!({ "code": "req-n1", "status": "answered" }))));
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-n1", cx);
+        wait_until(cx, "the second card", |cx| on_screen(window, "request-req-n2", cx));
+        assert!(on_screen(window, "request-output-req-n1", cx));
+        assert!(on_screen(window, "request-step-req-n2-1", cx) && on_screen(window, "request-note-req-n2", cx));
+        assert!(!on_screen(window, "request-output-req-n2", cx) && !on_screen(window, "request-command-req-n2", cx));
+
+        click(window, "request-decline-req-n1", cx);
+        click(window, "request-send-decline-req-n1", cx);
+        cx.run_until_parked();
+        assert!(answers(&server, "req-n1").is_empty(), "a decline needs its reason");
+        type_in(window, "request-decline-reason-req-n1", "not today", cx);
+        click(window, "request-send-decline-req-n1", cx);
+        wait_until(cx, "the decline, sent", |_| answers(&server, "req-n1").len() == 1);
+        assert_eq!(answers(&server, "req-n1")[0], json!({ "declined": true, "reason": "not today" }));
+        stop(cx);
+    }
+
+    /// Two groups: start-up requests first, together by deliverable and oldest
+    /// first, under its title.
+    ///
+    /// Breakages caught: the server's order kept; a header missing or repeated;
+    /// headers on an inbox with no start-up request.
+    #[gpui_kit::test]
+    fn start_up_requests_are_grouped_by_deliverable(cx: &mut TestAppContext) {
+        let at = |code: &str, time: &str, stage: &str, deliverable: (&str, &str)| {
+            let mut value = with_task(approve(code, code), json!({ "where": "x" }), stage, deliverable);
+            value["createdAt"] = json!(time);
+            value
+        };
+        let (import, weather) = (("d1", "Import history"), ("d2", "Weather map"));
+        let (server, listed) = one_of(vec![
+            at("req-g1", "2026-12-20T10:00:00Z", "rest", import),
+            at("req-g2", "2026-12-26T11:00:00Z", "start", import),
+            at("req-g3", "2026-12-26T09:00:00Z", "start", weather),
+            at("req-g4", "2026-12-26T08:00:00Z", "start", import),
+        ]);
+        let window = open_sized(&server, 4000., cx);
+        show_list(window, "req-g1", cx);
+        let top = |id: &str, cx: &mut TestAppContext| f32::from(bounds(window, id, cx).unwrap_or_else(|| panic!("{id}")).top());
+        let order = ["requests-group-start-d1", "request-req-g4", "request-req-g2", "requests-group-start-d2", "request-req-g3", "requests-group-rest", "request-req-g1"];
+        let tops: Vec<f32> = order.iter().map(|id| top(id, cx)).collect();
+        assert!(tops.windows(2).all(|pair| pair[0] < pair[1]), "{tops:?}");
+        assert_eq!(label(window, "requests-group-start-d1", cx), "Para arrancar · Import history · 2 pedidos, en el orden en que se pidieron");
+        assert_eq!(label(window, "requests-group-start-d2", cx), "Para arrancar · Weather map · 1 pedido");
+
+        *listed.lock().unwrap() = vec![at("req-g1", "2026-12-20T10:00:00Z", "rest", import)];
+        cx.update(|cx| {
+            Backend::run(cx, |core| async move {
+                core.stream().deliver(cac_core::ServerEvent { event: "request:updated".into(), data: json!({ "code": "req-g1" }).to_string() });
+            })
+        });
+        wait_until(cx, "without start-up requests, no headers", |cx| !on_screen(window, "requests-group-rest", cx) && !on_screen(window, "requests-group-start-d1", cx) && on_screen(window, "request-req-g1", cx));
+        stop(cx);
+    }
+
+    /// The headers are children of what scrolls: a link still lands on its card.
+    ///
+    /// Breakage caught: scrolling to the card's position without counting them.
+    #[gpui_kit::test]
+    fn a_link_scrolls_to_its_card_below_the_group_headers(cx: &mut TestAppContext) {
+        let codes = ["req-h1", "req-h2", "req-h3", "req-h4", "req-h5", "req-h6", "req-h7", "req-h8"];
+        let (server, _) = one_of(
+            codes.iter().enumerate().map(|(n, code)| {
+                let mut value = with_task(approve(code, code), json!({ "where": "x" }), "start", (["d1", "d2", "d3", "d4"][n / 2], "Deliverable"));
+                value["createdAt"] = json!(format!("2026-12-26T0{n}:00:00Z"));
+                value
+            })
+            .collect(),
+        );
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-h5/opened")).respond_with(ok(json!(null))));
+        let window = open_sized(&server, 560., cx);
+        wait_until(cx, "the tasks", |cx| on_screen(window, "work-row-t1", cx));
+        cx.update(|cx| {
+            Backend::run(cx, |core| async move {
+                core.stream().deliver(cac_core::ServerEvent { event: "request:open".into(), data: json!({ "code": "req-h5", "nonce": "n1" }).to_string() });
+            })
+        });
+        wait_until(cx, "the highlighted card, in view", |cx| {
+            let (Some(area), Some(card)) = (bounds(window, "requests", cx), bounds(window, "request-req-h5", cx)) else { return false };
+            f32::from(card.top()) >= f32::from(area.top()) - 2. && (f32::from(card.bottom()) <= f32::from(area.bottom()) + 2. || f32::from(card.top()) <= f32::from(area.top()) + 2.)
+        });
+        stop(cx);
+    }
+
+    /// «Resueltos» says why a request was withdrawn.
+    #[gpui_kit::test]
+    fn a_withdrawn_request_says_why(cx: &mut TestAppContext) {
+        let mut gone = resolved("req-w1");
+        gone["status"] = json!("withdrawn");
+        gone["answer"] = json!(null);
+        gone["withdrawReason"] = json!("plan_changed");
+        gone["withdrawNote"] = json!("Moved to next week");
+        let server = live_server(&Arc::new(Mutex::new(Vec::new())), &Arc::new(Mutex::new(vec![gone])));
+        let window = open(&server, cx);
+        wait_until(cx, "the panel", |cx| on_screen(window, "panel-requests", cx));
+        click(window, "panel-requests", cx);
+        wait_until(cx, "«Resueltos»", |cx| on_screen(window, "requests-resolved", cx));
+        click(window, "requests-resolved", cx);
+        wait_until(cx, "the outcome", |cx| on_screen(window, "request-outcome-req-w1", cx));
+        assert_eq!(select_and_copy(window, "request-outcome-withdraw-note-req-w1", cx).as_deref(), Some("Moved to next week"));
+        stop(cx);
+    }
+
+    /// «Preguntar» sends the question and shows where it got and what came
+    /// back, without answering the request.
+    ///
+    /// Breakages caught: sending an empty question; the question answering the
+    /// request; the thread or its state not painted; a refusal that is mute.
+    #[gpui_kit::test]
+    fn asking_shows_the_thread_and_answers_nothing(cx: &mut TestAppContext) {
+        let (server, _) = one_of(vec![approve("req-q1", "one"), approve("req-q2", "two")]);
+        let mut asked = approve("req-q1", "one");
+        asked["questions"] = json!([{ "id": "m1", "text": "Does it matter?", "askedAt": "2026-11-24T10:14:00Z", "state": "taken", "sessionName": "import", "byCreator": true }]);
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-q1/questions")).respond_with(ok(asked)));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-q2/questions")).respond_with(ResponseTemplate::new(409).set_body_json(json!({ "success": false, "error": "no-linked-pc", "message": "none" }))));
+        let window = open_sized(&server, 2400., cx);
+        show_list(window, "req-q1", cx);
+        assert!(!on_screen(window, "request-thread-req-q1", cx), "no box until asked for");
+        click(window, "request-ask-req-q1", cx);
+        click(window, "request-ask-send-req-q1", cx);
+        cx.run_until_parked();
+        assert_eq!(server.hits("/api/v1/requests/req-q1/questions"), 0, "nothing to ask, nothing sent");
+        type_in(window, "request-ask-text-req-q1", "Does it matter?", cx);
+        click(window, "request-ask-send-req-q1", cx);
+        wait_until(cx, "the thread", |cx| on_screen(window, "request-question-meta-req-q1-m1", cx));
+        let meta = label(window, "request-question-meta-req-q1-m1", cx);
+        assert!(meta.ends_with("· tomada por «import»"), "{meta}");
+        let sent: Vec<Value> = server.requests().iter().filter(|request| request.url.path() == "/api/v1/requests/req-q1/questions").map(|request| serde_json::from_slice(&request.body).unwrap()).collect();
+        assert_eq!(sent, [json!({ "text": "Does it matter?" })]);
+        assert!(answers(&server, "req-q1").is_empty());
+        assert!(on_screen(window, "request-approve-req-q1", cx), "still to be answered");
+
+        click(window, "request-ask-req-q2", cx);
+        type_in(window, "request-ask-text-req-q2", "hello", cx);
+        click(window, "request-ask-send-req-q2", cx);
+        wait_until(cx, "the refusal", |cx| on_screen(window, "request-problem-req-q2", cx));
+        stop(cx);
+    }
+
+    fn sealed(code: &str, state: &str) -> Value {
+        let mut value = approve(code, "one");
+        value["seal"] = json!({
+            "state": state,
+            "sources": [{ "kind": "thread", "name": "Sales", "url": "https://example.test/thread", "date": "2026-11-24", "found": "Nobody says" }],
+            "check": { "verdict": "PASA", "what": "read it whole", "at": "2026-11-24T09:48:00Z" },
+            "change": { "kind": "comment", "who": "Marta", "title": "Sales", "url": "https://example.test/new", "excerpt": "Leave them", "at": "2026-11-24T11:20:00Z" },
+        });
+        value
+    }
+
+    /// The seal: its sources behind the chip when checked, in view without one,
+    /// and a stale one says what arrived and does not let the text go as it is.
+    ///
+    /// Breakages caught: a seal chip on a pending or stale request; sources
+    /// hidden without a seal; «Aprobar y publicar» enabled when stale; an
+    /// unchanged text sent through «Editar y aprobar»; the doubt not marked.
+    #[gpui_kit::test]
+    fn the_seal_shows_its_sources_and_a_stale_one_holds_the_approval(cx: &mut TestAppContext) {
+        let mut pending = sealed("req-s2", "pending");
+        pending["doubt"] = json!("task_done");
+        let (server, _) = one_of(vec![sealed("req-s1", "checked"), pending, sealed("req-s3", "stale")]);
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-s3/answer")).respond_with(ok(json!({ "code": "req-s3", "status": "answered" }))));
+        let window = open_sized(&server, 3000., cx);
+        show_list(window, "req-s1", cx);
+        wait_until(cx, "the last card", |cx| on_screen(window, "request-req-s3", cx));
+        assert!(on_screen(window, "request-seal-req-s1", cx) && !on_screen(window, "request-sources-req-s1", cx));
+        click(window, "request-seal-req-s1", cx);
+        wait_until(cx, "the sources", |cx| on_screen(window, "request-sources-req-s1", cx));
+        click_start(window, "request-source-req-s1-0", cx);
+        assert_eq!(cx.opened_url().as_deref(), Some("https://example.test/thread"));
+        assert!(!on_screen(window, "request-seal-req-s2", cx) && on_screen(window, "request-sources-req-s2", cx), "no seal, sources in view");
+        assert!(on_screen(window, "request-doubt-req-s2", cx) && !on_screen(window, "request-doubt-req-s1", cx));
+        assert!(!on_screen(window, "request-seal-req-s3", cx));
+        assert_eq!(label(window, "request-stale-req-s3", cx), "Llegó un comentario nuevo; hay que revisarlo otra vez");
+
+        click(window, "request-approve-req-s3", cx);
+        cx.run_until_parked();
+        assert!(answers(&server, "req-s3").is_empty(), "a stale seal does not let it go as it is");
+        click(window, "request-edit-req-s3", cx);
+        click(window, "request-approve-text-req-s3", cx);
+        cx.run_until_parked();
+        assert!(answers(&server, "req-s3").is_empty(), "the same text is not an edit");
+        type_in(window, "request-text-req-s3", " changed", cx);
+        click(window, "request-approve-text-req-s3", cx);
+        wait_until(cx, "the edited answer", |_| answers(&server, "req-s3").len() == 1);
+        stop(cx);
+    }
+
+    /// What cac withdrew on its own can be reopened; what an agent withdrew, not.
+    #[gpui_kit::test]
+    fn what_cac_withdrew_on_its_own_can_be_reopened(cx: &mut TestAppContext) {
+        let gone = |code: &str, reason: &str| {
+            let mut value = resolved(code);
+            value["status"] = json!("withdrawn");
+            value["answer"] = json!(null);
+            value["withdrawReason"] = json!(reason);
+            value
+        };
+        let server = live_server(&Arc::new(Mutex::new(Vec::new())), &Arc::new(Mutex::new(vec![gone("req-x1", "task_done"), gone("req-x2", "replaced")])));
+        server.mount(Mock::given(method("POST")).and(path("/api/v1/requests/req-x1/reopen")).respond_with(ok(approve("req-x1", "back"))));
+        let window = open_sized(&server, 2400., cx);
+        wait_until(cx, "the panel", |cx| on_screen(window, "panel-requests", cx));
+        click(window, "panel-requests", cx);
+        wait_until(cx, "«Resueltos»", |cx| on_screen(window, "requests-resolved", cx));
+        click(window, "requests-resolved", cx);
+        wait_until(cx, "the outcomes", |cx| on_screen(window, "request-outcome-req-x2", cx));
+        assert!(!on_screen(window, "request-reopen-req-x2", cx));
+        click(window, "request-reopen-req-x1", cx);
+        wait_until(cx, "it is asked to reopen", |_| server.hits("/api/v1/requests/req-x1/reopen") == 1);
+        wait_until(cx, "it leaves «Resueltos»", |cx| !on_screen(window, "request-reopen-req-x1", cx));
+        stop(cx);
+    }
+}
