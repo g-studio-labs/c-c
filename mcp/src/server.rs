@@ -3185,7 +3185,7 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string", "description": "At least 2 characters." },
-                    "orgId": { "type": "string", "description": "Optional. A search looks in ONE organization, never across them. Without it, the organization of the work in course: the one get_context resolves from the repo's git remote; with no repo, that of the tasks this session read or claimed, or your only organization. With two candidates the answer lists your organizations and asks for orgId. The answer says which one it searched (`searchedOrg`). Pass it to search another organization explicitly." },
+                    "orgId": { "type": "string", "description": "Optional. A search looks in ONE organization, never across them. Without it, the organization of the work in course: the one get_context resolves from the repo's git remote; with no repo, that of the tasks and spaces this session opened or claimed, or your only organization. With two candidates the answer lists your organizations and asks for orgId. The answer says which one it searched (`searchedOrg`). Pass it to search another organization explicitly." },
                     "limit": { "type": "integer", "description": "Hits per kind, 1–20. Default 8." },
                     "expand": { "type": "boolean", "description": "Also read the matching section of the first three doc hits (`text`, up to 1500 characters each): a question answered in one call instead of search + get_doc. A hit that could not be read says why in `expandError`." }
                 },
@@ -8309,6 +8309,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     map
                 }
             };
+            note_session_org(cfg, &map);
             for pointer in ["/inProgress", "/ready", "/changes/tasks"] {
                 if let Some(tasks) = map.pointer_mut(pointer).and_then(|v| v.as_array_mut()) {
                     tasks.iter_mut().for_each(sign_handoff);
@@ -11030,18 +11031,18 @@ fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
 static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, String), String>>> =
     std::sync::Mutex::new(None);
 
-/// Organizations of the tasks this process read or claimed, per server: what a
-/// session in a folder with no repo is working on.
-static SESSION_ORGS: std::sync::Mutex<Option<std::collections::HashMap<String, std::collections::BTreeMap<String, String>>>> =
+/// Organizations of the tasks and spaces this process opened or claimed, per
+/// server: what a session in a folder with no repo is working on.
+static SESSION_ORGS: std::sync::Mutex<Option<std::collections::HashMap<String, std::collections::BTreeSet<String>>>> =
     std::sync::Mutex::new(None);
 
 fn note_session_org(cfg: &Cfg, detail: &Value) {
-    let Some(org) = detail.pointer("/task/orgId").and_then(Value::as_str).filter(|o| !o.is_empty()) else {
+    let org = detail.pointer("/task/orgId").or_else(|| detail.pointer("/space/orgId"));
+    let Some(org) = org.and_then(Value::as_str).filter(|o| !o.is_empty()) else {
         return;
     };
-    let space = detail.get("spaceName").and_then(Value::as_str).unwrap_or_default();
     let mut seen = SESSION_ORGS.lock().unwrap();
-    seen.get_or_insert_with(Default::default).entry(cfg.base.clone()).or_default().insert(org.into(), space.into());
+    seen.get_or_insert_with(Default::default).entry(cfg.base.clone()).or_default().insert(org.into());
 }
 
 /// The organization of the repo or linked folder, as get_context resolves it.
@@ -11108,8 +11109,8 @@ fn reading_org(cfg: &Cfg, args: &Value) -> Result<ReadingOrg, String> {
     };
     let seen = SESSION_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&cfg.base).cloned()).unwrap_or_default();
     if seen.len() == 1 {
-        let (id, _) = seen.into_iter().next().unwrap();
-        return Ok(ReadingOrg { id, name: None, from: "the tasks of this session" });
+        let id = seen.into_iter().next().unwrap();
+        return Ok(ReadingOrg { id, name: None, from: "what this session opened" });
     }
     let orgs = member_orgs(cfg);
     match &orgs[..] {
@@ -15630,11 +15631,29 @@ mod tests {
 
         call_tool(&cfg, "get_task", &json!({ "id": "t-a" })).unwrap();
         let out = call_tool(&cfg, "search", &search).unwrap();
-        assert_eq!(out["searchedOrg"], json!({ "id": "o-a", "from": "the tasks of this session" }));
+        assert_eq!(out["searchedOrg"], json!({ "id": "o-a", "from": "what this session opened" }));
         assert!(log.lock().unwrap().iter().any(|(_, p, _)| p.starts_with("/api/v1/search/") && p.contains("orgId=o-a")));
 
         call_tool(&cfg, "get_task", &json!({ "id": "t-b" })).unwrap();
         assert!(call_tool(&cfg, "search", &search).unwrap_err().contains("Org o-b (orgId o-b)"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opening_a_space_tells_search_its_org() {
+        let dir = bare_folder("space-org");
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else if p.starts_with("/api/v1/context?spaceId=") {
+                json!({ "space": { "id": "s1", "orgId": "o-space" }, "nodes": [] })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        call_tool(&cfg, "get_context", &json!({ "spaceId": "s1" })).unwrap();
+        let out = call_tool(&cfg, "search", &json!({ "query": "widget", "path": dir.to_str().unwrap() })).unwrap();
+        assert_eq!(out["searchedOrg"]["id"], "o-space");
         let _ = std::fs::remove_dir_all(dir);
     }
 

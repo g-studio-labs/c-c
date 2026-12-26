@@ -73,6 +73,29 @@ class Stored(unittest.TestCase):
             self.assertEqual(exam.parsed({"result": note}), {"tasks": []})
 
 
+class SessionOrg(unittest.TestCase):
+    def rows(self, *before):
+        lost = search("blue widget", result="search needs orgId: ...")
+        known = [get("a", result={"task": {"id": "a", "orgId": "o1"}}),
+                 get("b", result={"task": {"id": "b", "orgId": "o2"}})]
+        return list(exam.rows_of([known, [*before, lost]]))[0]["session_orgs"]
+
+    def test_counts_the_orgs_of_the_tasks_read_or_claimed_before(self):
+        claim = call("mcp__cac__update_task", {"id": "b", "claim": True})
+        self.assertEqual(self.rows(), 0)
+        self.assertEqual(self.rows(get("a")), 1)
+        self.assertEqual(self.rows(claim), 1)
+        self.assertEqual(self.rows(get("a"), claim), 2)
+
+    def test_a_context_opened_before_counts(self):
+        context = call("mcp__cac__get_context", {}, {"space": {"orgId": "o3"}})
+        self.assertEqual(self.rows(context), 1)
+
+    def test_a_failed_read_or_a_plain_update_tells_nothing(self):
+        self.assertEqual(self.rows(get("a", error=True)), 0)
+        self.assertEqual(self.rows(call("mcp__cac__update_task", {"id": "a"})), 0)
+
+
 class Report(unittest.TestCase):
     def test_shares_are_of_the_judged_searches(self):
         rows = [{"query": "a b", "outcome": "opened", "rank": 1},

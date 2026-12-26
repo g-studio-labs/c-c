@@ -194,12 +194,48 @@ def judge(calls, at, aliases):
     return {**row, "outcome": "reworded" if reworded else "unknown"}
 
 
+def task_orgs(sessions, aliases):
+    """The organization of every task the transcripts show."""
+    orgs = {}
+    for calls in sessions:
+        for call in calls:
+            body = parsed(call) if call["name"] in ("mcp__cac__get_task", SEARCH) else None
+            if not body:
+                continue
+            for task in [body.get("task"), *(body.get("tasks") or [])]:
+                if task and task.get("id") and task.get("orgId"):
+                    orgs[task["id"]] = task["orgId"]
+    return orgs
+
+
+def session_orgs(calls, at, aliases, orgs):
+    """What the server would know before `calls[at]`: orgs of tasks and spaces opened or claimed."""
+    seen = set()
+    for call in calls[:at]:
+        claim = call["name"] == "mcp__cac__update_task" and call["args"].get("claim")
+        if call["name"] == "mcp__cac__get_context" and not call["error"]:
+            space = (parsed(call) or {}).get("space") or {}
+            if space.get("orgId"):
+                seen.add(space["orgId"])
+        if call["error"] or not (claim or call["name"] == "mcp__cac__get_task"):
+            continue
+        task = str(call["args"].get("id", ""))
+        org = orgs.get(aliases.get(task.lower(), task))
+        if org:
+            seen.add(org)
+    return seen
+
+
 def rows_of(sessions, since="", until="9999"):
     aliases = task_aliases(sessions)
+    orgs = task_orgs(sessions, aliases)
     for calls in sessions:
         for at, call in enumerate(calls):
             if call["name"] == SEARCH and since <= call["ts"] < until:
-                yield judge(calls, at, aliases)
+                row = judge(calls, at, aliases)
+                if row["outcome"] == "no-org":
+                    row["session_orgs"] = len(session_orgs(calls, at, aliases, orgs))
+                yield row
 
 
 def length_bucket(query):
@@ -224,6 +260,11 @@ def report(rows):
         ok = sum(r["outcome"] == "opened" for r in mine)
         out_of = ok + sum(r["outcome"] in ("missed", "empty") for r in mine)
         lines.append(f"  {bucket}: {ok}/{out_of} ({ok * 100 / max(out_of, 1):.0f}%)")
+    lost = collections.Counter(min(r.get("session_orgs", 0), 2) for r in rows if r["outcome"] == "no-org")
+    if lost:
+        lines.append("searches without an org, by what the session had touched before:")
+        lines += [f"  {label}: {lost[n]}" for n, label in
+                  ((1, "one org (resolved)"), (0, "nothing opened (needs a single org)"), (2, "two orgs (still asks)"))]
     return "\n".join(lines) + "\n"
 
 
