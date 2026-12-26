@@ -8299,7 +8299,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let mut map = match arg_str(args, "spaceId") {
                 Some(space) => {
                     parts.insert(0, format!("spaceId={}", urlencode(&space)));
-                    api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?
+                    let map = api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?;
+                    note_session_org(cfg, &map);
+                    map
                 }
                 None => {
                     let (mut map, link) = work_context(cfg, args, &parts)?;
@@ -8309,7 +8311,6 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     map
                 }
             };
-            note_session_org(cfg, &map);
             for pointer in ["/inProgress", "/ready", "/changes/tasks"] {
                 if let Some(tasks) = map.pointer_mut(pointer).and_then(|v| v.as_array_mut()) {
                     tasks.iter_mut().for_each(sign_handoff);

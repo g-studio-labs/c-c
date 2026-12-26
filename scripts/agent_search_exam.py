@@ -213,7 +213,8 @@ def session_orgs(calls, at, aliases, orgs):
     seen = set()
     for call in calls[:at]:
         claim = call["name"] == "mcp__cac__update_task" and call["args"].get("claim")
-        if call["name"] == "mcp__cac__get_context" and not call["error"]:
+        named = call["args"].get("spaceId")
+        if call["name"] == "mcp__cac__get_context" and named and not call["error"]:
             space = (parsed(call) or {}).get("space") or {}
             if space.get("orgId"):
                 seen.add(space["orgId"])

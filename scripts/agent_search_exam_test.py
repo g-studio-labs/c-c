@@ -88,8 +88,9 @@ class SessionOrg(unittest.TestCase):
         self.assertEqual(self.rows(get("a"), claim), 2)
 
     def test_a_context_opened_before_counts(self):
-        context = call("mcp__cac__get_context", {}, {"space": {"orgId": "o3"}})
-        self.assertEqual(self.rows(context), 1)
+        answer = {"space": {"orgId": "o3"}}
+        self.assertEqual(self.rows(call("mcp__cac__get_context", {"spaceId": "s"}, answer)), 1)
+        self.assertEqual(self.rows(call("mcp__cac__get_context", {}, answer)), 0)
 
     def test_a_failed_read_or_a_plain_update_tells_nothing(self):
         self.assertEqual(self.rows(get("a", error=True)), 0)
