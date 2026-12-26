@@ -544,8 +544,10 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 	out := make([]domain.RequestView, 0, len(rows))
 	refs := map[string]domain.RequestTaskRef{}
 	names := map[string]string{}
+	tasks := map[string]*requestTask{}
 	for i := range rows {
 		v := s.view(&rows[i], viewerID, false, refs, names)
+		s.decorate(&v, tasks)
 		v.Body.WithoutFileContents()
 		out = append(out, v)
 	}
@@ -555,7 +557,9 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 // View: el pedido para leer; con `detail`, también su historial y el handoff
 // de la tarea, que es lo que una sesión necesita para seguir con él.
 func (s *RequestService) View(q *domain.Request, viewerID string, detail bool) domain.RequestView {
-	return s.view(q, viewerID, detail, map[string]domain.RequestTaskRef{}, map[string]string{})
+	v := s.view(q, viewerID, detail, map[string]domain.RequestTaskRef{}, map[string]string{})
+	s.decorate(&v, map[string]*requestTask{})
+	return v
 }
 
 func (s *RequestService) view(q *domain.Request, viewerID string, detail bool,

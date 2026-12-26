@@ -608,6 +608,11 @@ type RequestView struct {
 	// Why it was withdrawn; empty for requests withdrawn without saying.
 	WithdrawReason string `json:"withdrawReason,omitempty"`
 	WithdrawNote   string `json:"withdrawNote,omitempty"`
+	// Only while open: what the task says, which group this goes in and the
+	// deliverable that groups the start-up ones.
+	TaskContext *RequestTaskContext `json:"taskContext,omitempty"`
+	Stage       string              `json:"stage,omitempty"`
+	Deliverable *RequestTaskRef     `json:"deliverable,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

@@ -381,3 +381,10 @@ func (r *RequestRepository) IsMember(orgID, userID string) bool {
 	r.db.Table("org_memberships").Where("org_id = ? AND user_id = ?", orgID, userID).Count(&n)
 	return n > 0
 }
+
+// HasDoneSubtask: something of the deliverable is already finished.
+func (r *RequestRepository) HasDoneSubtask(taskID string) bool {
+	var n int64
+	r.db.Model(&domain.Task{}).Where("parent_id = ? AND status = ?", taskID, domain.ReportResolved).Count(&n)
+	return n > 0
+}
