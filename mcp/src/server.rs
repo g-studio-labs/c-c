@@ -4604,7 +4604,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "answer_request",
-            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). In `enforce` mode only (in shadow it works as before), a class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said, when they named this request or had it in front of them: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?}; obtain {}; `note` on any. Needs `tasks:write`.",
+            "description": "Record the answer the person gave HERE in the terminal (it is marked as answered from a session, not by their button). In `enforce` mode only (in shadow it works as before), a class 4 request towards TCG or a client is never answered from a session (403 answer-in-person): the person answers it with the button in the app or the web, and you give them the link. Only for a request made to the token's owner, and only with what they said, when they named this request or had it in front of them: approve_message {approved, finalText? (edited text), reason (when rejected)}; test {works, note (required when it does not work)}; decide {option: the label}; run {output?} or {declined: true, reason}; obtain {}; `note` on any. Needs `tasks:write`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -4613,6 +4613,7 @@ fn tool_defs() -> Value {
                     "finalText": { "type": "string" },
                     "reason": { "type": "string" },
                     "works": { "type": "boolean" },
+                    "declined": { "type": "boolean", "description": "run: they will not run it; needs `reason`." },
                     "option": { "type": "string" },
                     "output": { "type": "string" },
                     "note": { "type": "string" }
@@ -8705,7 +8706,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     body[key] = json!(v);
                 }
             }
-            for key in ["approved", "works"] {
+            for key in ["approved", "works", "declined"] {
                 if let Some(v) = args.get(key).and_then(|v| v.as_bool()) {
                     body[key] = json!(v);
                 }

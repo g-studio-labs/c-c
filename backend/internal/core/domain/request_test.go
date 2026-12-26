@@ -12,6 +12,16 @@ import (
 // Roturas que atrapa: aceptar un mensaje sin destino o un «probar» sin lo que
 // debe verse; aceptar una sola opción o dos recomendadas; dejar la
 // recomendada donde la puso el agente; un tipo desconocido que pasa.
+func TestARunCanBeDeclinedWithItsReason(t *testing.T) {
+	if _, err := (RequestAnswer{Declined: true}).Normalize(RequestRun, RequestBody{}); err == nil {
+		t.Fatal("declined without a reason")
+	}
+	got, err := RequestAnswer{Declined: true, Note: "not today", Output: "x"}.Normalize(RequestRun, RequestBody{})
+	if err != nil || !got.Declined || got.Reason != "not today" || got.Output != "" {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
 func TestEachKindAsksForWhatAnswersIt(t *testing.T) {
 	bad := map[RequestKind]RequestBody{
 		RequestApproveMessage: {Draft: "Hola"},

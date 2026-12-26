@@ -415,6 +415,8 @@ type RequestAnswer struct {
 	Option string `json:"option,omitempty"`
 	// run: lo que salió, pegado (con pasos a mano, sólo la nota).
 	Output string `json:"output,omitempty"`
+	// Declined: the person will not run it; Reason says why.
+	Declined bool `json:"declined,omitempty"`
 	Note   string `json:"note,omitempty"`
 }
 
@@ -476,6 +478,16 @@ func (a RequestAnswer) Normalize(kind RequestKind, body RequestBody) (RequestAns
 		}
 		return a, answerErr("option must be one of: " + strings.Join(labels, ", "))
 	case RequestRun:
+		if a.Declined {
+			reason := t(a.Reason)
+			if reason == "" {
+				reason = note
+			}
+			if reason == "" {
+				return a, answerErr("«I will not run it» needs its reason")
+			}
+			return RequestAnswer{Declined: true, Reason: reason}, nil
+		}
 		return RequestAnswer{Output: strings.TrimRight(a.Output, " \n\t"), Note: note}, nil
 	case RequestObtain:
 		return RequestAnswer{Note: note}, nil
