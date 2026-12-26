@@ -48,7 +48,7 @@ Engineering choices are owned internally and **never** delegated to clients. Alw
 
 - **House standards (Class 1):** Choosing or applying libraries, schema patterns, code structure, or tooling within existing standards (`decision.stack`, `decision.architecture`, `decision.infra` on `internal:*` or `dwit:*`) is decided internally, acted on, documented with `record_decision`, and logged with `record_action`.
 - **Changing project stack, architecture, or infra (Class 3):** Moving to a new framework, database, hosting topology, or infrastructure pattern (`decision.stack.change`, `decision.architecture.change`, `decision.infra.change` on `internal:*` or `dwit:*`) routes to the internal technical owner / task assignee—never the client.
-- **Hard client boundary (forbidden):** Asking a client to decide stack, engineering architecture, or infrastructure (`decision.stack`, `decision.architecture`, `decision.infra` on `client:*` or `tcg:*`) is strictly forbidden.
+- **Hard client boundary (forbidden):** Asking a client to decide stack, engineering architecture, or infrastructure (`decision.stack`, `decision.architecture`, `decision.infra` on `client:*`) is strictly forbidden.
 - **What actually goes to the client:** Only consolidated, non-blocking questions that change what the client sees or pays (`question.client` with `changesWhatClientSeesOrPays: true` and `why`), deleting client data, or accounts/credentials/billing only the client controls. Anything else stays inside (`decide-internally`).
 
 ## 4. Order of work and the coordinator round
