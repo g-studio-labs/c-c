@@ -434,5 +434,6 @@
   "request-destination-not-read": "Say what you read before asking.",
   "request-action-missing": "Say which action this is.",
   "request-withdraw-reason": "That withdrawal reason does not exist.",
-  "request-answer-instead": "If you got an answer, record it instead of withdrawing."
+  "request-answer-instead": "If you got an answer, record it instead of withdrawing.",
+  "request-answer-invalid": "That answer does not fit this request."
 }

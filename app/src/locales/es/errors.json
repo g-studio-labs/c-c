@@ -434,5 +434,6 @@
   "request-destination-not-read": "Falta decir qué se leyó antes de pedir.",
   "request-action-missing": "Falta decir qué acción es.",
   "request-withdraw-reason": "Ese motivo de retiro no existe.",
-  "request-answer-instead": "Si ya te contestaron, registra la respuesta en vez de retirar."
+  "request-answer-instead": "Si ya te contestaron, registra la respuesta en vez de retirar.",
+  "request-answer-invalid": "Esa respuesta no vale para este pedido."
 }
