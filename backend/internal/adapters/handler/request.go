@@ -29,6 +29,20 @@ func (h *RequestHandler) WithLinkedPC(pcs *service.LinkedPCService) *RequestHand
 	return h
 }
 
+// Reopen: POST /api/v1/requests/{id}/reopen. Only the person it was asked of.
+func (h *RequestHandler) Reopen(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, false)
+	if !ok {
+		return
+	}
+	v, err := h.svc.Reopen(q, user.UserID)
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
 // SourceCheck: POST /api/v1/requests/{id}/source-check {verdict, what, session}.
 func (h *RequestHandler) SourceCheck(w http.ResponseWriter, r *http.Request) {
 	q, user, ok := h.request(w, r, true)
@@ -81,6 +95,8 @@ func agentRequestError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, repository.ErrRequestNotFound), errors.Is(err, service.ErrRequestTask):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
+	case errors.Is(err, domain.ErrNotRetired):
+		SendErrorResponse(w, http.StatusConflict, "Only what cac withdrew on its own can be reopened.", "request-not-retired")
 	case errors.Is(err, domain.ErrSourcesMissing):
 		SendErrorResponse(w, http.StatusBadRequest,
 			"A question to a client says where you looked first: sources [{kind: thread|hub|cerebro|cac, name, url, date, found}].", "request-sources-missing")

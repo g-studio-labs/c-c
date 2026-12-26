@@ -531,6 +531,7 @@ func (s *RequestService) Publish(q *domain.Request, callerID, url string) (*doma
 
 // List: la bandeja.
 func (s *RequestService) List(f repository.RequestFilter, viewerID string) ([]domain.RequestView, error) {
+	s.sweep(f.OrgIDs)
 	rows, err := s.repo.List(s.withTextTasks(f))
 	if err != nil {
 		return nil, err
@@ -540,6 +541,9 @@ func (s *RequestService) List(f repository.RequestFilter, viewerID string) ([]do
 
 // Page: una página de la bandeja y el cursor de la siguiente.
 func (s *RequestService) Page(f repository.RequestFilter, cursor, viewerID string) (domain.RequestPage, error) {
+	if cursor == "" {
+		s.sweep(f.OrgIDs)
+	}
 	rows, next, err := s.repo.Page(s.withTextTasks(f), cursor)
 	if err != nil {
 		return domain.RequestPage{}, err
@@ -573,7 +577,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 	tasks := map[string]*requestTask{}
 	for i := range rows {
 		v := s.view(&rows[i], viewerID, false, refs, names)
-		v.Seal = s.seal(&rows[i])
+		v.Seal, v.Doubt = s.seal(&rows[i]), s.doubt(&rows[i])
 		s.decorate(&v, tasks)
 		v.Body.WithoutFileContents()
 		out = append(out, v)
@@ -585,7 +589,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 // de la tarea, que es lo que una sesión necesita para seguir con él.
 func (s *RequestService) View(q *domain.Request, viewerID string, detail bool) domain.RequestView {
 	v := s.view(q, viewerID, detail, map[string]domain.RequestTaskRef{}, map[string]string{})
-	v.Seal = s.seal(q)
+	v.Seal, v.Doubt = s.seal(q), s.doubt(q)
 	s.decorate(&v, map[string]*requestTask{})
 	return v
 }

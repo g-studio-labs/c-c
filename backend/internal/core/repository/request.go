@@ -435,3 +435,25 @@ func (r *RequestRepository) CheckedUnpublished(orgID string) ([]domain.Request, 
 		orgID, domain.RequestWithdrawn).Find(&out).Error
 	return out, err
 }
+
+// RetireCandidates: the open requests and the published messages.
+func (r *RequestRepository) RetireCandidates(orgIDs []string) (open, published []domain.Request, err error) {
+	if err = r.db.Where("org_id IN ? AND status = ?", orgIDs, domain.RequestOpen).Find(&open).Error; err != nil || len(open) == 0 {
+		return
+	}
+	err = r.db.Where("org_id IN ? AND kind = ? AND COALESCE(published_url, '') <> ''", orgIDs, domain.RequestApproveMessage).
+		Find(&published).Error
+	return
+}
+
+// Reopen undoes a withdrawal made by the server.
+func (r *RequestRepository) Reopen(id string) error {
+	res := r.db.Model(&domain.Request{}).
+		Where("id = ? AND status = ? AND withdraw_reason IN ?", id, domain.RequestWithdrawn,
+			[]string{domain.WithdrawTaskDone, domain.WithdrawAlreadyPublished}).
+		Updates(map[string]any{"status": domain.RequestOpen, "withdrawn_at": nil, "withdraw_reason": "", "keep_open": true})
+	if res.Error == nil && res.RowsAffected == 0 {
+		return domain.ErrNotRetired
+	}
+	return res.Error
+}

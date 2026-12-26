@@ -105,8 +105,10 @@ type Request struct {
 	WithdrawNote   string `gorm:"type:text" json:"-"`
 	// CreatorSession: the agent session that asked, where a question goes back to.
 	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
-	Sources        []byte `gorm:"type:jsonb" json:"-"`
-	SourceCheck    []byte `gorm:"type:jsonb" json:"-"`
+	// KeepOpen: the person brought it back; no fact retires it again.
+	KeepOpen    bool   `gorm:"not null;default:false" json:"-"`
+	Sources     []byte `gorm:"type:jsonb" json:"-"`
+	SourceCheck []byte `gorm:"type:jsonb" json:"-"`
 }
 
 func (Request) TableName() string { return "requests" }
@@ -633,6 +635,8 @@ type RequestView struct {
 	// Questions asked from the card, oldest first. Only its recipient sees them.
 	Questions []RequestQuestion `json:"questions,omitempty"`
 	Seal      *RequestSeal      `json:"seal,omitempty"`
+	// Doubt: a hint that it may no longer be needed; it stays open.
+	Doubt string `json:"doubt,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

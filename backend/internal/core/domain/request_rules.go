@@ -75,3 +75,15 @@ func (b RequestBody) DedupeKey(kind RequestKind) string {
 	}
 	return ""
 }
+
+// Withdrawals the server makes on its own, from facts it can verify. Clients
+// cannot send these.
+const (
+	WithdrawTaskDone         = "task_done"
+	WithdrawAlreadyPublished = "already_published"
+)
+
+// DoubtTaskDone: the task was finished after this was asked.
+const DoubtTaskDone = "task_done"
+
+var ErrNotRetired = errors.New("request-not-retired")
