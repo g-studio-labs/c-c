@@ -179,7 +179,7 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 	if plain.Class != 0 || plain.Classification != nil || len(plain.Warnings) != 0 {
 		t.Fatalf("a request without action got %+v", plain)
 	}
-	// Un mensaje a TCG sigue contestándose desde la terminal y desde Basecamp:
+	// Un mensaje a TCG sigue contestándose desde la terminal, no desde Basecamp:
 	// «contestar en persona» es de `enforce`. Cada uno en su tarea, para que
 	// el comentario de Basecamp tenga un solo pedido que contestar.
 	for _, by := range []string{"session", "basecamp"} {
@@ -195,10 +195,11 @@ func TestShadowModeStoresTheClassAndChangesNothing(t *testing.T) {
 			if _, err := f.svc.Answer(f.find(t, m.Code), "u-ana", true, domain.RequestAnswer{Note: "sí"}); err != nil {
 				t.Fatalf("shadow stopped a session from answering a message to TCG: %v", err)
 			}
-		} else if answered, _, err := f.svc.AnswerFromBasecamp("org-1", task, "u-ana", "sí, adelante"); err != nil || !answered {
-			t.Fatalf("shadow stopped Basecamp from answering a message to TCG: %v, %v", answered, err)
+		} else if answered, _, err := f.svc.AnswerFromBasecamp("org-1", task, "u-ana", "sí, adelante"); err != nil || answered {
+			// A comment only answers what is declared low-risk, in any mode.
+			t.Fatalf("a comment answered a message to TCG: %v, %v", answered, err)
 		}
-		if f.find(t, m.Code).Status == domain.RequestOpen {
+		if by == "session" && f.find(t, m.Code).Status == domain.RequestOpen {
 			t.Fatalf("answered from %s, the request stayed open", by)
 		}
 	}

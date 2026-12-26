@@ -105,8 +105,12 @@ type Request struct {
 	WithdrawNote   string `gorm:"type:text" json:"-"`
 	// CreatorSession: the agent session that asked, where a question goes back to.
 	CreatorSession string `gorm:"type:varchar(80)" json:"-"`
-	// TextSession: the last session that rewrote it; it does not check itself.
-	TextSession    string `gorm:"type:varchar(80)" json:"-"`
+	// TextSessions: every session that rewrote the text; none of them checks it.
+	TextSessions []byte `gorm:"type:jsonb" json:"-"`
+	// AnsweredSession: which session recorded an answer said in chat.
+	AnsweredSession string `gorm:"type:varchar(80)" json:"-"`
+	// ThreadComment: the person wrote on the thread and that did not answer it.
+	ThreadComment []byte `gorm:"type:jsonb" json:"-"`
 	// KeepOpen: the person brought it back; no fact retires it again.
 	KeepOpen    bool   `gorm:"not null;default:false" json:"-"`
 	Sources     []byte `gorm:"type:jsonb" json:"-"`
@@ -424,6 +428,22 @@ type RequestAnswer struct {
 	// Declined: the person will not run it; Reason says why.
 	Declined bool   `json:"declined,omitempty"`
 	Note     string `json:"note,omitempty"`
+	// Session: which session records what was said in chat. Not part of the
+	// stored answer.
+	Session string `json:"session,omitempty"`
+}
+
+// ThreadComment: what the person wrote on the Basecamp thread of a request that
+// a comment does not answer.
+type ThreadComment struct {
+	Excerpt string    `json:"excerpt"`
+	URL     string    `json:"url,omitempty"`
+	At      time.Time `json:"at"`
+}
+
+type DeclineRequest struct {
+	Reason  string `json:"reason"  validate:"required,max=2000"`
+	Session string `json:"session" validate:"max=80"`
 }
 
 var ErrRequestAnswer = errors.New("request-answer-invalid")
@@ -492,7 +512,9 @@ func (a RequestAnswer) Normalize(kind RequestKind, body RequestBody) (RequestAns
 			if reason == "" {
 				return a, answerErr("«I will not run it» needs its reason")
 			}
-			return RequestAnswer{Declined: true, Reason: reason}, nil
+			// Note repeats it for older clients and a rolled-back server, which
+			// do not know `declined` and would show a bare «done».
+			return RequestAnswer{Declined: true, Reason: reason, Note: "NOT RUN: " + reason}, nil
 		}
 		return RequestAnswer{Output: strings.TrimRight(a.Output, " \n\t"), Note: note}, nil
 	case RequestObtain:
@@ -640,6 +662,11 @@ type RequestView struct {
 	Seal      *RequestSeal      `json:"seal,omitempty"`
 	// Doubt: a hint that it may no longer be needed; it stays open.
 	Doubt string `json:"doubt,omitempty"`
+	// CanDecline: this server stores «I will not run it». A client that does not
+	// see it must not send it: an older server saves it as done.
+	CanDecline      bool           `json:"canDecline,omitempty"`
+	AnsweredSession string         `json:"answeredSession,omitempty"`
+	ThreadComment   *ThreadComment `json:"threadComment,omitempty"`
 	// CanAnswer: quien mira es a quien se le pidió y sigue abierto. En
 	// «Equipo» se ven los de los demás sin poder contestarlos por ellos.
 	CanAnswer bool   `json:"canAnswer"`

@@ -41,7 +41,11 @@ func (s *RequestService) seal(q *domain.Request) *domain.RequestSeal {
 		out.State = domain.SealFailed
 	default:
 		out.State = domain.SealChecked
-		if change := s.changedSince(q.OrgID, body, sources, check.At, outgoing(q, body)); change != nil {
+		change := check.Change
+		if change == nil {
+			change = s.changedSince(q.OrgID, body, sources, check.At, outgoing(q, body))
+		}
+		if change != nil {
 			out.State, out.Change = domain.SealStale, change
 		}
 	}
@@ -96,7 +100,7 @@ func (s *RequestService) CheckSources(q *domain.Request, callerID string, req do
 		return nil, domain.ErrSourceInvalid
 	case len(sources) == 0:
 		return nil, domain.ErrSourcesMissing
-	case session == q.CreatorSession || session == q.TextSession:
+	case session == q.CreatorSession || slices.Contains(textSessions(q), session):
 		return nil, domain.ErrSourceCheckOwn
 	case q.Status == domain.RequestWithdrawn || q.PublishedURL != "":
 		return nil, repository.ErrRequestNotOpen
@@ -135,6 +139,13 @@ func (s *RequestService) ThreadChanged(orgID string, recordingID int64) {
 		if seal == nil || seal.State != domain.SealStale {
 			continue
 		}
+		var check domain.SourceCheck
+		if json.Unmarshal(q.SourceCheck, &check) == nil && check.Change == nil {
+			check.Change = seal.Change
+			if raw, err := json.Marshal(check); err == nil && s.repo.SetSourceCheck(q.ID, raw) != nil {
+				continue
+			}
+		}
 		s.announce(domain.RequestUpdatedEvent, q)
 		if journalOut != nil && q.RequestedByID != "" {
 			_, _, _ = journalOut.Append(domain.UserEventInput{
@@ -171,4 +182,10 @@ func isOwnText(excerpt, own string) bool {
 	}
 	e, o := plain(excerpt), plain(own)
 	return e != "" && strings.HasPrefix(o, e) && (len(e) >= 40 || e == o)
+}
+
+func textSessions(q *domain.Request) []string {
+	var out []string
+	_ = json.Unmarshal(q.TextSessions, &out)
+	return out
 }

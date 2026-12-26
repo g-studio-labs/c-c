@@ -1,6 +1,8 @@
 package service
 
 import (
+	"slices"
+	"reflect"
 	"context"
 	"encoding/json"
 	"errors"
@@ -234,6 +236,7 @@ func (s *RequestService) announce(kind string, q *domain.Request) {
 func (s *RequestService) Update(q *domain.Request, callerID, via string, req domain.UpdateRequestRequest) (*domain.RequestView, error) {
 	// Que siga abierto lo comprueba Reissue al escribir, no aquí: entre leer y
 	// escribir lo puede contestar el botón.
+	var err error
 	kind := q.Kind
 	if req.Kind != nil {
 		kind = *req.Kind
@@ -314,22 +317,31 @@ func (s *RequestService) Update(q *domain.Request, callerID, via string, req dom
 		pol.fields(fields)
 	}
 	session := strings.TrimSpace(req.Session)
-	if session != "" {
-		fields["text_session"] = session
-		// Rewritten by a current client: it cannot move onto another open one.
-		next := *q
-		next.Kind = kind
-		if b, ok := fields["body"].([]byte); ok {
-			next.Body = b
-		}
-		if of, ok := fields["requested_of_id"].(string); ok {
-			next.RequestedOfID = of
-		}
-		if err := duplicate(s.repo, &next); err != nil {
-			return nil, err
+	if body, ok := fields["body"].([]byte); ok && session != "" && !sameJSON(body, q.Body) {
+		if authors := textSessions(q); !slices.Contains(authors, session) {
+			fields["text_sessions"], _ = json.Marshal(append(authors, session))
 		}
 	}
-	if err := s.repo.Reissue(*q, fields); err != nil {
+	// An older client is not held to one open request per destination.
+	if session == "" && q.CreatorSession == "" {
+		err = s.repo.Reissue(*q, fields)
+	} else {
+		err = s.repo.OneAtATime(q.TaskID, func(repo *repository.RequestRepository) error {
+			next := *q
+			next.Kind = kind
+			if b, ok := fields["body"].([]byte); ok {
+				next.Body = b
+			}
+			if of, ok := fields["requested_of_id"].(string); ok {
+				next.RequestedOfID = of
+			}
+			if err := duplicate(repo, &next); err != nil {
+				return err
+			}
+			return repo.Reissue(*q, fields)
+		})
+	}
+	if err != nil {
 		return nil, err
 	}
 	fresh, err := s.repo.Find(q.ID)
@@ -378,9 +390,13 @@ func (s *RequestService) answerVia(q *domain.Request, callerID, answeredVia stri
 		}
 	}
 	raw, _ := json.Marshal(clean)
+	session := ""
+	if answeredVia == domain.AnsweredViaSession {
+		session = clipRunes(strings.TrimSpace(a.Session), 80)
+	}
 	if err := s.repo.Settle(q.ID, map[string]any{
 		"status": domain.RequestAnswered, "answer": raw, "answered_by_id": callerID,
-		"answered_at": s.now(), "answered_via": answeredVia,
+		"answered_at": s.now(), "answered_via": answeredVia, "answered_session": session,
 	}); err != nil {
 		return nil, err
 	}
@@ -439,15 +455,20 @@ func (s *RequestService) AnswerFromBasecamp(orgID, taskID, userID, text string) 
 	}
 	var textual []*domain.Request
 	for i := range list {
-		// Un comentario en Basecamp no es contestar en persona.
-		if s.answeredInPerson(&list[i]) {
+		q := &list[i]
+		if q.Kind != domain.RequestObtain && q.Kind != domain.RequestRun {
 			continue
 		}
-		if list[i].Kind == domain.RequestObtain || list[i].Kind == domain.RequestRun {
-			textual = append(textual, &list[i])
+		textual = append(textual, q)
+	}
+	// Only what is declared low-risk is answered by a comment; the rest keeps
+	// it for the person to confirm.
+	for _, q := range textual {
+		if protected(q) {
+			s.heard(q, text)
 		}
 	}
-	if len(textual) != 1 {
+	if len(textual) != 1 || protected(textual[0]) {
 		return false, len(textual), nil
 	}
 	q := textual[0]
@@ -463,6 +484,19 @@ func (s *RequestService) AnswerFromBasecamp(orgID, taskID, userID, text string) 
 		return false, 1, err
 	}
 	return true, 1, nil
+}
+
+// heard keeps the person's comment on a request it does not answer.
+func (s *RequestService) heard(q *domain.Request, text string) {
+	// The webhook appends the comment's URL on its own last line.
+	excerpt, url := strings.TrimSpace(text), ""
+	if i := strings.LastIndex(excerpt, "\n\nhttps://"); i >= 0 {
+		excerpt, url = excerpt[:i], domain.SafeBasecampURL(excerpt[i+2:])
+	}
+	raw, _ := json.Marshal(domain.ThreadComment{Excerpt: clipRunes(excerpt, 500), URL: url, At: s.now()})
+	if s.repo.Settle(q.ID, map[string]any{"thread_comment": raw}) == nil {
+		s.announce(domain.RequestUpdatedEvent, q)
+	}
 }
 
 // Withdraw: el agente ya no lo necesita. Cualquiera que escriba en la org: la
@@ -602,6 +636,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 	for i := range rows {
 		v := s.view(&rows[i], viewerID, false, refs, names)
 		v.Seal, v.Doubt = s.seal(&rows[i]), s.doubt(&rows[i])
+		decorateAnswer(&v, &rows[i])
 		s.decorate(&v, tasks)
 		v.Body.WithoutFileContents()
 		out = append(out, v)
@@ -614,6 +649,7 @@ func (s *RequestService) views(rows []domain.Request, viewerID string) []domain.
 func (s *RequestService) View(q *domain.Request, viewerID string, detail bool) domain.RequestView {
 	v := s.view(q, viewerID, detail, map[string]domain.RequestTaskRef{}, map[string]string{})
 	v.Seal, v.Doubt = s.seal(q), s.doubt(q)
+	decorateAnswer(&v, q)
 	s.decorate(&v, map[string]*requestTask{})
 	return v
 }
@@ -950,4 +986,19 @@ func (s *RequestService) Wait(ctx context.Context, q *domain.Request, viewerID s
 			}
 		}
 	}
+}
+
+func decorateAnswer(v *domain.RequestView, q *domain.Request) {
+	v.CanDecline = q.Status == domain.RequestOpen && q.Kind == domain.RequestRun
+	v.AnsweredSession = q.AnsweredSession
+	var c domain.ThreadComment
+	if q.Status == domain.RequestOpen && json.Unmarshal(q.ThreadComment, &c) == nil && c.Excerpt != "" {
+		v.ThreadComment = &c
+	}
+}
+
+// sameJSON compares two bodies; Postgres reorders the keys of a jsonb.
+func sameJSON(a, b []byte) bool {
+	var x, y any
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && reflect.DeepEqual(x, y)
 }

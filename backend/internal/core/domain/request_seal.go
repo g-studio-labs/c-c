@@ -38,6 +38,9 @@ type SourceCheck struct {
 	At      time.Time `json:"at"`
 	// TextHash: of the text, destination and sources that were read.
 	TextHash string `json:"textHash"`
+	// Change: what arrived afterwards, kept so that a later comment on the
+	// thread (ours, when publishing) cannot hide it.
+	Change *RequestChange `json:"change,omitempty"`
 }
 
 const (

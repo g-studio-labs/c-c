@@ -371,6 +371,31 @@ func (h *RequestHandler) Answer(w http.ResponseWriter, r *http.Request) {
 	sendRequest(w, http.StatusOK, v)
 }
 
+// Decline: POST /api/v1/requests/{id}/decline, «I will not run it». Its own
+// route so that a server without it answers 404 and stores nothing.
+func (h *RequestHandler) Decline(w http.ResponseWriter, r *http.Request) {
+	q, user, ok := h.request(w, r, true)
+	if !ok {
+		return
+	}
+	req, err := ValidateRequest[domain.DeclineRequest](r)
+	if err != nil {
+		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
+		return
+	}
+	if q.Kind != domain.RequestRun {
+		SendErrorResponse(w, http.StatusBadRequest, "Only a run request can be declined.", "request-answer-invalid")
+		return
+	}
+	v, err := h.svc.Answer(q, user.UserID, fromSession(r, user),
+		domain.RequestAnswer{Declined: true, Reason: req.Reason, Session: req.Session})
+	if err != nil {
+		agentRequestError(w, err)
+		return
+	}
+	sendRequest(w, http.StatusOK, v)
+}
+
 // Withdraw: POST /api/v1/requests/{id}/withdraw.
 func (h *RequestHandler) Withdraw(w http.ResponseWriter, r *http.Request) {
 	q, user, ok := h.request(w, r, true)

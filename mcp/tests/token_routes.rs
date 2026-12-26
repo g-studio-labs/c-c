@@ -11,6 +11,7 @@ use regex::Regex;
 const BY_HAND: &[(&str, &str, &[&str])] = &[
     ("add_note_attachment", "&format!(\"/api/v1/{owner}/{}/attachments\", urlencode(&id))", &["/api/v1/tasks/{}/attachments", "/api/v1/notes/{}/attachments"]),
     ("edit_message", "&url", &["/api/v1/task-spaces/{}/chat/{}", "/api/v1/dm/{}/messages/{}"]),
+    ("answer_request", "&format!(\"/api/v1/requests/{}/{verb}\", urlencode(&id))", &["/api/v1/requests/{}/answer", "/api/v1/requests/{}/decline"]),
 ];
 
 struct Call {

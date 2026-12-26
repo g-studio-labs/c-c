@@ -416,6 +416,7 @@ func TestRequestsAreWrittenWithTasksWrite(t *testing.T) {
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/open"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/misrouted"),
 		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/source-check"),
+		req(http.MethodPost, "/api/v1/requests/req-7k2m9x/decline"),
 	} {
 		if got, ok := patScopeFor(r); !ok || got != domain.ScopeTasksWrite {
 			t.Errorf("%s %s → %q %v, want tasks:write", r.Method, r.URL.Path, got, ok)

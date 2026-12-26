@@ -8739,12 +8739,25 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     body[key] = json!(v);
                 }
             }
-            for key in ["approved", "works", "declined"] {
+            for key in ["approved", "works"] {
                 if let Some(v) = args.get(key).and_then(|v| v.as_bool()) {
                     body[key] = json!(v);
                 }
             }
-            let out = api_post(cfg, &format!("/api/v1/requests/{}/answer", urlencode(&id)), body)
+            let mut verb = "answer";
+            if args.get("declined").and_then(|v| v.as_bool()) == Some(true) {
+                // An older server saves a decline sent to /answer as done.
+                let current = api_get(cfg, &format!("/api/v1/requests/{}", urlencode(&id)))?;
+                if current.get("canDecline").and_then(|v| v.as_bool()) != Some(true) {
+                    return Err("not sent: this cac server cannot store «I will not run it» and would save it as done. Keep the request open and write the reason on the task.".into());
+                }
+                let reason = arg_str(args, "reason").or_else(|| arg_str(args, "note")).ok_or("declined needs its reason")?;
+                (verb, body) = ("decline", json!({ "reason": reason }));
+            }
+            if let Ok(session) = std::env::var("CLAUDE_CODE_SESSION_ID") {
+                body["session"] = json!(session);
+            }
+            let out = api_post(cfg, &format!("/api/v1/requests/{}/{verb}", urlencode(&id)), body)
                 .map_err(|e| explain_answer_in_person(cfg, &id, e))?;
             Ok(request_view(&out))
         }
@@ -13282,6 +13295,31 @@ mod tests {
         assert_eq!(*b, json!({ "verdict": "PASA", "what": "read", "session": "checker" }));
     }
 
+    /// Catches: a decline sent to a server that would save it as done; sent
+    /// through /answer; the recording session dropped.
+    #[test]
+    fn a_decline_is_only_sent_to_a_server_that_stores_it() {
+        std::env::set_var("CLAUDE_CODE_SESSION_ID", "checker");
+        let said = json!({ "id": "req-7k2m9x", "declined": true, "reason": "not today" });
+        let (cfg, seen) = fake_cac(|_, _, _| a_request("open"));
+        let refused = call_tool(&cfg, "answer_request", &said).unwrap_err();
+        assert!(refused.contains("cannot store"), "{refused}");
+        assert!(seen.lock().unwrap().iter().all(|(m, _, _)| m == "GET"));
+
+        let (cfg, seen) = fake_cac(|_, _, _| {
+            let mut v = a_request("open");
+            v["canDecline"] = json!(true);
+            v
+        });
+        call(&cfg, "answer_request", said);
+        call(&cfg, "answer_request", json!({ "id": "req-7k2m9x", "works": true }));
+        let log = seen.lock().unwrap();
+        let posts: Vec<_> = log.iter().filter(|(m, _, _)| m == "POST").collect();
+        assert_eq!(posts[0].1, "/api/v1/requests/req-7k2m9x/decline");
+        assert_eq!(posts[0].2, json!({ "reason": "not today", "session": "checker" }));
+        assert_eq!(posts[1].2, json!({ "works": true, "session": "checker" }));
+    }
+
     /// Un pedido adjunta el contenido de los ficheros que nombra por su ruta
     /// absoluta (command-and-control-567), con su papel, y al agente le
     /// contesta cuánto ocupa cada uno, no el contenido otra vez.
@@ -13393,8 +13431,10 @@ mod tests {
     fn answering_sends_what_the_person_said() {
         let (cfg, seen) = fake_cac(|_, _, _| a_request("answered"));
         call(&cfg, "answer_request", json!({ "id": "REQ-7K2M9X", "works": false, "note": "sale 07:00" }));
-        let log = seen.lock().unwrap();
-        assert_eq!(*log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
+        let mut log = seen.lock().unwrap().clone();
+        // Sent only inside a Claude Code session.
+        log[0].2.as_object_mut().unwrap().remove("session");
+        assert_eq!(log, [("POST".to_string(), "/api/v1/requests/req-7k2m9x/answer".to_string(),
             json!({ "works": false, "note": "sale 07:00" }))]);
     }
 
