@@ -285,7 +285,7 @@ func TestEverythingTheGeneralTabEditsIsSaved(t *testing.T) {
 	repo := repository.NewOrganizationRepository(db)
 	svc := NewOrganizationService(repo)
 	domainName, role, tz := "dwit.mx", domain.OrgRoleViewer, "America/Cancun"
-	clients, guests, subtasks := true, true, true
+	clients, guests, subtasks := false, true, true
 	if _, err := svc.Update("u-root", "org-1", domain.UpdateOrganizationRequest{
 		Name: "Uno nuevo", Domain: &domainName, DefaultInviteRole: &role,
 		ClientsSeeOnlyTheirSpace: &clients, GuestsCanUseDevTools: &guests, DoneNeedsSubtasksDone: &subtasks,
@@ -298,7 +298,7 @@ func TestEverythingTheGeneralTabEditsIsSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Name != "Uno nuevo" || got.Domain != "dwit.mx" || got.DefaultInviteRole != domain.OrgRoleViewer ||
-		!got.ClientsSeeOnlyTheirSpace || !got.GuestsCanUseDevTools || !got.DoneNeedsSubtasksDone || got.Timezone != "America/Cancun" {
+		!got.GuestsCanUseDevTools || !got.DoneNeedsSubtasksDone || got.Timezone != "America/Cancun" {
 		t.Errorf("no se guardó todo lo de la pestaña General: %+v", got)
 	}
 	// Y apagar una regla la guarda apagada.
@@ -307,7 +307,16 @@ func TestEverythingTheGeneralTabEditsIsSaved(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = repo.FindByID("org-1")
-	if got.DoneNeedsSubtasksDone || !got.ClientsSeeOnlyTheirSpace {
+	if got.DoneNeedsSubtasksDone {
 		t.Errorf("apagar una regla: %+v", got)
+	}
+	// El interruptor de clientes se ignora al escribir y se contesta encendido,
+	// aunque la columna de una organización vieja diga otra cosa.
+	if err := db.Exec("UPDATE organizations SET clients_see_only_their_space = false WHERE id = ?", "org-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.List("u-ana", false)
+	if err != nil || len(listed) == 0 || !listed[0].ClientsSeeOnlyTheirSpace {
+		t.Errorf("fixed setting in the list: %v %+v", err, listed)
 	}
 }

@@ -165,6 +165,8 @@ var secretPathParams = map[string]bool{
 // en /agent/v1), no el valor. El enlace público de una llamada no está aquí:
 // su pase va en el cuerpo, no en la ruta.
 var publicPathParams = map[string]bool{
+	"itemId":         true,
+	"spaceId":        true,
 	"id":             true,
 	"kind":           true,
 	"ownerId":        true,

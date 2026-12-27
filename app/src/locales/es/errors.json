@@ -1,4 +1,10 @@
 {
+  "forbidden": "No tienes permiso para hacer eso.",
+  "images-unavailable": "Los adjuntos no están disponibles ahora.",
+  "client-access-failed": "No se pudo completar. Vuelve a intentarlo.",
+  "fetch-failed": "No se pudo leer ese archivo.",
+  "access-check-failed": "No se pudo comprobar tu acceso. Vuelve a intentarlo.",
+  "client-account": "Una cuenta de cliente sólo puede usar el portal de cliente.",
   "admin-required": "Tienes que ser administrador de esta organización.",
   "agent-cannot-migrate": "El agente de este servidor no sabe correr migraciones; actualízalo.",
   "agent-has-no-token": "El agente de este servidor todavía no tiene identidad: reinstálalo desde el panel de servidores.",

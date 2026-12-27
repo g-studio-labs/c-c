@@ -47,8 +47,9 @@ type Organization struct {
 
 	// DefaultInviteRole is what the invite form starts on.
 	DefaultInviteRole OrgRole `gorm:"type:varchar(20)" json:"defaultInviteRole"`
-	// ClientsSeeOnlyTheirSpace keeps a tenant's reach to the space bound to
-	// their channel, which is the assumption every screen already makes.
+	// ClientsSeeOnlyTheirSpace ya no decide nada: a un cliente lo encierra su
+	// cuenta (ClientGrant). La API lo contesta siempre `true` para las apps
+	// publicadas que todavía lo leen, e ignora lo que le manden.
 	ClientsSeeOnlyTheirSpace bool `json:"clientsSeeOnlyTheirSpace"`
 	// GuestsCanUseDevTools is how somebody without an account reaches the
 	// on-device tools and nothing else.
