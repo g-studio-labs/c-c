@@ -84,6 +84,29 @@ func RevokeClientGrants(db *gorm.DB, orgID, userID string) error {
 	return err
 }
 
+// GrantedSpaces: los espacios de la organización que la cuenta ve hoy.
+func (r *ClientAccessRepository) GrantedSpaces(orgID, userID string) ([]string, error) {
+	var ids []string
+	err := r.db.Model(&domain.ClientGrant{}).
+		Where("org_id = ? AND user_id = ? AND revoked_at IS NULL", orgID, userID).Pluck("space_id", &ids).Error
+	return ids, err
+}
+
+// LeftForClient: organizaciones en las que la cuenta tiene concesión, viva o
+// no, y no membresía. Una sesión que todavía las nombre como suyas es vieja.
+func LeftForClient(db *gorm.DB, userID string) ([]string, error) {
+	var ids []string
+	err := db.Raw(`
+		SELECT DISTINCT g.org_id FROM client_grants g
+		WHERE g.user_id = ? AND NOT EXISTS (
+			SELECT 1 FROM org_memberships m WHERE m.user_id = g.user_id AND m.org_id = g.org_id)
+	`, userID).Scan(&ids).Error
+	if withoutClientTable(err) {
+		return nil, nil
+	}
+	return ids, err
+}
+
 func (r *ClientAccessRepository) HasGrants(orgID, userID string) (bool, error) {
 	var n int64
 	err := r.db.Model(&domain.ClientGrant{}).
@@ -145,27 +168,51 @@ func (r *ClientAccessRepository) visibleItems(userID, spaceID string) *gorm.DB {
 
 const clientItemColumns = "i.id, i.title, i.status, i.created_at, i.updated_at, i.seq, p.slug"
 
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-
+// Items lista lo visible. La búsqueda compara contra el texto ya tapado, el
+// mismo que pinta el detalle: contra el crudo, acertar o no una palabra
+// contaría lo que se le tapa. Por eso filtra aquí y no en SQL.
 func (r *ClientAccessRepository) Items(userID, spaceID, query string, limit, offset int) (*domain.ClientItemList, error) {
-	filtered := func() *gorm.DB {
-		db := r.visibleItems(userID, spaceID)
-		if query != "" {
-			like := "%" + likeEscaper.Replace(query) + "%"
-			db = db.Where(`(i.title ILIKE ? OR i.description ILIKE ? OR EXISTS (
-				SELECT 1 FROM item_comments c WHERE c.item_id = i.id AND c.kind = ?
-				  AND c.visibility = ? AND c.deleted_at IS NULL AND c.body ILIKE ?))`,
-				like, like, domain.CommentKindUser, domain.VisibilityPublic, like)
-		}
-		return db
-	}
 	out := &domain.ClientItemList{Items: []domain.ClientItem{}, Limit: limit, Offset: offset}
-	if err := filtered().Count(&out.Total).Error; err != nil {
+	db := r.visibleItems(userID, spaceID)
+	if query != "" {
+		ids, err := r.matching(userID, spaceID, query)
+		if err != nil || len(ids) == 0 {
+			return out, err
+		}
+		db = db.Where("i.id IN ?", ids)
+	}
+	db = db.Session(&gorm.Session{})
+	if err := db.Count(&out.Total).Error; err != nil {
 		return nil, err
 	}
-	err := filtered().Select(clientItemColumns).Order("i.updated_at DESC, i.id").
+	err := db.Select(clientItemColumns).Order("i.updated_at DESC, i.id").
 		Limit(limit).Offset(offset).Scan(&out.Items).Error
 	return out, err
+}
+
+func (r *ClientAccessRepository) matching(userID, spaceID, query string) ([]string, error) {
+	var texts []struct{ ID, Title, Body string }
+	err := r.visibleItems(userID, spaceID).Select("i.id, i.title, i.description AS body").Scan(&texts).Error
+	if err != nil {
+		return nil, err
+	}
+	comments := texts[:0:0]
+	err = r.db.Table("item_comments c").Select("c.item_id AS id, c.body").
+		Where("c.item_id IN (?) AND c.kind = ? AND c.visibility = ? AND c.deleted_at IS NULL",
+			r.visibleItems(userID, spaceID).Select("i.id"), domain.CommentKindUser, domain.VisibilityPublic).
+		Scan(&comments).Error
+	if err != nil {
+		return nil, err
+	}
+	needle := strings.ToLower(query)
+	has := func(text string) bool { return strings.Contains(strings.ToLower(text), needle) }
+	var ids []string
+	for _, t := range append(texts, comments...) {
+		if has(t.Title) || has(domain.RedactInternalDocLinks(t.Body)) {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids, nil
 }
 
 // Item devuelve la ficha y su descripción, o ErrReportNotFound si no la ve.

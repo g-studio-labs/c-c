@@ -112,7 +112,13 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 		if err := s.checkNotMember(orgID, u.ID); err != nil {
 			return nil, err
 		}
-		if err := s.repo.SetSpaces(orgID, u.ID, callerID, spaces, false); err != nil {
+		// Invitar suma: quitar se hace con SetSpaces.
+		current, err := s.repo.GrantedSpaces(orgID, u.ID)
+		if err != nil {
+			return nil, err
+		}
+		all := slices.Compact(slices.Sorted(slices.Values(append(current, spaces...))))
+		if err := s.repo.SetSpaces(orgID, u.ID, callerID, all, false); err != nil {
 			return nil, err
 		}
 		s.hangUp(u.ID)

@@ -3,6 +3,7 @@ package middleware
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
@@ -89,7 +90,9 @@ func requestAccounts(r *http.Request) []*domain.ClaimsJWT {
 }
 
 // ClientGate niega a una cuenta de cliente todo lo que no esté en clientRoutes.
-func ClientGate(restricted func(userID string) (bool, error)) func(http.Handler) http.Handler {
+// Y da por caducada la sesión que aún se dice miembro de una organización que
+// la cuenta dejó para ser cliente (`left`): al renovarla sale sin ella.
+func ClientGate(restricted func(userID string) (bool, error), left func(userID string) ([]string, error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodOptions || ClientMayReach(r.Method, r.URL.Path) {
@@ -107,6 +110,18 @@ func ClientGate(restricted func(userID string) (bool, error)) func(http.Handler)
 				}
 				if no {
 					handler.SendErrorResponse(w, http.StatusForbidden, "Not available to client accounts", "client-account")
+					return
+				}
+				if len(c.Orgs) == 0 {
+					continue
+				}
+				gone, err := left(c.UserID)
+				if err != nil {
+					handler.SendErrorResponse(w, http.StatusInternalServerError, "Could not check access", "access-check-failed")
+					return
+				}
+				if slices.ContainsFunc(c.Orgs, func(o domain.OrgMembershipClaim) bool { return slices.Contains(gone, o.OrgID) }) {
+					handler.SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "expired-token")
 					return
 				}
 			}

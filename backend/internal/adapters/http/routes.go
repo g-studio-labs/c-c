@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
@@ -24,13 +25,21 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	r.Use(ProxyHostOnly)
 	r.Use(StrictTransport)
 	// Antes que ninguna ruta: ver middleware/client_gate.go.
-	r.Use(middleware.ClientGate(func(userID string) (bool, error) {
+	restricted := func(userID string) (bool, error) {
 		return repository.IsClientRestricted(db, userID)
-	}))
+	}
+	left := func(userID string) ([]string, error) {
+		return repository.LeftForClient(db, userID)
+	}
+	r.Use(middleware.ClientGate(restricted, left))
 	// Y lo mismo para lo que sale sin que lo pidan: campana, diario y teléfono.
-	service.SetRecipientBlock(func(userID string) bool {
-		no, err := repository.IsClientRestricted(db, userID)
-		return err != nil || no
+	service.SetRecipientBlock(func(userID, orgID string) bool {
+		no, err := restricted(userID)
+		if err != nil || no || orgID == "" {
+			return err != nil || no
+		}
+		orgs, err := left(userID)
+		return err != nil || slices.Contains(orgs, orgID)
 	})
 
 	mountAssetLinks(r)
