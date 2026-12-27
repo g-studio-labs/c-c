@@ -41,7 +41,7 @@ func Journal() *EventJournal { return journalOut }
 // Publicar va **después** de confirmar: quien recibe el número N por el hub
 // tiene que poder leer N del diario, o no podría rellenar un hueco.
 func (j *EventJournal) Append(in domain.UserEventInput) (domain.EventEnvelope, bool, error) {
-	if recipientBlocked(in.UserID) {
+	if recipientBlocked(in.UserID, in.OrgID) {
 		return domain.EventEnvelope{}, false, nil
 	}
 	data, err := json.Marshal(in.Data)

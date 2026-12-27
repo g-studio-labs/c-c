@@ -10,6 +10,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -527,5 +528,69 @@ func TestAMemberElsewhereWhoIsAlsoAClientStaysAMember(t *testing.T) {
 	if code, _ := r.call("PUT", "/api/v1/organizations/"+r.org+"/clients/"+r.clientID, r.admin,
 		`{"spaceIds":["`+uuid.NewString()+`"]}`); code != 400 {
 		t.Errorf("unknown space → %d", code)
+	}
+}
+
+func TestAClientSearchOnlyMatchesWhatItIsShown(t *testing.T) {
+	r := newClientRig(t)
+	link := "see [Merger with Zeta](/tasks?doc=list:" + r.listA + "&page=0b9c2c4e-1111-4222-8333-944445555666)"
+	r.db.Model(&domain.Item{}).Where("id = ?", r.public).Update("description", link)
+	r.db.Model(&domain.ItemComment{}).Where("item_id = ? AND body = ?", r.public, "we are on it").Update("body", "as said in "+link)
+	search := func(q string) string {
+		_, body := r.call("GET", "/api/v1/client/spaces/"+r.spaceA+"/items?q="+url.QueryEscape(q), r.client, "")
+		return body
+	}
+	for _, q := range []string{"Merger with Z", "0b9c2c4e"} {
+		if body := search(q); !strings.Contains(body, `"total":0`) {
+			t.Errorf("%q matched hidden text: %s", q, body)
+		}
+	}
+	for _, q := range []string{"internal doc", "AS SAID", "printer"} {
+		if body := search(q); !strings.Contains(body, `"total":1`) {
+			t.Errorf("%q should match what the client reads: %s", q, body)
+		}
+	}
+}
+
+func TestAFormerMemberWithAnotherOrganizationLosesThisOneAtOnce(t *testing.T) {
+	r := newClientRig(t)
+	other := &domain.Organization{Name: "Other", Slug: "o-" + uuid.NewString()[:8]}
+	other.ID = uuid.NewString()
+	r.create(other)
+	id := r.user("max")
+	r.create(&domain.OrgMembership{OrgID: other.ID, UserID: id, Role: domain.OrgRoleAdmin})
+	elsewhere := domain.OrgMembershipClaim{OrgID: other.ID, Role: domain.OrgRoleAdmin}
+	old := r.token(id, domain.OrgMembershipClaim{OrgID: r.org, Role: domain.OrgRoleMember}, elsewhere)
+	var u domain.User
+	r.db.First(&u, "id = ?", id)
+	invite := func(space string) {
+		code, body := r.call("POST", "/api/v1/organizations/"+r.org+"/clients", r.admin,
+			`{"name":"Max","email":"`+u.Email+`","spaceIds":["`+space+`"]}`)
+		if code != http.StatusCreated && code != http.StatusOK {
+			t.Fatalf("invite → %d %s", code, body)
+		}
+	}
+	invite(r.spaceA)
+
+	if code, body := r.call("GET", "/api/v1/tasks/"+r.internal, old, ""); code != http.StatusUnauthorized || !strings.Contains(body, "expired-token") {
+		t.Errorf("stale session → %d %s", code, body)
+	}
+	if code, body := r.call("GET", "/api/v1/organizations/", r.token(id, elsewhere), ""); code != http.StatusOK {
+		t.Errorf("renewed session → %d %s", code, body)
+	}
+	notes := service.NewNotificationService(repository.NewNotificationRepository(r.db))
+	notes.Notify(domain.Aviso{UserID: id, OrgID: r.org, Kind: "mention", Body: "secret"})
+	notes.Notify(domain.Aviso{UserID: id, OrgID: other.ID, Kind: "mention", Body: "mine"})
+	var orgs []string
+	r.db.Model(&domain.Notification{}).Where("user_id = ?", id).Pluck("org_id", &orgs)
+	if len(orgs) != 1 || orgs[0] != other.ID {
+		t.Errorf("notifications went to %v", orgs)
+	}
+
+	// Invitar otra vez suma espacios, no los cambia.
+	invite(r.spaceB)
+	_, body := r.call("GET", "/api/v1/client/spaces", r.token(id, elsewhere), "")
+	if !strings.Contains(body, r.spaceA) || !strings.Contains(body, r.spaceB) {
+		t.Errorf("inviting again dropped a space: %s", body)
 	}
 }
