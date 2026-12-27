@@ -18,7 +18,7 @@ invitada como cliente de uno o varios espacios ve sus fichas públicas y
 responde. Portero en `middleware/client_gate.go`; rutas clasificadas en
 `adapters/http/testdata/client_routes.txt`. Pantallas: clientes en
 Organización → Invitaciones y portal en `/client` (web y Tauri; la app nativa sólo
-pierde el interruptor viejo). Sin publicar.
+pierde el interruptor viejo). Un correo recibe espacios o invitaciones cuando su dueño lo confirma desde el enlace que le llega; cambiarlo en el perfil pide ese enlace (`/app/confirm-email`). Vuelta atrás: `backend/rollback/client_accounts.sql`. Sin publicar.
 
 **24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
 relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
