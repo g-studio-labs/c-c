@@ -17,6 +17,7 @@ import IncomingCall from "@/components/voice/IncomingCall";
 import FollowMove from "@/components/voice/FollowMove";
 import MeetingCall from "@/components/meetings/MeetingCall";
 import ConnectionBanner from "@/components/ConnectionBanner";
+import AwaitingNotice from "@/components/AwaitingNotice";
 import OpenInAppBar from "@/components/OpenInAppBar";
 import MobileTabBar from "@/components/mobile/MobileTabBar";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -166,6 +167,7 @@ export default function AppLayout() {
           el caso horizontal; éste es el mismo en vertical. */}
       <SidebarInset className="min-h-0">
         <ConnectionBanner />
+        <AwaitingNotice />
         <header className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
           {/* Sin hamburguesa en el teléfono: ahí manda el menú de abajo
               (`MobileTabBar`). La barra lateral sólo existe en pantalla ancha,

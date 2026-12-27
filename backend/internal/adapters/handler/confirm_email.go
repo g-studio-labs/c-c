@@ -9,6 +9,23 @@ import (
 	"github.com/guz-studio/cac/backend/internal/core/service"
 )
 
+// Awaiting dice a quien entra si le falta confirmar su correo.
+func Awaiting(accounts *service.AccountService) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := currentUser(r)
+		if !ok {
+			SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "invalid-token")
+			return
+		}
+		out, err := accounts.Awaiting(claims.UserID)
+		if err != nil {
+			SendErrorResponse(w, http.StatusInternalServerError, "Could not check your invitations", "fetch-failed")
+			return
+		}
+		SendResult(w, http.StatusOK, domain.APIResponse[*domain.AwaitingAccess]{Success: true, Data: out})
+	}
+}
+
 // ConfirmEmail canjea el enlace de confirmación con la sesión de la persona: un
 // token personal no confirma correos.
 func ConfirmEmail(accounts *service.AccountService) http.HandlerFunc {

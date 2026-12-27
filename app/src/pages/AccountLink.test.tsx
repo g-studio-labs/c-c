@@ -136,10 +136,22 @@ describe("el enlace de restablecer", () => {
 });
 
 describe("passkeys on the email link", () => {
-  it("a password reset says that passkeys keep working", async () => {
-    post.mockResolvedValue(info("reset"));
+  it("a password reset says before saving what it closes and how to reconnect", async () => {
+    const reset = info("reset");
+    const closing = { ...reset, data: { ...reset.data, passkeys: 1, tokens: [{ name: "laptop", scopes: "tasks:write,docs:write" }] } };
+    post.mockImplementation(async (path: string) => (path.endsWith("/inspect") ? closing : session));
     montar("reset");
-    expect(await screen.findByText(/passkeys keep working|passkeys siguen/i)).toBeTruthy();
+    expect(await screen.findByText(/passkeys are removed/)).toBeTruthy();
+    expect(screen.getByText("laptop")).toBeTruthy();
+    expect(screen.getByText(/Connect Claude Code/)).toBeTruthy();
+    fill(/^Password$/, "nueva-de-caro");
+    fill(/Repeat the password/, "nueva-de-caro");
+    fireEvent.click(guardar());
+    // It stays to show how to reconnect instead of going straight in.
+    expect(await screen.findByText("Password changed")).toBeTruthy();
+    expect(screen.queryByText("dentro")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("dentro")).toBeTruthy();
   });
 
   it("a new account has none to speak of", async () => {

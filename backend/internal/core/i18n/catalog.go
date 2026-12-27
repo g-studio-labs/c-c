@@ -339,6 +339,26 @@ var catalogo = map[string]map[Locale]string{
 		EN: "The link is valid for 7 days and works once.",
 		ES: "El enlace vale 7 días y funciona una sola vez.",
 	},
+	"email.confirmInvite.subject": {
+		EN: "{{inviter}} invited you to {{org}}: confirm your email",
+		ES: "{{inviter}} te invitó a {{org}}: confirma tu correo",
+	},
+	"email.confirmInvite.body": {
+		EN: "{{inviter}} invited you to join {{org}} on cac. You'll see the invitation once you confirm that this address belongs to the cac account {{username}}. Sign in to that account first, then open the link.",
+		ES: "{{inviter}} te invitó a unirte a {{org}} en cac. Verás la invitación cuando confirmes que este correo es de la cuenta {{username}}. Entra primero en esa cuenta y abre el enlace.",
+	},
+	"email.confirmClient.body": {
+		EN: "{{inviter}} gave you access as a client of {{org}} on cac. You'll see it once you confirm that this address belongs to the cac account {{username}}. Sign in to that account first, then open the link.",
+		ES: "{{inviter}} te dio acceso como cliente de {{org}} en cac. Lo verás cuando confirmes que este correo es de la cuenta {{username}}. Entra primero en esa cuenta y abre el enlace.",
+	},
+	"email.taken.subject": {
+		EN: "Someone tried to use your email on cac",
+		ES: "Alguien quiso usar tu correo en cac",
+	},
+	"email.taken.body": {
+		EN: "The cac account {{username}} asked to use this address, but it already belongs to another account. Nothing changed. If it wasn't you, ignore this email.",
+		ES: "La cuenta {{username}} de cac pidió usar este correo, pero ya es de otra cuenta. No cambió nada. Si no fuiste tú, ignora este mensaje.",
+	},
 	"email.reset.subject": {
 		EN: "Reset your cac password",
 		ES: "Restablece tu contraseña de cac",

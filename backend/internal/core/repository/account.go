@@ -228,3 +228,53 @@ func ActivateOrgGrants(tx *gorm.DB, userID, orgID string) error {
 	return tx.Model(&domain.ClientGrant{}).Where("user_id = ? AND org_id = ?", userID, orgID).
 		Update("pending_email", "").Error
 }
+
+// RevokeCredentials revoca los tokens personales, con sus asignaciones de
+// agente, y las passkeys. Dentro de la transacción de restablecer.
+func RevokeCredentials(tx *gorm.DB, userID string) error {
+	mine := tx.Model(&domain.PersonalAccessToken{}).Select("id").Where("user_id = ?", userID)
+	for _, assigned := range []any{&domain.SpaceAgent{}, &domain.ItemAgentAssignee{}} {
+		if err := tx.Where("token_id IN (?)", mine).Delete(assigned).Error; err != nil {
+			return err
+		}
+	}
+	if err := tx.Where("user_id = ?", userID).Delete(&domain.PersonalAccessToken{}).Error; err != nil {
+		return err
+	}
+	return tx.Where("user_id = ?", userID).Delete(&domain.Passkey{}).Error
+}
+
+// Credentials: los tokens personales vivos y cuántas passkeys hay.
+func (r *AccountRepository) Credentials(userID string, now time.Time) ([]domain.ResetToken, int, error) {
+	var tokens []domain.ResetToken
+	if err := r.db.Model(&domain.PersonalAccessToken{}).Select("name, agent_name, scopes").
+		Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, now).
+		Order("created_at").Scan(&tokens).Error; err != nil {
+		return nil, 0, err
+	}
+	var passkeys int64
+	err := r.db.Model(&domain.Passkey{}).Where("user_id = ?", userID).Count(&passkeys).Error
+	return tokens, int(passkeys), err
+}
+
+// BelongsElsewhere: si la cuenta es miembro o cliente de otra organización.
+func (r *AccountRepository) BelongsElsewhere(userID, orgID string) (bool, error) {
+	var yes bool
+	err := r.db.Raw(`SELECT
+		EXISTS (SELECT 1 FROM org_memberships WHERE user_id = ? AND org_id <> ?) OR
+		EXISTS (SELECT 1 FROM client_grants WHERE user_id = ? AND org_id <> ? AND revoked_at IS NULL)`,
+		userID, orgID, userID, orgID).Scan(&yes).Error
+	return yes, err
+}
+
+// HasPendingAccess: algo asignado o una invitación que esperan a que confirme
+// ese correo.
+func (r *AccountRepository) HasPendingAccess(userID, email string, now time.Time) (bool, error) {
+	var yes bool
+	err := r.db.Raw(`SELECT
+		EXISTS (SELECT 1 FROM client_grants WHERE user_id = ? AND revoked_at IS NULL AND pending_email = ?) OR
+		EXISTS (SELECT 1 FROM org_invitations WHERE invited_user_id = ? AND status = ? AND email = ?
+			AND (expires_at IS NULL OR expires_at > ?))`,
+		userID, email, userID, domain.InvitePending, email, now).Scan(&yes).Error
+	return yes, err
+}

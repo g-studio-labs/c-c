@@ -54,6 +54,7 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 		r.With(middleware.AuthMiddleware).Patch("/locale", h.SetLocale)
 		r.With(middleware.AuthMiddleware).Patch("/me", h.UpdateMe)
 		r.With(middleware.AuthMiddleware).Post("/confirm-email", handler.ConfirmEmail(accounts))
+		r.With(middleware.AuthMiddleware).Get("/awaiting", handler.Awaiting(accounts))
 		// Signed-in devices. The handlers refuse personal tokens.
 		r.With(middleware.AuthMiddleware).Get("/sessions", h.ListSessions)
 		r.With(middleware.AuthMiddleware).Delete("/sessions", h.CloseOtherSessions)

@@ -98,8 +98,9 @@ func (h *ClientAccessHandler) SetSpaces(w http.ResponseWriter, r *http.Request) 
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
-	err = h.svc.SetSpaces(chi.URLParam(r, "id"), chi.URLParam(r, "userId"), user.UserID, user.Superadmin, req.SpaceIDs)
-	clientResult[any](w, http.StatusOK, nil, err)
+	out, err := h.svc.SetSpaces(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "userId"), user.UserID, user.Superadmin,
+		r.Header.Get("Accept-Language"), req.SpaceIDs)
+	clientResult(w, http.StatusOK, out, err)
 }
 
 func (h *ClientAccessHandler) Remove(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +108,7 @@ func (h *ClientAccessHandler) Remove(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	err := h.svc.SetSpaces(chi.URLParam(r, "id"), chi.URLParam(r, "userId"), user.UserID, user.Superadmin, nil)
+	_, err := h.svc.SetSpaces(r.Context(), chi.URLParam(r, "id"), chi.URLParam(r, "userId"), user.UserID, user.Superadmin, "", nil)
 	clientResult[any](w, http.StatusOK, nil, err)
 }
 

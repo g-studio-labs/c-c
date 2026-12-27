@@ -107,6 +107,14 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 	if err != nil {
 		return nil, err
 	}
+	org, err := s.orgs.FindByID(orgID)
+	if err != nil {
+		return nil, err
+	}
+	inviter, err := s.accounts.users.FindByID(callerID)
+	if err != nil {
+		return nil, err
+	}
 	email := repository.NormalizeEmail(req.Email)
 	u, err := s.accounts.accounts.FindByEmail(email)
 	switch {
@@ -150,14 +158,57 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 			if pending == "" {
 				return &domain.CreateAccountResponse{Status: domain.ClientAssigned, UserID: u.ID}, nil
 			}
-			sent, err := s.accounts.RequestEmailConfirmation(ctx, u, pending, lang)
+			sent, err := s.accounts.RequestEmailConfirmation(ctx, u, pending, lang,
+				&Invitation{Inviter: displayName(inviter), Org: org.Name, Client: true})
 			if err != nil {
 				return nil, err
 			}
 			return &domain.CreateAccountResponse{Status: domain.ClientAwaiting, UserID: u.ID, EmailSent: sent}, nil
 		}
 	}
-	org, err := s.orgs.FindByID(orgID)
+	return s.accounts.sendWelcome(ctx, u, org, inviter, lang)
+}
+
+// SetSpaces cambia los espacios de quien ya es cliente de la organización. Con
+// la lista vacía deja de serlo.
+// Devuelve nil cuando no queda nada esperando: se quitó, o ya lo ve.
+func (s *ClientAccessService) SetSpaces(ctx context.Context, orgID, userID, callerID string, superadmin bool, lang string, ids []string) (*domain.CreateAccountResponse, error) {
+	if err := s.requireAdmin(orgID, callerID, superadmin); err != nil {
+		return nil, err
+	}
+	ok, err := s.repo.HasGrants(orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, repository.ErrClientNotFound
+	}
+	if len(ids) > 0 {
+		if ids, err = s.checkSpaces(orgID, ids); err != nil {
+			return nil, err
+		}
+	}
+	u, err := s.accounts.users.FindByID(userID)
+	if err != nil {
+		return nil, err
+	}
+	pending, err := s.pendingEmail(orgID, u)
+	if err != nil {
+		return nil, err
+	}
+	before, err := s.repo.GrantedSpaces(orgID, userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.SetSpaces(orgID, userID, callerID, ids, false, pending); err != nil {
+		return nil, err
+	}
+	s.hangUp(userID)
+	added := slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(before, id) })
+	if pending == "" || !added {
+		return nil, nil
+	}
+	org, err := s.accounts.orgs.FindByID(orgID)
 	if err != nil {
 		return nil, err
 	}
@@ -165,40 +216,18 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 	if err != nil {
 		return nil, err
 	}
-	return s.accounts.sendWelcome(ctx, u, org, inviter, lang)
-}
-
-// SetSpaces cambia los espacios de quien ya es cliente de la organización. Con
-// la lista vacía deja de serlo.
-func (s *ClientAccessService) SetSpaces(orgID, userID, callerID string, superadmin bool, ids []string) error {
-	if err := s.requireAdmin(orgID, callerID, superadmin); err != nil {
-		return err
-	}
-	ok, err := s.repo.HasGrants(orgID, userID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return repository.ErrClientNotFound
-	}
-	if len(ids) > 0 {
-		if ids, err = s.checkSpaces(orgID, ids); err != nil {
-			return err
+	out := &domain.CreateAccountResponse{Status: domain.ClientAwaiting, UserID: userID}
+	if u.SetupPending {
+		welcome, err := s.accounts.sendWelcome(ctx, u, org, inviter, lang)
+		if err != nil {
+			return nil, err
 		}
+		welcome.Status = domain.ClientAwaiting
+		return welcome, nil
 	}
-	u, err := s.accounts.users.FindByID(userID)
-	if err != nil {
-		return err
-	}
-	pending, err := s.pendingEmail(orgID, u)
-	if err != nil {
-		return err
-	}
-	if err := s.repo.SetSpaces(orgID, userID, callerID, ids, false, pending); err != nil {
-		return err
-	}
-	s.hangUp(userID)
-	return nil
+	out.EmailSent, err = s.accounts.RequestEmailConfirmation(ctx, u, pending, lang,
+		&Invitation{Inviter: displayName(inviter), Org: org.Name, Client: true})
+	return out, err
 }
 
 func (s *ClientAccessService) Spaces(userID string) ([]domain.ClientSpace, error) {

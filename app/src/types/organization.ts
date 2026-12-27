@@ -90,4 +90,6 @@ export interface CreateAccountResponse {
   emailSent: boolean;
   /** Sólo si el correo no salió: el enlace para pasarlo a mano. */
   link?: string;
+  /** No salió el correo y el enlace no se entrega: la cuenta es de otra organización también. */
+  linkWithheld?: boolean;
 }

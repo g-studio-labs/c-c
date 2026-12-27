@@ -19,10 +19,13 @@ type mailKeys struct {
 }
 
 var (
-	mailWelcome = mailKeys{"email.welcome.subject", "email.welcome.greeting", "email.welcome.body", "email.welcome.button", "email.welcome.expires", "email.welcome.download", "email.welcome.downloadLink"}
-	mailInvited = mailKeys{"email.invited.subject", "email.welcome.greeting", "email.invited.body", "email.invited.button", "", "", ""}
-	mailConfirm = mailKeys{"email.confirm.subject", "email.welcome.greeting", "email.confirm.body", "email.confirm.button", "email.confirm.expires", "", ""}
-	mailReset   = mailKeys{"email.reset.subject", "email.welcome.greeting", "email.reset.body", "email.reset.button", "email.reset.expires", "", ""}
+	mailWelcome        = mailKeys{"email.welcome.subject", "email.welcome.greeting", "email.welcome.body", "email.welcome.button", "email.welcome.expires", "email.welcome.download", "email.welcome.downloadLink"}
+	mailInvited        = mailKeys{"email.invited.subject", "email.welcome.greeting", "email.invited.body", "email.invited.button", "", "", ""}
+	mailConfirm        = mailKeys{"email.confirm.subject", "email.welcome.greeting", "email.confirm.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailConfirmInvited = mailKeys{"email.confirmInvite.subject", "email.welcome.greeting", "email.confirmInvite.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailConfirmClient  = mailKeys{"email.confirmInvite.subject", "email.welcome.greeting", "email.confirmClient.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailTaken          = mailKeys{"email.taken.subject", "email.welcome.greeting", "email.taken.body", "email.invited.button", "", "", ""}
+	mailReset          = mailKeys{"email.reset.subject", "email.welcome.greeting", "email.reset.body", "email.reset.button", "email.reset.expires", "", ""}
 )
 
 // Una tabla y estilos en línea: es lo único que todos los clientes de correo

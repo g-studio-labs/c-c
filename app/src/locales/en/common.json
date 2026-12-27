@@ -1578,7 +1578,8 @@
     "authorizeSubmit": "Authorize and return to the app",
     "authorizeDone": "Returning to the app… You can close this tab.",
     "authorizeGoneTitle": "This request no longer works",
-    "invitedNoEmail": "The email didn't go out. If they haven't confirmed their address yet, they won't see the invitation: invite them again to retry."
+    "invitedNoEmail": "The email didn't go out. If they haven't confirmed their address yet, they won't see the invitation: invite them again to retry.",
+    "linkWithheld": "{{email}} is also in another organization, so the sign-up link isn't handed out here. Send it again when email is working."
   },
   "feedback": {
     "title": "Feed",
@@ -2060,5 +2061,16 @@
     "done": "{{email}} is confirmed.",
     "signInFirst": "Sign in to the account this email is for, then open the link from the email again.",
     "continue": "Continue"
+  },
+  "reset": {
+    "doneTitle": "Password changed",
+    "closes": "Changing the password this way signs you out everywhere, including connected computers.",
+    "passkeys": "Your passkeys are removed too: add them again from your profile.",
+    "tokens": "These personal tokens stop working. Claude Code (MCP) and cac listening use them:",
+    "reconnect": "To reconnect: open the cac desktop app, go to your account menu → Connect Claude Code, create a token with the same permissions and run the command it shows (remove the old one first with: claude mcp remove cac). Then restart your Claude Code sessions. Tasks assigned to a token's agent have to be assigned again."
+  },
+  "awaiting": {
+    "sent": "Your email {{email}} isn't confirmed yet, so what you were invited to doesn't show. Open the link we sent you; if it didn't arrive, ask whoever invited you to invite you again.",
+    "noEmail": "Your email {{email}} isn't confirmed, so what you were invited to doesn't show. This server can't send email right now: tell whoever invited you."
   }
 }
