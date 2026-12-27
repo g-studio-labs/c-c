@@ -268,7 +268,12 @@ func (h *authHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 		SendErrorResponse(w, http.StatusBadRequest, "Invalid request", err.Error())
 		return
 	}
+	req.Lang = r.Header.Get("Accept-Language")
 	if err := h.authService.UpdateProfile(claims.UserID, req); err != nil {
+		if errors.Is(err, service.ErrMailOff) {
+			SendErrorResponse(w, http.StatusServiceUnavailable, "Email is not configured", "email-off")
+			return
+		}
 		if errors.Is(err, domain.ErrGitHubLoginInvalid) {
 			SendErrorResponse(w, http.StatusBadRequest, "That is not a GitHub username", "github-login-invalid")
 			return

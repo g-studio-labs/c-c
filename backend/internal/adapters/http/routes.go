@@ -74,7 +74,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	InitLinkedPCRoutes(db, r, hub)
 	// Después del hub, y no antes: añadir a alguien a una organización tiene que
 	// poder avisarle **a él**, y para eso el servicio necesita voz.
-	accounts := NewAccountHandlerFor(db, hub, MailerFromEnv())
+	accounts := NewAccountHandlerFor(db, hub, mailerFactory())
 	mountPublicAccountRoutes(r, accounts)
 	InitOrganizationRoutes(db, r, hub, accounts)
 	InitOrgSkillRoutes(db, r)

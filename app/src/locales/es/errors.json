@@ -259,6 +259,7 @@
   "link-invalid": "Este enlace ya no vale: puede que ya se usara o que caducara.",
   "username-taken": "Ese usuario ya está ocupado. Elige otro.",
   "bad-username": "Ese usuario no vale: en minúsculas, letras, números, punto, guion o guion bajo, de 3 a 40.",
+  "confirm-failed": "No se pudo confirmar el correo.",
   "email-taken": "Ese correo ya tiene una cuenta.",
   "already-member": "Ya es miembro de esta organización.",
   "invitation-exists": "Ya tiene una invitación pendiente a esta organización.",

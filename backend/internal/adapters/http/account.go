@@ -38,6 +38,9 @@ func MailerFromEnv() service.Mailer {
 	return m
 }
 
+// mailerFactory: el correo del proceso. Las pruebas ponen uno de mentira.
+var mailerFactory = MailerFromEnv
+
 // NewAccountHandlerFor arma el alta por correo sobre la base y el hub.
 func NewAccountHandlerFor(db *gorm.DB, hub *events.Hub, mail service.Mailer) *handler.AccountHandler {
 	return handler.NewAccountHandler(newAccountService(db, hub, mail))

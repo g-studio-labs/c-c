@@ -66,6 +66,22 @@ func (s *ClientAccessService) checkNotMember(orgID, userID string) error {
 	return err
 }
 
+// pendingEmail: el correo que falta confirmar antes de que una concesión nueva
+// valga. Vacío si ya está confirmado, o si la cuenta la está estrenando esta
+// misma organización.
+func (s *ClientAccessService) pendingEmail(orgID string, u *domain.User) (string, error) {
+	if u.EmailConfirmed() {
+		return "", nil
+	}
+	if u.SetupPending {
+		own, err := s.repo.CreatedHere(orgID, u.ID)
+		if err != nil || own {
+			return "", err
+		}
+	}
+	return repository.NormalizeEmail(u.Email), nil
+}
+
 // hangUp cierra los streams abiertos de esa persona: al reconectar pasan otra
 // vez por el portero.
 func (s *ClientAccessService) hangUp(userID string) {
@@ -100,7 +116,7 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 		}
 		// La concesión va antes que la cuenta: si algo falla en medio, lo que
 		// queda es una fila sin cuenta y no una cuenta sin restringir.
-		if err := s.repo.SetSpaces(orgID, u.ID, callerID, spaces, true); err != nil {
+		if err := s.repo.SetSpaces(orgID, u.ID, callerID, spaces, true, ""); err != nil {
 			return nil, err
 		}
 		if err := s.accounts.accounts.CreatePendingUser(u); err != nil {
@@ -118,12 +134,27 @@ func (s *ClientAccessService) Invite(ctx context.Context, orgID, callerID string
 			return nil, err
 		}
 		all := slices.Compact(slices.Sorted(slices.Values(append(current, spaces...))))
-		if err := s.repo.SetSpaces(orgID, u.ID, callerID, all, false); err != nil {
+		pending, err := s.pendingEmail(orgID, u)
+		if err != nil {
+			return nil, err
+		}
+		// Quien pasa a cliente no se queda con una puerta al equipo abierta.
+		if err := s.repo.RevokeInvitations(orgID, u.ID); err != nil {
+			return nil, err
+		}
+		if err := s.repo.SetSpaces(orgID, u.ID, callerID, all, false, pending); err != nil {
 			return nil, err
 		}
 		s.hangUp(u.ID)
 		if !u.SetupPending {
-			return &domain.CreateAccountResponse{Status: domain.ClientAssigned, UserID: u.ID}, nil
+			if pending == "" {
+				return &domain.CreateAccountResponse{Status: domain.ClientAssigned, UserID: u.ID}, nil
+			}
+			sent, err := s.accounts.RequestEmailConfirmation(ctx, u, pending, lang)
+			if err != nil {
+				return nil, err
+			}
+			return &domain.CreateAccountResponse{Status: domain.ClientAwaiting, UserID: u.ID, EmailSent: sent}, nil
 		}
 	}
 	org, err := s.orgs.FindByID(orgID)
@@ -155,7 +186,15 @@ func (s *ClientAccessService) SetSpaces(orgID, userID, callerID string, superadm
 			return err
 		}
 	}
-	if err := s.repo.SetSpaces(orgID, userID, callerID, ids, false); err != nil {
+	u, err := s.accounts.users.FindByID(userID)
+	if err != nil {
+		return err
+	}
+	pending, err := s.pendingEmail(orgID, u)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.SetSpaces(orgID, userID, callerID, ids, false, pending); err != nil {
 		return err
 	}
 	s.hangUp(userID)
