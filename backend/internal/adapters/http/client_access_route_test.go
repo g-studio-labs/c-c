@@ -167,6 +167,15 @@ func (r *clientRig) user(name string) string {
 	return u.ID
 }
 
+// confirmedUser: una cuenta que ya confirmó su correo.
+func (r *clientRig) confirmedUser(name string) string {
+	id := r.user(name)
+	if err := r.db.Model(&domain.User{}).Where("id = ?", id).Update("verified_email", gorm.Expr("lower(email)")).Error; err != nil {
+		r.t.Fatal(err)
+	}
+	return id
+}
+
 func (r *clientRig) token(userID string, orgs ...domain.OrgMembershipClaim) string {
 	pair, err := repository.GenerateTokens(userID, userID, false, orgs)
 	if err != nil {
@@ -426,7 +435,7 @@ func TestRevokingAClientTakesEffectAtOnce(t *testing.T) {
 // miembro, ya no abre nada; y deja de recibir avisos.
 func TestAFormerMemberWhoBecomesAClientKeepsNothing(t *testing.T) {
 	r := newClientRig(t)
-	id := r.user("former")
+	id := r.confirmedUser("former")
 	r.create(&domain.OrgMembership{OrgID: r.org, UserID: id, Role: domain.OrgRoleMember})
 	old := r.token(id, domain.OrgMembershipClaim{OrgID: r.org, Role: domain.OrgRoleMember})
 	var u domain.User
@@ -494,7 +503,7 @@ func TestAMemberElsewhereWhoIsAlsoAClientStaysAMember(t *testing.T) {
 	org := &domain.Organization{Name: "Other", Slug: "o-" + uuid.NewString()[:8]}
 	org.ID = uuid.NewString()
 	r.create(org)
-	id := r.user("both")
+	id := r.confirmedUser("both")
 	r.create(&domain.OrgMembership{OrgID: org.ID, UserID: id, Role: domain.OrgRoleAdmin})
 	var u domain.User
 	r.db.First(&u, "id = ?", id)
@@ -557,7 +566,7 @@ func TestAFormerMemberWithAnotherOrganizationLosesThisOneAtOnce(t *testing.T) {
 	other := &domain.Organization{Name: "Other", Slug: "o-" + uuid.NewString()[:8]}
 	other.ID = uuid.NewString()
 	r.create(other)
-	id := r.user("max")
+	id := r.confirmedUser("max")
 	r.create(&domain.OrgMembership{OrgID: other.ID, UserID: id, Role: domain.OrgRoleAdmin})
 	elsewhere := domain.OrgMembershipClaim{OrgID: other.ID, Role: domain.OrgRoleAdmin}
 	old := r.token(id, domain.OrgMembershipClaim{OrgID: r.org, Role: domain.OrgRoleMember}, elsewhere)

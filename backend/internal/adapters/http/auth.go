@@ -20,7 +20,8 @@ func InitAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 // pruebas caduquen pedidos y códigos sin dormir.
 func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Time) {
 	repo := repository.NewAuthRepository(db)
-	svc := service.NewAuthService(repo).WithHub(hub)
+	accounts := newAccountService(db, hub, mailerFactory())
+	svc := service.NewAuthService(repo).WithHub(hub).WithEmailChange(accounts.ChangeEmail)
 	publicURL := repository.GetEnv("PUBLIC_WEB_URL", "https://cac.guz-studio.dev")
 	desktop := service.NewDesktopSignInService(repository.NewDesktopSignInRepository(db), svc, publicURL).WithClock(now)
 	passkeys, err := service.NewPasskeyService(repository.NewPasskeyRepository(db), svc, desktop, publicURL)
@@ -52,6 +53,7 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 		r.With(middleware.AuthMiddleware).Post("/change-password", h.ChangePassword)
 		r.With(middleware.AuthMiddleware).Patch("/locale", h.SetLocale)
 		r.With(middleware.AuthMiddleware).Patch("/me", h.UpdateMe)
+		r.With(middleware.AuthMiddleware).Post("/confirm-email", handler.ConfirmEmail(accounts))
 		// Signed-in devices. The handlers refuse personal tokens.
 		r.With(middleware.AuthMiddleware).Get("/sessions", h.ListSessions)
 		r.With(middleware.AuthMiddleware).Delete("/sessions", h.CloseOtherSessions)

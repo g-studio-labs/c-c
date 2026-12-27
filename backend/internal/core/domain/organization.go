@@ -105,12 +105,15 @@ const (
 // membership. One pending invitation per (org, user) is enforced by the service.
 type OrgInvitation struct {
 	BaseModel
-	OrgID           string           `gorm:"type:varchar(36);index;not null" json:"orgId"`
-	InvitedUserID   string           `gorm:"type:varchar(36);index;not null" json:"invitedUserId"`
-	Role            OrgRole          `gorm:"type:varchar(20);not null"       json:"role"`
-	InvitedByUserID string           `gorm:"type:varchar(36);not null"       json:"invitedByUserId"`
-	Status          InvitationStatus `gorm:"type:varchar(20);not null;default:pending;index" json:"status"`
-	ExpiresAt       time.Time        `gorm:"index" json:"expiresAt"`
+	OrgID           string  `gorm:"type:varchar(36);index;not null" json:"orgId"`
+	InvitedUserID   string  `gorm:"type:varchar(36);index;not null" json:"invitedUserId"`
+	Role            OrgRole `gorm:"type:varchar(20);not null"       json:"role"`
+	InvitedByUserID string  `gorm:"type:varchar(36);not null"       json:"invitedByUserId"`
+	// Email: si se invitó por correo, ése. La invitación sólo existe para la
+	// cuenta que lo tenga confirmado. Vacío es que se invitó por usuario.
+	Email     string           `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	Status    InvitationStatus `gorm:"type:varchar(20);not null;default:pending;index" json:"status"`
+	ExpiresAt time.Time        `gorm:"index" json:"expiresAt"`
 }
 
 // ─── JWT claim ────────────────────────────────────────────────────────────────

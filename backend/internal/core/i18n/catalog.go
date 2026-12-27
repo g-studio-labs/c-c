@@ -323,6 +323,22 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Open cac",
 		ES: "Abrir cac",
 	},
+	"email.confirm.subject": {
+		EN: "Confirm your email on cac",
+		ES: "Confirma tu correo en cac",
+	},
+	"email.confirm.body": {
+		EN: "Confirm that this address belongs to the cac account {{username}}. Sign in to that account first, then open the link. If it isn't yours, ignore this email.",
+		ES: "Confirma que este correo es de la cuenta {{username}} de cac. Entra primero en esa cuenta y abre el enlace. Si no es tuya, ignora este correo.",
+	},
+	"email.confirm.button": {
+		EN: "Confirm my email",
+		ES: "Confirmar mi correo",
+	},
+	"email.confirm.expires": {
+		EN: "The link is valid for 7 days and works once.",
+		ES: "El enlace vale 7 días y funciona una sola vez.",
+	},
 	"email.reset.subject": {
 		EN: "Reset your cac password",
 		ES: "Restablece tu contraseña de cac",

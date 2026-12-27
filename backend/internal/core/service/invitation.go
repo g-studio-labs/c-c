@@ -22,7 +22,17 @@ func NewInvitationService(repo *repository.InvitationRepository) *InvitationServ
 // Create issues a pending invitation. Caller authorization (org admin or
 // superadmin) is enforced in the handler.
 func (s *InvitationService) Create(orgID, invitedUserID, inviterID string, role domain.OrgRole) error {
+	return s.create(orgID, invitedUserID, inviterID, role, "")
+}
+
+// CreateByEmail: la de quien se identificó por su correo.
+func (s *InvitationService) CreateByEmail(orgID, invitedUserID, inviterID string, role domain.OrgRole, email string) error {
+	return s.create(orgID, invitedUserID, inviterID, role, email)
+}
+
+func (s *InvitationService) create(orgID, invitedUserID, inviterID string, role domain.OrgRole, email string) error {
 	inv := &domain.OrgInvitation{
+		Email:           email,
 		OrgID:           orgID,
 		InvitedUserID:   invitedUserID,
 		Role:            role,
@@ -54,6 +64,13 @@ func (s *InvitationService) Accept(invitationID, callerID string) error {
 	}
 	if !inv.ExpiresAt.IsZero() && inv.ExpiresAt.Before(time.Now()) {
 		return repository.ErrInvitationNotFound // expired — treat as gone
+	}
+	ok, err := s.repo.UsableByEmail(inv)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return repository.ErrInvitationNotFound
 	}
 	return s.repo.Accept(inv)
 }

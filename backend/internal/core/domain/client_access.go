@@ -11,10 +11,13 @@ type ClientGrant struct {
 	OrgID   string `gorm:"type:varchar(36);index;not null"   json:"orgId"`
 	// CreatedAccount: la cuenta nació como cuenta de cliente. Sigue restringida
 	// aunque se le quiten todos los espacios.
-	CreatedAccount  bool       `gorm:"not null;default:false"    json:"-"`
-	CreatedByUserID string     `gorm:"type:varchar(36);not null" json:"-"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	RevokedAt       *time.Time `json:"-"`
+	CreatedAccount  bool   `gorm:"not null;default:false"    json:"-"`
+	CreatedByUserID string `gorm:"type:varchar(36);not null" json:"-"`
+	// PendingEmail: el correo que falta confirmar para que la concesión valga.
+	// Vacío es que ya vale.
+	PendingEmail string     `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	RevokedAt    *time.Time `json:"-"`
 }
 
 type InviteClientRequest struct {
@@ -28,7 +31,11 @@ type SetClientSpacesRequest struct {
 }
 
 // ClientAssigned: la cuenta ya existía y se le asignaron los espacios.
-const ClientAssigned = "assigned"
+const (
+	ClientAssigned = "assigned"
+	// ClientAwaiting: asignados, a la espera de que confirme su correo.
+	ClientAwaiting = "awaiting-confirmation"
+)
 
 // OrgClient es una cuenta de cliente vista por el admin de la organización.
 type OrgClient struct {
@@ -37,6 +44,8 @@ type OrgClient struct {
 	Email    string   `json:"email"`
 	Pending  bool     `json:"pending"`
 	SpaceIDs []string `json:"spaceIds" gorm:"-"`
+	// AwaitingConfirmation: falta que confirme su correo para ver algo.
+	AwaitingConfirmation bool `json:"awaitingConfirmation"`
 }
 
 // Lo que sigue es todo lo que una cuenta de cliente lee. Son tipos propios, y

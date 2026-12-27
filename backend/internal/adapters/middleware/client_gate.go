@@ -36,6 +36,7 @@ var clientRoutes = []struct {
 	{http.MethodGet, regexp.MustCompile(`^/api/v1/auth/me$`)},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/auth/(me|locale)$`)},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/change-password$`)},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/confirm-email$`)},
 	{http.MethodGet, regexp.MustCompile(`^/api/v1/auth/sessions$`)},
 	{http.MethodDelete, regexp.MustCompile(`^/api/v1/auth/sessions(/[^/]+)?$`)},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/public/account/(inspect|welcome|forgot|reset)$`)},

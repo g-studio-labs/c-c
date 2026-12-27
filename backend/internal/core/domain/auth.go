@@ -14,6 +14,10 @@ type User struct {
 	Username string `gorm:"uniqueIndex;type:varchar(100);not null" json:"username"`
 	Password string `gorm:"type:varchar(255);not null" json:"-"`
 	Email    string `gorm:"type:varchar(255)"              json:"email"`
+	// VerifiedEmail: el último correo que su dueño confirmó desde el buzón.
+	// Guardar cuál, y no un sí o no, hace que cualquier otra escritura de
+	// `email` lo deje sin confirmar sola. Ver EmailConfirmed.
+	VerifiedEmail string `gorm:"type:varchar(255)" json:"-"`
 	// LastSeenAt is when this account last did anything. Written at most once
 	// every few minutes rather than on every request — the question it answers
 	// is "is this person around", and that does not need second precision at
@@ -52,6 +56,12 @@ type User struct {
 	// Timezone: la zona de la persona (IANA). Decide cuándo es «su mañana»
 	// para el brief (command-and-control-601). Vacía: BriefDefaultTimezone.
 	Timezone string `gorm:"type:varchar(64)" json:"timezone,omitempty"`
+}
+
+// EmailConfirmed: si el correo de hoy es el confirmado. Sin eso no sirve para
+// recibir espacios ni invitaciones.
+func (u *User) EmailConfirmed() bool {
+	return u.Email != "" && strings.EqualFold(strings.TrimSpace(u.Email), u.VerifiedEmail)
 }
 
 // ─── JWT ─────────────────────────────────────────────────────────────────────
@@ -346,6 +356,8 @@ type UpdateProfileRequest struct {
 	// Timezone: la zona IANA de la persona («America/Bogota»); vacío es
 	// «bórralo» y vuelve a la de por omisión (command-and-control-601).
 	Timezone *string `json:"timezone" validate:"omitempty,max=64"`
+	// Lang: la cabecera Accept-Language, para el correo de confirmación.
+	Lang string `json:"-"`
 }
 
 type UpdateUserRequest struct {

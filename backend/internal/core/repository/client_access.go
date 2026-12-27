@@ -26,7 +26,8 @@ func withoutClientTable(err error) bool {
 func IsClientRestricted(db *gorm.DB, userID string) (bool, error) {
 	var restricted bool
 	err := db.Raw(`
-		SELECT EXISTS (SELECT 1 FROM client_grants WHERE user_id = ? AND (revoked_at IS NULL OR created_account))
+		SELECT EXISTS (SELECT 1 FROM client_grants WHERE user_id = ?
+			AND ((revoked_at IS NULL AND pending_email = '') OR created_account))
 		   AND NOT EXISTS (SELECT 1 FROM org_memberships WHERE user_id = ?)
 	`, userID, userID).Scan(&restricted).Error
 	if withoutClientTable(err) {
@@ -51,7 +52,7 @@ func (r *ClientAccessRepository) AssignableSpaces(orgID string, spaceIDs []strin
 }
 
 // SetSpaces deja a la cuenta exactamente con esos espacios en la organización.
-func (r *ClientAccessRepository) SetSpaces(orgID, userID, byID string, spaceIDs []string, createdAccount bool) error {
+func (r *ClientAccessRepository) SetSpaces(orgID, userID, byID string, spaceIDs []string, createdAccount bool, pendingEmail string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		q := tx.Model(&domain.ClientGrant{}).Where("org_id = ? AND user_id = ? AND revoked_at IS NULL", orgID, userID)
 		if len(spaceIDs) > 0 {
@@ -61,10 +62,16 @@ func (r *ClientAccessRepository) SetSpaces(orgID, userID, byID string, spaceIDs 
 			return err
 		}
 		for _, id := range spaceIDs {
-			g := domain.ClientGrant{UserID: userID, SpaceID: id, OrgID: orgID, CreatedByUserID: byID, CreatedAccount: createdAccount}
+			g := domain.ClientGrant{UserID: userID, SpaceID: id, OrgID: orgID, CreatedByUserID: byID, CreatedAccount: createdAccount, PendingEmail: pendingEmail}
 			if err := tx.Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "user_id"}, {Name: "space_id"}},
-				DoUpdates: clause.Assignments(map[string]any{"revoked_at": nil}),
+				Columns: []clause.Column{{Name: "user_id"}, {Name: "space_id"}},
+				// La que ya valía sigue valiendo; la que vuelve o seguía a la
+				// espera, según el correo de hoy.
+				DoUpdates: clause.Assignments(map[string]any{
+					"revoked_at": nil,
+					"pending_email": gorm.Expr(`CASE WHEN client_grants.revoked_at IS NULL AND client_grants.pending_email = ''
+						THEN '' ELSE excluded.pending_email END`),
+				}),
 			}).Create(&g).Error; err != nil {
 				return err
 			}
@@ -82,6 +89,23 @@ func RevokeClientGrants(db *gorm.DB, orgID, userID string) error {
 		return nil
 	}
 	return err
+}
+
+// CreatedHere: si la cuenta nació como cliente de esta organización y aún
+// tiene aquí una concesión que vale.
+func (r *ClientAccessRepository) CreatedHere(orgID, userID string) (bool, error) {
+	var n int64
+	err := r.db.Model(&domain.ClientGrant{}).
+		Where("org_id = ? AND user_id = ? AND created_account AND revoked_at IS NULL AND pending_email = ''", orgID, userID).
+		Count(&n).Error
+	return n > 0, err
+}
+
+// RevokeInvitations retira las invitaciones de miembro que sigan pendientes.
+func (r *ClientAccessRepository) RevokeInvitations(orgID, userID string) error {
+	return r.db.Model(&domain.OrgInvitation{}).
+		Where("org_id = ? AND invited_user_id = ? AND status = ?", orgID, userID, domain.InvitePending).
+		Update("status", domain.InviteRevoked).Error
 }
 
 // GrantedSpaces: los espacios de la organización que la cuenta ve hoy.
@@ -117,10 +141,10 @@ func (r *ClientAccessRepository) HasGrants(orgID, userID string) (bool, error) {
 func (r *ClientAccessRepository) ListForOrg(orgID string) ([]domain.OrgClient, error) {
 	var rows []struct {
 		UserID, Name, Email, SpaceID string
-		Pending                      bool
+		Pending, Awaiting            bool
 	}
 	err := r.db.Raw(`
-		SELECT g.user_id, u.name, u.email, u.setup_pending AS pending, g.space_id
+		SELECT g.user_id, u.name, u.email, u.setup_pending AS pending, g.space_id, g.pending_email <> '' AS awaiting
 		FROM client_grants g
 		JOIN users u ON u.id = g.user_id
 		WHERE g.org_id = ? AND g.revoked_at IS NULL
@@ -134,7 +158,9 @@ func (r *ClientAccessRepository) ListForOrg(orgID string) ([]domain.OrgClient, e
 		if len(out) == 0 || out[len(out)-1].UserID != row.UserID {
 			out = append(out, domain.OrgClient{UserID: row.UserID, Name: row.Name, Email: row.Email, Pending: row.Pending})
 		}
-		out[len(out)-1].SpaceIDs = append(out[len(out)-1].SpaceIDs, row.SpaceID)
+		c := &out[len(out)-1]
+		c.SpaceIDs = append(c.SpaceIDs, row.SpaceID)
+		c.AwaitingConfirmation = c.AwaitingConfirmation || (row.Awaiting && !row.Pending)
 	}
 	return out, nil
 }
@@ -146,7 +172,7 @@ func (r *ClientAccessRepository) Spaces(userID string) ([]domain.ClientSpace, er
 		FROM client_grants g
 		JOIN task_spaces s ON s.id = g.space_id AND s.org_id = g.org_id
 		JOIN organizations o ON o.id = g.org_id
-		WHERE g.user_id = ? AND g.revoked_at IS NULL
+		WHERE g.user_id = ? AND g.revoked_at IS NULL AND g.pending_email = ''
 		ORDER BY o.name, s.name
 	`, userID).Scan(&out).Error
 	return out, err
@@ -157,7 +183,7 @@ func (r *ClientAccessRepository) Spaces(userID string) ([]domain.ClientSpace, er
 // —una ficha de otro canal arrastrada aquí no se ve—.
 func (r *ClientAccessRepository) visibleItems(userID, spaceID string) *gorm.DB {
 	return r.db.Table("items i").
-		Joins("JOIN client_grants g ON g.space_id = i.space_id AND g.org_id = i.org_id AND g.user_id = ? AND g.revoked_at IS NULL", userID).
+		Joins("JOIN client_grants g ON g.space_id = i.space_id AND g.org_id = i.org_id AND g.user_id = ? AND g.revoked_at IS NULL AND g.pending_email = ''", userID).
 		Joins("JOIN task_spaces s ON s.id = i.space_id AND s.org_id = i.org_id").
 		Joins("JOIN task_lists l ON l.id = i.list_id AND l.space_id = i.space_id").
 		Joins("JOIN report_projects p ON p.id = i.project_id AND p.org_id = i.org_id AND p.is_active").
