@@ -102,6 +102,12 @@ spec:
             value: /chat
         - path:
             type: PathPrefix
+            value: /client
+        - path:
+            type: PathPrefix
+            value: /confirm-email
+        - path:
+            type: PathPrefix
             value: /crypto
         - path:
             type: PathPrefix
