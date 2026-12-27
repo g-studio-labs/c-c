@@ -429,5 +429,6 @@
   "passkey-error": "Falló el pedido de la passkey.",
   "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey.",
   "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo.",
-  "email-not-sent": "No pudimos mandar el correo de confirmación, así que tu correo no cambió. Vuelve a intentarlo."
+  "email-not-sent": "No pudimos mandar el correo de confirmación, así que tu correo no cambió. Vuelve a intentarlo.",
+  "too-many-addresses": "Pediste confirmar demasiadas direcciones distintas hoy. Vuelve a intentarlo mañana."
 }

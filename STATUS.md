@@ -13,7 +13,7 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
-**27-dic, recuperación y confirmación de correo** (command-and-control-769): restablecer la contraseña revoca los tokens personales y las passkeys, y la pantalla lo dice antes con cómo reconectar; el correo de confirmación dice quién invitó; quien espera confirmar lo ve en la app. Sin publicar.
+**27-dic, recuperación y confirmación de correo** (command-and-control-769): restablecer la contraseña revoca los tokens personales y las passkeys, y la pantalla lo dice antes con cómo reconectar; el correo de confirmación dice quién invitó; quien espera confirmar lo ve en la app. Los correos salen sin direcciones web en los nombres, una cuenta pide como mucho 5 direcciones distintas al día, el enlace de alta a mano es sólo para cuentas de una organización y restablecer deja en el diario dónde estaban los agentes. Sin publicar.
 
 **27-dic, cuentas de cliente, servidor** (command-and-control-769): una persona
 invitada como cliente de uno o varios espacios ve sus fichas públicas y

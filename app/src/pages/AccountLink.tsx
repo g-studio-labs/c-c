@@ -66,7 +66,7 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
         : await publicAccount.reset(token, password);
       startSession(session);
       // Con tokens revocados, primero cómo volver a conectarlos.
-      if (!welcome && info?.tokens?.length) setReconnect(true);
+      if (!welcome && (info?.tokens?.length || info?.agentTasks || info?.agentSpaces)) setReconnect(true);
       // Reemplazando: «atrás» no tiene que volver a un enlace ya gastado.
       else navigate("/overview", { replace: true });
     } catch (err) {
@@ -90,7 +90,8 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
           {reconnect ? (
             <div className="space-y-3">
               <p className="font-medium">{t("common:reset.doneTitle")}</p>
-              <Reconnect tokens={info?.tokens ?? []} />
+              <Agents tasks={info?.agentTasks} spaces={info?.agentSpaces} />
+              {!!info?.tokens?.length && <Reconnect tokens={info.tokens} />}
               <Button className="w-full" onClick={() => navigate("/overview", { replace: true })}>
                 {t("common:confirmEmail.continue")}
               </Button>
@@ -183,6 +184,7 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
                 <div className="space-y-2 rounded-md border px-3 py-2 text-xs" data-testid="reset-closes">
                   <p>{t("common:reset.closes")}</p>
                   {!!info.passkeys && <p>{t("common:reset.passkeys")}</p>}
+                  <Agents tasks={info.agentTasks} spaces={info.agentSpaces} />
                   {!!info.tokens?.length && <Reconnect tokens={info.tokens} />}
                 </div>
               )}
@@ -238,4 +240,11 @@ function Reconnect({ tokens }: { tokens: NonNullable<AccountLinkInfo["tokens"]> 
       <p>{t("common:reset.reconnect")}</p>
     </div>
   );
+}
+
+/** Dónde están puestos los agentes de esos tokens, que se quitan. */
+function Agents({ tasks = 0, spaces = 0 }: { tasks?: number; spaces?: number }) {
+  const { t } = useT();
+  if (!tasks && !spaces) return null;
+  return <p className="text-xs">{t("common:reset.agents", { tasks, spaces })}</p>;
 }

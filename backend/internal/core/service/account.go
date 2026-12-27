@@ -35,6 +35,9 @@ const (
 	welcomeTTL = 7 * 24 * time.Hour
 	// Una hora: un enlace para cambiar la contraseña de alguien es una llave.
 	resetTTL = time.Hour
+	// Cuántas direcciones distintas puede pedir una cuenta en un día: cada una
+	// recibe un correo que no pidió si no es suya.
+	addressesPerDay = 5
 )
 
 // usernamePattern: lo que puede elegir alguien como usuario. En minúsculas,
@@ -186,7 +189,10 @@ func (s *AccountService) sendWelcome(ctx context.Context, u *domain.User, org *d
 	}
 	out := &domain.CreateAccountResponse{Status: domain.AccountCreated, UserID: u.ID}
 	if shared && s.mail == nil {
-		// Sin crear otro: el que ya tuviera la persona sigue valiendo.
+		// Sin crear otro, y sin dejar vivo el que se hubiera dado a mano.
+		if err := s.accounts.RevokeHandLinks(u.ID, s.now()); err != nil {
+			return nil, err
+		}
 		out.LinkWithheld = true
 		return out, nil
 	}
@@ -229,9 +235,21 @@ func (s *AccountService) InspectLink(token string) (*domain.AccountLinkInfo, err
 		if err != nil {
 			return nil, repository.ErrLinkInvalid
 		}
+		if purpose == domain.LinkWelcome && !l.Emailed {
+			shared, err := s.accounts.BelongsElsewhere(u.ID, l.OrgID)
+			if err != nil {
+				return nil, err
+			}
+			if shared {
+				return nil, repository.ErrLinkInvalid
+			}
+		}
 		info := &domain.AccountLinkInfo{Purpose: purpose, Name: u.Name, Email: u.Email}
 		if purpose == domain.LinkReset {
 			if info.Tokens, info.Passkeys, err = s.accounts.Credentials(u.ID, s.now()); err != nil {
+				return nil, err
+			}
+			if info.AgentTasks, info.AgentSpaces, err = s.accounts.AgentPlaces(u.ID); err != nil {
 				return nil, err
 			}
 		}
@@ -256,6 +274,16 @@ func (s *AccountService) CompleteWelcome(req domain.CompleteWelcomeRequest) (*do
 		return nil, err
 	}
 	l, err := s.accounts.UseLink(req.Token, domain.LinkWelcome, s.now(), func(tx *gorm.DB, l *domain.AccountLink) error {
+		// Un enlace a mano abre sólo lo de la organización que lo entregó.
+		if !l.Emailed {
+			shared, err := repository.BelongsElsewhere(tx, l.UserID, l.OrgID)
+			if err != nil {
+				return err
+			}
+			if shared {
+				return repository.ErrLinkInvalid
+			}
+		}
 		taken, err := repository.UsernameTaken(tx, username, l.UserID)
 		if err != nil {
 			return err
@@ -308,7 +336,7 @@ type Invitation struct {
 // cuenta. No lo devuelve nunca: en otras manos no demostraría nada.
 func (s *AccountService) RequestEmailConfirmation(ctx context.Context, u *domain.User, email, lang string, inv *Invitation) (bool, error) {
 	k := mailConfirm
-	args := map[string]string{"username": u.Username, "name": displayName(u)}
+	args := map[string]string{}
 	if inv != nil {
 		args["inviter"], args["org"] = inv.Inviter, inv.Org
 		k = mailConfirmInvited
@@ -316,13 +344,13 @@ func (s *AccountService) RequestEmailConfirmation(ctx context.Context, u *domain
 			k = mailConfirmClient
 		}
 	}
-	return s.sendConfirmation(ctx, u, email, func(link string) domain.Email {
+	return s.sendConfirmation(ctx, u, email, 0, func(link string) domain.Email {
 		return renderEmail(emailLocale(u.Locale, lang), s.publicURL, email, k, args, link)
 	})
 }
 
 // sendConfirmation crea el enlace y manda el correo que arme `compose`.
-func (s *AccountService) sendConfirmation(ctx context.Context, u *domain.User, email string, compose func(link string) domain.Email) (bool, error) {
+func (s *AccountService) sendConfirmation(ctx context.Context, u *domain.User, email string, limit int, compose func(link string) domain.Email) (bool, error) {
 	if s.mail == nil {
 		return false, nil
 	}
@@ -336,16 +364,18 @@ func (s *AccountService) sendConfirmation(ctx context.Context, u *domain.User, e
 		return false, err
 	}
 	now := s.now()
-	if err := s.accounts.CreateLink(&domain.AccountLink{UserID: u.ID, Purpose: domain.LinkConfirmEmail, TokenHash: hash,
-		CreatedByUserID: u.ID, Email: email, ExpiresAt: now.Add(welcomeTTL)}, now); err != nil {
+	l := &domain.AccountLink{UserID: u.ID, Purpose: domain.LinkConfirmEmail, TokenHash: hash,
+		CreatedByUserID: u.ID, Email: email, ExpiresAt: now.Add(welcomeTTL)}
+	if err := s.accounts.CreateConfirmLink(l, limit, now.Add(-24*time.Hour)); err != nil {
 		return false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if !s.send(ctx, compose(s.publicURL+"/app/confirm-email#"+token)) {
-		return false, nil
+		// El que tuviera antes sigue sirviendo.
+		return false, s.accounts.DropLink(l.ID)
 	}
-	return true, s.accounts.MarkLinkEmailed(token, email)
+	return true, s.accounts.KeepOnlyLink(l, s.now())
 }
 
 // ChangeEmail pide el cambio del correo propio: no cambia hasta que se abra el
@@ -372,12 +402,11 @@ func (s *AccountService) ChangeEmail(ctx context.Context, userID, email, lang st
 		return err
 	}
 	taken := err == nil && other.ID != userID
-	sent, err := s.sendConfirmation(ctx, u, email, func(link string) domain.Email {
-		args := map[string]string{"username": u.Username, "name": displayName(u)}
+	sent, err := s.sendConfirmation(ctx, u, email, addressesPerDay, func(link string) domain.Email {
 		if taken {
-			return renderEmail(emailLocale(other.Locale, lang), s.publicURL, email, mailTaken, args, s.publicURL+"/app/")
+			return renderEmail(emailLocale(other.Locale, lang), s.publicURL, email, mailTaken, nil, s.publicURL+"/app/")
 		}
-		return renderEmail(emailLocale(u.Locale, lang), s.publicURL, email, mailConfirm, args, link)
+		return renderEmail(emailLocale(u.Locale, lang), s.publicURL, email, mailConfirm, nil, link)
 	})
 	if err != nil {
 		return err
@@ -442,7 +471,7 @@ func (s *AccountService) ForgotPassword(ctx context.Context, login, lang string)
 			return
 		}
 		s.send(ctx, renderEmail(emailLocale(u.Locale, lang), s.publicURL, u.Email, mailReset,
-			map[string]string{"username": u.Username, "name": displayName(u)},
+			map[string]string{"name": displayName(u)},
 			s.publicURL+"/app/reset-password#"+token))
 	}
 	if s.async {

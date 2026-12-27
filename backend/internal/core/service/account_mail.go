@@ -18,13 +18,17 @@ type mailKeys struct {
 	download, downloadLink string
 }
 
+// greetingPlain: saludo sin nombre, para quien aún no sabemos que es la cuenta:
+// el nombre lo elige quien pide.
+const greetingPlain = "email.greeting.plain"
+
 var (
 	mailWelcome        = mailKeys{"email.welcome.subject", "email.welcome.greeting", "email.welcome.body", "email.welcome.button", "email.welcome.expires", "email.welcome.download", "email.welcome.downloadLink"}
 	mailInvited        = mailKeys{"email.invited.subject", "email.welcome.greeting", "email.invited.body", "email.invited.button", "", "", ""}
-	mailConfirm        = mailKeys{"email.confirm.subject", "email.welcome.greeting", "email.confirm.body", "email.confirm.button", "email.confirm.expires", "", ""}
-	mailConfirmInvited = mailKeys{"email.confirmInvite.subject", "email.welcome.greeting", "email.confirmInvite.body", "email.confirm.button", "email.confirm.expires", "", ""}
-	mailConfirmClient  = mailKeys{"email.confirmInvite.subject", "email.welcome.greeting", "email.confirmClient.body", "email.confirm.button", "email.confirm.expires", "", ""}
-	mailTaken          = mailKeys{"email.taken.subject", "email.welcome.greeting", "email.taken.body", "email.invited.button", "", "", ""}
+	mailConfirm        = mailKeys{"email.confirm.subject", greetingPlain, "email.confirm.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailConfirmInvited = mailKeys{"email.confirmInvite.subject", greetingPlain, "email.confirmInvite.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailConfirmClient  = mailKeys{"email.confirmInvite.subject", greetingPlain, "email.confirmClient.body", "email.confirm.button", "email.confirm.expires", "", ""}
+	mailTaken          = mailKeys{"email.taken.subject", greetingPlain, "email.taken.body", "email.invited.button", "", "", ""}
 	mailReset          = mailKeys{"email.reset.subject", "email.welcome.greeting", "email.reset.body", "email.reset.button", "email.reset.expires", "", ""}
 )
 
@@ -61,6 +65,10 @@ const mailDownloadPath = "/app/download"
 // renderEmail arma un correo con su versión HTML y la de texto. `site` es la
 // web (de ahí sale el logo).
 func renderEmail(l i18n.Locale, site, to string, k mailKeys, args map[string]string, link string) domain.Email {
+	args = cleanNames(l, args)
+	if k.greeting != greetingPlain && args["name"] == "" {
+		k.greeting = greetingPlain
+	}
 	t := func(key string) string {
 		if key == "" {
 			return ""

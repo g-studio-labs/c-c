@@ -1579,7 +1579,7 @@
     "authorizeDone": "Volviendo a la app… Ya puedes cerrar esta pestaña.",
     "authorizeGoneTitle": "Este pedido ya no vale",
     "invitedNoEmail": "El mensaje no salió. Si todavía no ha confirmado su correo, no verá la invitación: vuelve a invitar para reintentarlo.",
-    "linkWithheld": "{{email}} también está en otra organización, así que aquí no se entrega el enlace de alta. Vuelve a enviarlo cuando el correo funcione."
+    "linkWithheld": "{{email}} también está en otra organización, así que aquí no se entrega enlace de alta, y el que se haya dado antes ya no sirve. No puede entrar hasta que este servidor mande correo: cuando lo haga, vuelve a enviarlo."
   },
   "feedback": {
     "title": "Feed",
@@ -2067,7 +2067,8 @@
     "closes": "Cambiar la contraseña así cierra tu sesión en todas partes, también en los equipos conectados.",
     "passkeys": "También se quitan tus passkeys: agrégalas de nuevo desde tu perfil.",
     "tokens": "Estos tokens personales dejan de servir. Los usan Claude Code (MCP) y la escucha de cac:",
-    "reconnect": "Para volver a conectar: abre la app de escritorio de cac, ve al menú de tu cuenta → Conectar Claude Code, crea un token con los mismos permisos y corre el comando que te muestra (quita antes el viejo con: claude mcp remove cac). Después reinicia tus sesiones de Claude Code. Las tareas asignadas al agente de un token hay que volver a asignarlas."
+    "reconnect": "Para volver a conectar: abre la app de escritorio de cac, ve al menú de tu cuenta → Conectar Claude Code, crea un token con los mismos permisos y corre el comando que te muestra (quita antes el viejo con: claude mcp remove cac). Después reinicia tus sesiones de Claude Code.",
+    "agents": "Los agentes de tus tokens están en tareas: {{tasks}}, espacios: {{spaces}}. Se quitan. Cuáles eran queda 30 días en el diario de eventos de tu cuenta de cac, para volver a ponerlos."
   },
   "awaiting": {
     "sent": "Tu correo {{email}} todavía no está confirmado, por eso no aparece aquello a lo que te invitaron. Abre el enlace que te mandamos; si no llegó, pide a quien te invitó que te invite de nuevo.",

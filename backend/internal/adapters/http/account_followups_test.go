@@ -94,12 +94,11 @@ func TestASharedAccountsSignUpLinkIsNotHandedOut(t *testing.T) {
 			if got := account(body); code != 201 || got.Link != "" || !got.LinkWithheld {
 				t.Fatalf("second organization → %d %s", code, body)
 			}
-			if mail == "off" {
-				_, link, _ := strings.Cut(first.Link, "#")
-				if code, body := r.call("POST", "/api/v1/public/account/welcome", "",
-					`{"token":"`+link+`","username":"newperson","password":"longpassword1"}`); code != 200 {
-					t.Fatalf("the earlier link → %d %s", code, body)
-				}
+			// The link given before the second organization added them is dead too.
+			_, link, _ := strings.Cut(first.Link, "#")
+			if code, body := r.call("POST", "/api/v1/public/account/welcome", "",
+				`{"token":"`+link+`","username":"newperson","password":"longpassword1"}`); code != 410 {
+				t.Fatalf("the earlier link → %d %s", code, body)
 			}
 		})
 	}

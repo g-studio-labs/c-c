@@ -138,12 +138,13 @@ describe("el enlace de restablecer", () => {
 describe("passkeys on the email link", () => {
   it("a password reset says before saving what it closes and how to reconnect", async () => {
     const reset = info("reset");
-    const closing = { ...reset, data: { ...reset.data, passkeys: 1, tokens: [{ name: "laptop", scopes: "tasks:write,docs:write" }] } };
+    const closing = { ...reset, data: { ...reset.data, passkeys: 1, agentTasks: 7, agentSpaces: 2, tokens: [{ name: "laptop", scopes: "tasks:write,docs:write" }] } };
     post.mockImplementation(async (path: string) => (path.endsWith("/inspect") ? closing : session));
     montar("reset");
     expect(await screen.findByText(/passkeys are removed/)).toBeTruthy();
     expect(screen.getByText("laptop")).toBeTruthy();
     expect(screen.getByText(/Connect Claude Code/)).toBeTruthy();
+    expect(screen.getByText(/on tasks: 7, spaces: 2/)).toBeTruthy();
     fill(/^Password$/, "nueva-de-caro");
     fill(/Repeat the password/, "nueva-de-caro");
     fireEvent.click(guardar());

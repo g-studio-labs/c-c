@@ -429,5 +429,6 @@
   "passkey-error": "The passkey request failed.",
   "reauth-failed": "Could not confirm it is you. Check the password or the passkey.",
   "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again.",
-  "email-not-sent": "We couldn't send the confirmation email, so your email didn't change. Try again."
+  "email-not-sent": "We couldn't send the confirmation email, so your email didn't change. Try again.",
+  "too-many-addresses": "You've asked to confirm too many different addresses today. Try again tomorrow."
 }
