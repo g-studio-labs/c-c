@@ -1,4 +1,46 @@
 {
+  "client": {
+    "title": "Client portal",
+    "signOut": "Sign out",
+    "backToApp": "Back to cac",
+    "spaces": "Spaces",
+    "search": "Search",
+    "empty": "Nothing here yet.",
+    "noSpaces": "You don't have any space assigned.",
+    "more": "Show more",
+    "back": "Back",
+    "you": "You",
+    "team": "Team",
+    "reply": "Write a reply",
+    "attach": "Attach files",
+    "send": "Send",
+    "errLoad": "Couldn't load. Try again.",
+    "errReply": "Your reply wasn't sent.",
+    "errSave": "Couldn't save",
+    "asClient": "Spaces where you are a client",
+    "open": "Open the client portal",
+    "adminTitle": "Clients",
+    "adminLead": "A client only sees the public items of the spaces you assign, and can reply to them.",
+    "name": "Client name",
+    "email": "Client email",
+    "invite": "Invite client",
+    "newOne": "new client",
+    "assigned": "{{email}} now has access.",
+    "linkLead": "The email didn't go out. Send this link to the person yourself.",
+    "pending": "Hasn't signed up yet",
+    "remove": "Remove",
+    "removeTitle": "Remove {{email}}?",
+    "removeLead": "They stop seeing these spaces right away.",
+    "status": {
+      "pending": "Open",
+      "in_progress": "In progress",
+      "resolved": "Done",
+      "closed": "Closed"
+    },
+    "confirmSent": "{{email}} has to confirm their email first. We sent them the link.",
+    "confirmNotSent": "{{email}} has to confirm their email first, and the email didn't go out. Invite them again to retry.",
+    "awaiting": "Waiting for email confirmation"
+  },
   "action": {
     "save": "Save",
     "cancel": "Cancel",
@@ -1535,7 +1577,8 @@
     "authorizeWarning": "If you didn't just click “Sign in with your browser” in that app, close this page.",
     "authorizeSubmit": "Authorize and return to the app",
     "authorizeDone": "Returning to the app… You can close this tab.",
-    "authorizeGoneTitle": "This request no longer works"
+    "authorizeGoneTitle": "This request no longer works",
+    "invitedNoEmail": "The email didn't go out. If they haven't confirmed their address yet, they won't see the invitation: invite them again to retry."
   },
   "feedback": {
     "title": "Feed",
@@ -2010,5 +2053,12 @@
     "copyChanged": "The copy of the package is not what was published: nothing ran.",
     "useFolder": "Use a folder on this computer (advanced)",
     "serverUntouched": "The server isn't touched yet."
+  },
+  "confirmEmail": {
+    "lead": "Confirm that this email belongs to your account {{username}}.",
+    "confirm": "Confirm my email",
+    "done": "{{email}} is confirmed.",
+    "signInFirst": "Sign in to the account this email is for, then open the link from the email again.",
+    "continue": "Continue"
   }
 }

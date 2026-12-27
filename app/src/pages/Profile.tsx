@@ -1,3 +1,4 @@
+import ClientSpacesCard from "@/components/client/ClientSpacesCard";
 import { useEffect, useState } from "react";
 import { Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
@@ -50,7 +51,14 @@ export default function Profile() {
       // cuenta y en media aplicación, así que sin esto se guardaría bien y se
       // seguiría viendo el de antes hasta reiniciar.
       await refreshSession();
-      toast.success(t("nav:profile.saved"));
+      // El correo nuevo no entra hasta abrir el enlace que llega a él.
+      const wanted = email.trim().toLowerCase();
+      if (wanted && wanted !== (session?.email ?? "").toLowerCase()) {
+        toast.success(t("nav:profile.confirmEmail", { email: wanted }));
+        setEmail(session?.email ?? "");
+      } else {
+        toast.success(t("nav:profile.saved"));
+      }
     } catch (e) {
       toast.error(t("nav:profile.errSave"), {
         description: e instanceof Error ? e.message : String(e),
@@ -70,6 +78,8 @@ export default function Profile() {
           <h1 className="text-xl font-semibold">{t("nav:profile.title")}</h1>
         </header>
         <p className="text-sm text-muted-foreground">{t("nav:profile.lead")}</p>
+
+        <ClientSpacesCard />
 
         <section className="space-y-1.5">
           <Label htmlFor="perfil-nombre">{t("nav:profile.name")}</Label>

@@ -12,6 +12,7 @@ import OrgMeetings from "@/components/org/OrgMeetings";
 import OrgSpaces from "@/components/org/OrgSpaces";
 import OrgSkills from "@/components/org/OrgSkills";
 import OrgInvitations from "@/components/org/OrgInvitations";
+import OrgClients from "@/components/org/OrgClients";
 import MemberName from "@/components/org/MemberName";
 import OrgGeneral from "@/components/org/OrgGeneral";
 import OrgSwitcher from "@/components/OrgSwitcher";
@@ -443,6 +444,8 @@ export default function OrganizationSettings() {
             onAdded={refresh}
           />
         )}
+
+        {pestana === "invites" && canManage && <OrgClients orgId={current.id} />}
 
         {pestana === "spaces" && <OrgSpaces canManage={canManage} />}
 

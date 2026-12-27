@@ -1,4 +1,46 @@
 {
+  "client": {
+    "title": "Portal de cliente",
+    "signOut": "Salir",
+    "backToApp": "Volver a cac",
+    "spaces": "Espacios",
+    "search": "Buscar",
+    "empty": "Todavía no hay nada aquí.",
+    "noSpaces": "No tienes ningún espacio asignado.",
+    "more": "Ver más",
+    "back": "Volver",
+    "you": "Tú",
+    "team": "Equipo",
+    "reply": "Escribe una respuesta",
+    "attach": "Adjuntar archivos",
+    "send": "Enviar",
+    "errLoad": "No se pudo cargar. Vuelve a intentarlo.",
+    "errReply": "Tu respuesta no se envió.",
+    "errSave": "No se pudo guardar",
+    "asClient": "Espacios donde eres cliente",
+    "open": "Abrir el portal de cliente",
+    "adminTitle": "Clientes",
+    "adminLead": "Un cliente sólo ve las fichas públicas de los espacios que le asignes, y puede responderlas.",
+    "name": "Nombre del cliente",
+    "email": "Correo del cliente",
+    "invite": "Invitar cliente",
+    "newOne": "cliente nuevo",
+    "assigned": "{{email}} ya tiene acceso.",
+    "linkLead": "El correo no salió. Pásale este enlace a la persona.",
+    "pending": "Aún no se registra",
+    "remove": "Quitar",
+    "removeTitle": "¿Quitar a {{email}}?",
+    "removeLead": "Deja de ver estos espacios de inmediato.",
+    "status": {
+      "pending": "Abierta",
+      "in_progress": "En curso",
+      "resolved": "Hecha",
+      "closed": "Cerrada"
+    },
+    "confirmSent": "{{email}} tiene que confirmar su correo primero. Le mandamos el enlace.",
+    "confirmNotSent": "{{email}} tiene que confirmar su correo primero, y el mensaje no salió. Vuelve a invitar para reintentarlo.",
+    "awaiting": "Falta confirmar su correo"
+  },
   "action": {
     "save": "Guardar",
     "cancel": "Cancelar",
@@ -1535,7 +1577,8 @@
     "authorizeWarning": "Si no acabas de pulsar «Entrar con el navegador» en esa app, cierra esta página.",
     "authorizeSubmit": "Autorizar y volver a la app",
     "authorizeDone": "Volviendo a la app… Ya puedes cerrar esta pestaña.",
-    "authorizeGoneTitle": "Este pedido ya no vale"
+    "authorizeGoneTitle": "Este pedido ya no vale",
+    "invitedNoEmail": "El mensaje no salió. Si todavía no ha confirmado su correo, no verá la invitación: vuelve a invitar para reintentarlo."
   },
   "feedback": {
     "title": "Feed",
@@ -2010,5 +2053,12 @@
     "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
     "useFolder": "Usar una carpeta de esta computadora (avanzado)",
     "serverUntouched": "El servidor todavía no se toca."
+  },
+  "confirmEmail": {
+    "lead": "Confirma que este correo es de tu cuenta {{username}}.",
+    "confirm": "Confirmar mi correo",
+    "done": "{{email}} quedó confirmado.",
+    "signInFirst": "Entra en la cuenta de este correo y vuelve a abrir el enlace del mensaje.",
+    "continue": "Continuar"
   }
 }

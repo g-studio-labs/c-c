@@ -12,7 +12,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  */
 const { createAccount, toast } = vi.hoisted(() => ({
   createAccount: vi.fn(),
-  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() },
 }));
 vi.mock("@/store/orgs.store", () => ({
   useOrgsStore: (sel: (s: Record<string, unknown>) => unknown) => sel({ createAccount }),
@@ -66,6 +66,18 @@ describe("dar de alta por correo", () => {
     llenar("Bea", "bea@x.io");
     fireEvent.click(boton());
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("bea@x.io already had an account: we invited them to Dwit."));
+  });
+
+  it("says so when the invitation email did not go out", async () => {
+    createAccount.mockResolvedValue({ status: "invited", userId: "u", emailSent: false });
+    montar();
+    llenar("Bea", "bea@x.io");
+    fireEvent.click(boton());
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(expect.stringContaining("bea@x.io"), {
+        description: expect.stringContaining("didn't go out"),
+      }),
+    );
   });
 
   it("un error del servidor se lee en tu idioma", async () => {

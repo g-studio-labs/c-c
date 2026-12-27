@@ -101,14 +101,15 @@
     "namePlaceholder": "Ana García",
     "nameHelp": "Lo que la gente ve en vez de tu usuario, en los canales, las menciones y las listas de miembros. Si lo dejas vacío se usa tu usuario.",
     "email": "Correo",
-    "emailHelp": "Sólo para distinguir dos cuentas en una máquina compartida. cac no manda correo.",
+    "emailHelp": "Para cambiarlo mandamos un enlace al nuevo. Las invitaciones sólo llegan a un correo confirmado.",
     "username": "Usuario",
     "usernameHelp": "Tu identificador: es lo que se escribe tras una arroba, y no se cambia desde aquí.",
     "save": "Guardar",
     "saving": "Guardando…",
     "saved": "Perfil guardado",
     "errSave": "No se pudo guardar tu perfil",
-    "changePassword": "Cambiar la contraseña"
+    "changePassword": "Cambiar la contraseña",
+    "confirmEmail": "Mandamos un enlace a {{email}}. Tu correo cambia cuando lo abras."
   },
   "mobile": {
     "label": "Navegación",
