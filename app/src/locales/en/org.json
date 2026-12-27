@@ -33,7 +33,6 @@
   "rules": "Rules",
   "defaultRole": "Default role when inviting",
   "defaultRoleAria": "Default role",
-  "clientsOwnSpace": "Clients see only their own space",
   "guestsDevTools": "Guests can use DevTools",
   "errSave": "Could not save it",
   "dangerZone": "Danger zone",

@@ -17,6 +17,7 @@ import Tasks from "@/pages/Tasks";
 import DocIndexPage from "@/pages/DocIndexPage";
 import Notes from "@/pages/Notes";
 import ProtectedRoute from "@/components/ProtectedRoute";
+import ClientPortal from "@/pages/ClientPortal";
 import MyWork from "@/pages/MyWork";
 import AgentRequests from "@/pages/AgentRequests";
 import Channels from "@/pages/Channels";
@@ -108,6 +109,14 @@ export default function App() {
         {isWebBuild && <Route path="/reset-password" element={<AccountLink mode="reset" />} />}
         {isWebBuild && <Route path="/desktop-authorize" element={<DesktopAuthorize />} />}
         {isWebBuild && <Route path="/download" element={<Download />} />}
+        <Route
+          path="/client"
+          element={
+            <ProtectedRoute>
+              <ClientPortal />
+            </ProtectedRoute>
+          }
+        />
         <Route
           element={
             <ProtectedRoute>

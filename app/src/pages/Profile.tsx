@@ -1,3 +1,4 @@
+import ClientSpacesCard from "@/components/client/ClientSpacesCard";
 import { useEffect, useState } from "react";
 import { Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
@@ -70,6 +71,8 @@ export default function Profile() {
           <h1 className="text-xl font-semibold">{t("nav:profile.title")}</h1>
         </header>
         <p className="text-sm text-muted-foreground">{t("nav:profile.lead")}</p>
+
+        <ClientSpacesCard />
 
         <section className="space-y-1.5">
           <Label htmlFor="perfil-nombre">{t("nav:profile.name")}</Label>

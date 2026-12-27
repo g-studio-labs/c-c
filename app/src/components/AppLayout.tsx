@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { Search } from "lucide-react";
 import CommandPalette from "@/components/CommandPalette";
 import TaskDetailDrawer from "@/components/TaskDetailDrawer";
@@ -45,6 +45,7 @@ export default function AppLayout() {
   const sidebarOpen = useLayoutStore((s) => s.panelOpen);
   const setSidebarOpen = useLayoutStore((s) => s.setPanelOpen);
   const fetchOrgs = useOrgsStore((s) => s.fetchOrgs);
+  const clientOnly = useOrgsStore((s) => s.clientOnly);
   const fetchInvitations = useInvitationsStore((s) => s.fetchMine);
   const authed = useAuthStore((s) => !!s.accessToken);
   const mustChangePassword = useAuthStore((s) => !!s.session?.mustChangePassword);
@@ -121,6 +122,9 @@ export default function AppLayout() {
   if (authed && mustChangePassword) {
     return <ForcedChangePassword />;
   }
+
+  // Todo lo que carga este armazón le está cerrado a una cuenta de cliente.
+  if (authed && clientOnly) return <Navigate to="/client" replace />;
 
   // En la web, las imágenes llevan un pase de adjuntos en la URL, y se pide
   // antes de pintar nada: una imagen pintada sin él no se vuelve a pedir.

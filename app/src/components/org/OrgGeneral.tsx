@@ -156,11 +156,6 @@ export default function OrgGeneral({
           />
         </div>
         <Toggle
-          on={org.clientsSeeOnlyTheirSpace}
-          onChange={() => save({ clientsSeeOnlyTheirSpace: !org.clientsSeeOnlyTheirSpace })}
-          label={t("org:clientsOwnSpace")}
-        />
-        <Toggle
           on={org.guestsCanUseDevTools}
           onChange={() => save({ guestsCanUseDevTools: !org.guestsCanUseDevTools })}
           label={t("org:guestsDevTools")}

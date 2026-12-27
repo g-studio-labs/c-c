@@ -26,7 +26,6 @@ pub(super) enum Field {
 /// Una regla de interruptor.
 #[derive(Clone, Copy)]
 enum Rule {
-    ClientsOwnSpace,
     GuestsDevTools,
 }
 
@@ -62,7 +61,6 @@ impl OrgView {
 
     fn toggle(&mut self, rule: Rule, org: &Organization, cx: &mut Context<Self>) {
         let patch = match rule {
-            Rule::ClientsOwnSpace => OrgPatch { clients_see_only_their_space: Some(!org.clients_see_only_their_space), ..Default::default() },
             Rule::GuestsDevTools => OrgPatch { guests_can_use_dev_tools: Some(!org.guests_can_use_dev_tools), ..Default::default() },
         };
         self.save(org.id.clone(), patch, cx);
@@ -265,7 +263,6 @@ impl OrgView {
                     .child(div().flex_1().min_w(px(160.)).flex().flex_col().child(tr(cx, "org:teamZone")).child(div().leading_xs().text_color(muted).child(tr(cx, "org:teamZoneHint"))))
                     .child(zone_menu),
             )
-            .child(switch("org-rule-clients", "org:clientsOwnSpace", org.clients_see_only_their_space, Some(Rule::ClientsOwnSpace), cx))
             .child(switch("org-rule-guests", "org:guestsDevTools", org.guests_can_use_dev_tools, Some(Rule::GuestsDevTools), cx))
             // Sin «terminar las subtareas antes de dar por hecha»: desde el
             // 17-nov-2026 lo exige siempre el servidor y el campo ya no decide.

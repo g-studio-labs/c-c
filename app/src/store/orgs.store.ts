@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import { api, refreshAccessToken } from "@/lib/api";
+import { api, codigoDe, refreshAccessToken } from "@/lib/api";
 import type { APIResponse } from "@/types/auth";
 import type {
   Organization,
@@ -18,6 +18,8 @@ interface OrgsState {
   orgs: Organization[];
   currentOrgId: string | null;
   loading: boolean;
+  /** La cuenta es de cliente: el servidor le cierra toda la app del equipo. */
+  clientOnly: boolean;
 
   fetchOrgs: () => Promise<void>;
   setCurrentOrg: (id: string) => void;
@@ -36,7 +38,6 @@ interface OrgsState {
       name?: string;
       domain?: string;
       defaultInviteRole?: OrgRole;
-      clientsSeeOnlyTheirSpace?: boolean;
       guestsCanUseDevTools?: boolean;
     },
   ) => Promise<void>;
@@ -67,6 +68,7 @@ export const useOrgsStore = create<OrgsState>()(
       orgs: [],
       currentOrgId: null,
       loading: false,
+      clientOnly: false,
 
       fetchOrgs: async () => {
         set({ loading: true });
@@ -81,9 +83,13 @@ export const useOrgsStore = create<OrgsState>()(
           const current = get().currentOrgId;
           const stillValid = orgs.some((o) => o.id === current);
           set({
+            clientOnly: false,
             orgs,
             currentOrgId: stillValid ? current : (orgs[0]?.id ?? null),
           });
+        } catch (e) {
+          if (codigoDe(e) !== "client-account") throw e;
+          set({ clientOnly: true, orgs: [], currentOrgId: null });
         } finally {
           set({ loading: false });
         }
@@ -150,7 +156,7 @@ export const useOrgsStore = create<OrgsState>()(
         return orgs.find((o) => o.id === currentOrgId) ?? null;
       },
 
-      reset: () => set({ orgs: [], currentOrgId: null, loading: false }),
+      reset: () => set({ clientOnly: false, orgs: [], currentOrgId: null, loading: false }),
 
       listMembers: async (orgId) => {
         const res = await api.get<APIResponse<OrgMember[]>>(

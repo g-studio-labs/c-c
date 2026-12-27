@@ -10,7 +10,6 @@ export interface Organization {
   createdAt: string;
   domain?: string;
   defaultInviteRole?: OrgRole;
-  clientsSeeOnlyTheirSpace: boolean;
   guestsCanUseDevTools: boolean;
   /**
    * Impide dar por hecha una tarea con subtareas abiertas.

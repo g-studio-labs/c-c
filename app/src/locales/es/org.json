@@ -33,7 +33,6 @@
   "rules": "Reglas",
   "defaultRole": "Rol por omisión al invitar",
   "defaultRoleAria": "Rol por omisión",
-  "clientsOwnSpace": "Los clientes sólo ven su propio espacio",
   "guestsDevTools": "Los invitados pueden usar DevTools",
   "errSave": "No se pudo guardar",
   "dangerZone": "Zona de peligro",
