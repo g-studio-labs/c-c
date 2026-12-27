@@ -202,7 +202,7 @@ func SetPush(p *PushService) { pushOut = p }
 // PushToPhone: lo que hace `Notify` después de escribir la fila. Aparte para
 // que el timbre —que no deja fila— pueda usarlo también.
 func PushToPhone(userID string, msg domain.PushMessage, opts PushOptions) {
-	if pushOut != nil {
+	if pushOut != nil && !recipientBlocked(userID, "") {
 		pushOut.Send(userID, msg, opts)
 	}
 }

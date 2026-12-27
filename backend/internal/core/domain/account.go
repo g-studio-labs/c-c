@@ -14,6 +14,9 @@ import "time"
 const (
 	LinkWelcome = "welcome"
 	LinkReset   = "reset"
+	// LinkConfirmEmail: confirma que quien tiene la sesión también tiene el
+	// buzón. Sólo lo canjea la propia cuenta, con sesión.
+	LinkConfirmEmail = "confirm-email"
 )
 
 // AccountLink es un enlace de un solo uso que llegó por correo.
@@ -28,10 +31,14 @@ type AccountLink struct {
 	Purpose   string `gorm:"type:varchar(20);not null"       json:"purpose"`
 	TokenHash []byte `gorm:"type:bytea;uniqueIndex;not null" json:"-"`
 	// OrgID: la organización que dio de alta (bienvenida). Vacío al restablecer.
-	OrgID           string     `gorm:"type:varchar(36)" json:"orgId"`
-	CreatedByUserID string     `gorm:"type:varchar(36)" json:"createdByUserId"`
-	ExpiresAt       time.Time  `gorm:"index;not null"   json:"expiresAt"`
-	UsedAt          *time.Time `json:"usedAt,omitempty"`
+	OrgID           string `gorm:"type:varchar(36)" json:"orgId"`
+	CreatedByUserID string `gorm:"type:varchar(36)" json:"createdByUserId"`
+	// Email: el correo que confirma. Emailed: si el enlace salió por correo; si
+	// lo entregó el admin a mano, abrirlo no demuestra nada del buzón.
+	Email     string     `gorm:"type:varchar(255)" json:"-"`
+	Emailed   bool       `gorm:"not null;default:false" json:"-"`
+	ExpiresAt time.Time  `gorm:"index;not null"   json:"expiresAt"`
+	UsedAt    *time.Time `json:"usedAt,omitempty"`
 }
 
 // CreateAccountRequest: lo que pone el admin. El usuario lo elige la persona.
@@ -60,6 +67,11 @@ type CreateAccountResponse struct {
 // AccountLinkRequest: el token del enlace, que la web lee de su `#`.
 type AccountLinkRequest struct {
 	Token string `json:"token" validate:"required,max=200"`
+}
+
+// ConfirmEmailResponse: el correo que quedó confirmado.
+type ConfirmEmailResponse struct {
+	Email string `json:"email"`
 }
 
 // AccountLinkInfo: lo que la página enseña antes de pedir nada.

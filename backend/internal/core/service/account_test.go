@@ -119,7 +119,7 @@ func accountSetup(t *testing.T, mail Mailer) *accountFixture {
 		}
 	})
 	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{},
-		&domain.OrgInvitation{}, &domain.AccountLink{}, &domain.RefreshSession{}, &domain.SessionFamily{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
+		&domain.OrgInvitation{}, &domain.ClientGrant{}, &domain.AccountLink{}, &domain.RefreshSession{}, &domain.SessionFamily{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := repository.EnsureUserIndexes(db); err != nil {
@@ -233,6 +233,10 @@ func TestWithoutEmailTheAdminGetsTheLink(t *testing.T) {
 // crea una segunda cuenta para la misma persona.
 func TestAnExistingEmailIsInvitedNotDuplicated(t *testing.T) {
 	f := accountSetup(t, &buzon{})
+	// Bea ya confirmó su correo: recibe el aviso y no el enlace para confirmar.
+	if err := f.db.Model(&domain.User{}).Where("id = ?", beaID).Update("verified_email", gorm.Expr("lower(email)")).Error; err != nil {
+		t.Fatal(err)
+	}
 	out := f.create(t, " BEA@x.io")
 	if out.Status != domain.AccountInvited || out.UserID != beaID {
 		t.Fatalf("la respuesta: %+v", out)

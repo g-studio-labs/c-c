@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"slices"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/guz-studio/cac/backend/internal/adapters/handler"
@@ -23,6 +24,23 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	r.Use(middleware.Recovery)
 	r.Use(ProxyHostOnly)
 	r.Use(StrictTransport)
+	// Antes que ninguna ruta: ver middleware/client_gate.go.
+	restricted := func(userID string) (bool, error) {
+		return repository.IsClientRestricted(db, userID)
+	}
+	left := func(userID string) ([]string, error) {
+		return repository.LeftForClient(db, userID)
+	}
+	r.Use(middleware.ClientGate(restricted, left))
+	// Y lo mismo para lo que sale sin que lo pidan: campana, diario y teléfono.
+	service.SetRecipientBlock(func(userID, orgID string) bool {
+		no, err := restricted(userID)
+		if err != nil || no || orgID == "" {
+			return err != nil || no
+		}
+		orgs, err := left(userID)
+		return err != nil || slices.Contains(orgs, orgID)
+	})
 
 	mountAssetLinks(r)
 
@@ -56,7 +74,7 @@ func InitRoutes(db *gorm.DB) *chi.Mux {
 	InitLinkedPCRoutes(db, r, hub)
 	// Después del hub, y no antes: añadir a alguien a una organización tiene que
 	// poder avisarle **a él**, y para eso el servicio necesita voz.
-	accounts := NewAccountHandlerFor(db, hub, MailerFromEnv())
+	accounts := NewAccountHandlerFor(db, hub, mailerFactory())
 	mountPublicAccountRoutes(r, accounts)
 	InitOrganizationRoutes(db, r, hub, accounts)
 	InitOrgSkillRoutes(db, r)

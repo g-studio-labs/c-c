@@ -182,3 +182,49 @@ func UsernameTaken(tx *gorm.DB, username, exceptID string) (bool, error) {
 
 // IsUniqueViolation: si un error de la base es un índice único que chocó.
 func IsUniqueViolation(err error) bool { return isUniqueViolation(err) }
+
+// CreatePendingUser: una cuenta sin membresía, la de un cliente.
+func (r *AccountRepository) CreatePendingUser(u *domain.User) error {
+	err := r.db.Create(u).Error
+	if isUniqueViolation(err) {
+		return ErrEmailTaken
+	}
+	return err
+}
+
+// MarkLinkEmailed apunta que el enlace salió por correo, y a cuál.
+func (r *AccountRepository) MarkLinkEmailed(plain, email string) error {
+	return r.db.Model(&domain.AccountLink{}).Where("token_hash = ?", HashAccountLink(plain)).
+		Updates(map[string]any{"emailed": true, "email": NormalizeEmail(email)}).Error
+}
+
+// RecentConfirmation: si ya salió un enlace a ese correo hace un momento.
+func (r *AccountRepository) RecentConfirmation(userID, email string, since time.Time) (bool, error) {
+	var n int64
+	err := r.db.Model(&domain.AccountLink{}).
+		Where("user_id = ? AND purpose = ? AND email = ? AND used_at IS NULL AND emailed AND created_at > ?",
+			userID, domain.LinkConfirmEmail, email, since).Count(&n).Error
+	return n > 0, err
+}
+
+// ConfirmEmail pone y confirma el correo, y da por buenas las concesiones de
+// cliente que lo esperaban. Dentro de la transacción del enlace.
+func ConfirmEmail(tx *gorm.DB, userID, email string) error {
+	err := tx.Model(&domain.User{}).Where("id = ?", userID).
+		Updates(map[string]any{"email": email, "verified_email": email}).Error
+	if isUniqueViolation(err) {
+		return ErrEmailTaken
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Model(&domain.ClientGrant{}).Where("user_id = ? AND pending_email = ?", userID, email).
+		Update("pending_email", "").Error
+}
+
+// ActivateOrgGrants: quien termina el alta con un enlace que le dio a mano el
+// admin ve lo que esa organización le asignó, sin dar por confirmado el correo.
+func ActivateOrgGrants(tx *gorm.DB, userID, orgID string) error {
+	return tx.Model(&domain.ClientGrant{}).Where("user_id = ? AND org_id = ?", userID, orgID).
+		Update("pending_email", "").Error
+}

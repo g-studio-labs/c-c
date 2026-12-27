@@ -161,7 +161,7 @@ func (s *OrganizationService) Create(callerID string, req domain.CreateOrganizat
 		ID: org.ID, Name: org.Name, Slug: org.Slug, Role: domain.OrgRoleAdmin,
 		MemberCount: s.repo.MemberCount(org.ID), CreatedAt: org.CreatedAt,
 		Domain: org.Domain, DefaultInviteRole: org.DefaultInviteRole,
-		ClientsSeeOnlyTheirSpace: org.ClientsSeeOnlyTheirSpace,
+		ClientsSeeOnlyTheirSpace: true,
 		GuestsCanUseDevTools:     org.GuestsCanUseDevTools,
 		DoneNeedsSubtasksDone:    org.DoneNeedsSubtasksDone,
 		Timezone:                 org.Timezone,
@@ -194,9 +194,6 @@ func (s *OrganizationService) Update(callerID, orgID string, req domain.UpdateOr
 	if req.DefaultInviteRole != nil {
 		org.DefaultInviteRole = *req.DefaultInviteRole
 	}
-	if req.ClientsSeeOnlyTheirSpace != nil {
-		org.ClientsSeeOnlyTheirSpace = *req.ClientsSeeOnlyTheirSpace
-	}
 	if req.GuestsCanUseDevTools != nil {
 		org.GuestsCanUseDevTools = *req.GuestsCanUseDevTools
 	}
@@ -222,7 +219,7 @@ func (s *OrganizationService) Update(callerID, orgID string, req domain.UpdateOr
 		ID: org.ID, Name: org.Name, Slug: org.Slug, Role: m.Role,
 		MemberCount: s.repo.MemberCount(org.ID), CreatedAt: org.CreatedAt,
 		Domain: org.Domain, DefaultInviteRole: org.DefaultInviteRole,
-		ClientsSeeOnlyTheirSpace: org.ClientsSeeOnlyTheirSpace,
+		ClientsSeeOnlyTheirSpace: true,
 		GuestsCanUseDevTools:     org.GuestsCanUseDevTools,
 		DoneNeedsSubtasksDone:    org.DoneNeedsSubtasksDone,
 		Timezone:                 org.Timezone,

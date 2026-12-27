@@ -83,6 +83,7 @@ func DBConnection() {
 		&domain.OrgMembership{},
 		&domain.OrgInvitation{},
 		&domain.AccountLink{},
+		&domain.ClientGrant{},
 		&domain.Post{},
 		&domain.PostComment{},
 		&domain.PostAttachment{},

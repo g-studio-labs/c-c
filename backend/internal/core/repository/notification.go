@@ -34,6 +34,14 @@ func (r *NotificationRepository) Feed(userID, orgID string, limit int) (domain.N
 	if orgID != "" {
 		q = q.Where("org_id = ?", orgID)
 	}
+	// Lo de una organización que dejó para ser su cliente ya no se enseña.
+	gone, err := LeftForClient(r.db, userID)
+	if err != nil {
+		return domain.NotificationFeed{}, err
+	}
+	if len(gone) > 0 {
+		q = q.Where("org_id NOT IN ?", gone)
+	}
 
 	var out domain.NotificationFeed
 	out.Items = []domain.Notification{}

@@ -101,6 +101,9 @@ func InitReportRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 	reportSvc := service.NewReportService(reportRepo, orgRepo, authRepo, mediaClient, store, hub).
 		WithNotifier(service.NewNotificationService(repository.NewNotificationRepository(db)))
 
+	mountClientAccessRoutes(r, handler.NewClientAccessHandler(service.NewClientAccessService(
+		repository.NewClientAccessRepository(db), reportRepo, orgRepo, newAccountService(db, hub, mailerFactory()), reportSvc, hub), store))
+
 	projects := handler.NewReportProjectHandler(projectSvc)
 	ingest := handler.NewIngestHandler(projectRepo, reportSvc, telemetrySvc)
 	admin := handler.NewReportAdminHandler(reportSvc)

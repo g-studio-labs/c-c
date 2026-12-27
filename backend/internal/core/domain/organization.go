@@ -47,8 +47,9 @@ type Organization struct {
 
 	// DefaultInviteRole is what the invite form starts on.
 	DefaultInviteRole OrgRole `gorm:"type:varchar(20)" json:"defaultInviteRole"`
-	// ClientsSeeOnlyTheirSpace keeps a tenant's reach to the space bound to
-	// their channel, which is the assumption every screen already makes.
+	// ClientsSeeOnlyTheirSpace ya no decide nada: a un cliente lo encierra su
+	// cuenta (ClientGrant). La API lo contesta siempre `true` para las apps
+	// publicadas que todavía lo leen, e ignora lo que le manden.
 	ClientsSeeOnlyTheirSpace bool `json:"clientsSeeOnlyTheirSpace"`
 	// GuestsCanUseDevTools is how somebody without an account reaches the
 	// on-device tools and nothing else.
@@ -104,12 +105,15 @@ const (
 // membership. One pending invitation per (org, user) is enforced by the service.
 type OrgInvitation struct {
 	BaseModel
-	OrgID           string           `gorm:"type:varchar(36);index;not null" json:"orgId"`
-	InvitedUserID   string           `gorm:"type:varchar(36);index;not null" json:"invitedUserId"`
-	Role            OrgRole          `gorm:"type:varchar(20);not null"       json:"role"`
-	InvitedByUserID string           `gorm:"type:varchar(36);not null"       json:"invitedByUserId"`
-	Status          InvitationStatus `gorm:"type:varchar(20);not null;default:pending;index" json:"status"`
-	ExpiresAt       time.Time        `gorm:"index" json:"expiresAt"`
+	OrgID           string  `gorm:"type:varchar(36);index;not null" json:"orgId"`
+	InvitedUserID   string  `gorm:"type:varchar(36);index;not null" json:"invitedUserId"`
+	Role            OrgRole `gorm:"type:varchar(20);not null"       json:"role"`
+	InvitedByUserID string  `gorm:"type:varchar(36);not null"       json:"invitedByUserId"`
+	// Email: si se invitó por correo, ése. La invitación sólo existe para la
+	// cuenta que lo tenga confirmado. Vacío es que se invitó por usuario.
+	Email     string           `gorm:"type:varchar(255);not null;default:''" json:"-"`
+	Status    InvitationStatus `gorm:"type:varchar(20);not null;default:pending;index" json:"status"`
+	ExpiresAt time.Time        `gorm:"index" json:"expiresAt"`
 }
 
 // ─── JWT claim ────────────────────────────────────────────────────────────────

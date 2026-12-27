@@ -104,19 +104,41 @@ func (s *AccountService) CreateForOrg(ctx context.Context, orgID, inviterID, lan
 		return s.sendWelcome(ctx, existing, org, inviter, lang)
 	}
 	if err == nil {
-		if err := s.invites.Create(orgID, existing.ID, inviterID, req.Role); err != nil {
+		err := s.invites.CreateByEmail(orgID, existing.ID, inviterID, req.Role, email)
+		// Invitar otra vez a quien no ha confirmado le vuelve a mandar el enlace.
+		if errors.Is(err, repository.ErrInvitationExists) && !existing.EmailConfirmed() {
+			err = nil
+		}
+		if err != nil {
 			return nil, err
 		}
 		l := emailLocale(existing.Locale, lang)
 		args["name"] = displayName(existing)
-		sent := s.send(ctx, renderEmail(l, s.publicURL, existing.Email, mailInvited, args, s.publicURL+"/app/"))
+		var sent bool
+		if existing.EmailConfirmed() {
+			sent = s.send(ctx, renderEmail(l, s.publicURL, existing.Email, mailInvited, args, s.publicURL+"/app/"))
+		} else if sent, err = s.RequestEmailConfirmation(ctx, existing, email, lang); err != nil {
+			return nil, err
+		}
 		return &domain.CreateAccountResponse{Status: domain.AccountInvited, UserID: existing.ID, EmailSent: sent}, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
 
-	// Un usuario y una contraseña que nadie sabe, hasta que elija los suyos.
+	u, err := s.newPendingUser(email, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.accounts.CreatePendingMember(u, orgID, req.Role); err != nil {
+		return nil, err
+	}
+	return s.sendWelcome(ctx, u, org, inviter, lang)
+}
+
+// newPendingUser arma una cuenta sin terminar, con un usuario y una contraseña
+// que nadie sabe hasta que elija los suyos.
+func (s *AccountService) newPendingUser(email, name string) (*domain.User, error) {
 	secret, err := randomSecret()
 	if err != nil {
 		return nil, err
@@ -127,13 +149,10 @@ func (s *AccountService) CreateForOrg(ctx context.Context, orgID, inviterID, lan
 	}
 	u := &domain.User{
 		Username: "pending-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12],
-		Password: hashed, Email: email, Name: strings.TrimSpace(req.Name), SetupPending: true,
+		Password: hashed, Email: email, Name: strings.TrimSpace(name), SetupPending: true,
 	}
 	u.ID = uuid.NewString()
-	if err := s.accounts.CreatePendingMember(u, orgID, req.Role); err != nil {
-		return nil, err
-	}
-	return s.sendWelcome(ctx, u, org, inviter, lang)
+	return u, nil
 }
 
 // ResendWelcome: otro enlace para alguien que no terminó el registro. El de
@@ -166,6 +185,11 @@ func (s *AccountService) sendWelcome(ctx context.Context, u *domain.User, org *d
 	args := map[string]string{"inviter": displayName(inviter), "org": org.Name, "name": displayName(u)}
 	// En el idioma del admin: la persona todavía no eligió el suyo.
 	sent := s.send(ctx, renderEmail(emailLocale(inviter.Locale, lang), s.publicURL, u.Email, mailWelcome, args, link))
+	if sent {
+		if err := s.accounts.MarkLinkEmailed(token, u.Email); err != nil {
+			return nil, err
+		}
+	}
 	out := &domain.CreateAccountResponse{Status: domain.AccountCreated, UserID: u.ID, EmailSent: sent}
 	// Si el correo no salió, el admin se lo pasa a mano. Sólo entonces: el
 	// enlace pone la contraseña de otra persona, y quien lo tiene puede entrar
@@ -231,7 +255,18 @@ func (s *AccountService) CompleteWelcome(req domain.CompleteWelcomeRequest) (*do
 		if res.RowsAffected == 0 {
 			return repository.ErrLinkInvalid
 		}
-		return nil
+		if !l.Emailed {
+			return repository.ActivateOrgGrants(tx, l.UserID, l.OrgID)
+		}
+		var u domain.User
+		if err := tx.First(&u, "id = ?", l.UserID).Error; err != nil {
+			return err
+		}
+		// Sólo el correo al que de verdad llegó.
+		if l.Email != repository.NormalizeEmail(u.Email) {
+			return nil
+		}
+		return repository.ConfirmEmail(tx, u.ID, l.Email)
 	})
 	if err != nil {
 		return nil, err
@@ -241,6 +276,84 @@ func (s *AccountService) CompleteWelcome(req domain.CompleteWelcomeRequest) (*do
 		return nil, err
 	}
 	return s.auth.SessionFor(u, req.Client == "web", req.Device)
+}
+
+// RequestEmailConfirmation manda a ese correo el enlace que lo confirma para la
+// cuenta. No lo devuelve nunca: en otras manos no demostraría nada.
+func (s *AccountService) RequestEmailConfirmation(ctx context.Context, u *domain.User, email, lang string) (bool, error) {
+	if s.mail == nil {
+		return false, nil
+	}
+	// Uno por minuto: si no, sirve para llenar el buzón de cualquiera.
+	recent, err := s.accounts.RecentConfirmation(u.ID, email, s.now().Add(-time.Minute))
+	if err != nil || recent {
+		return recent, err
+	}
+	token, hash, err := repository.GenerateAccountLink()
+	if err != nil {
+		return false, err
+	}
+	now := s.now()
+	if err := s.accounts.CreateLink(&domain.AccountLink{UserID: u.ID, Purpose: domain.LinkConfirmEmail, TokenHash: hash,
+		CreatedByUserID: u.ID, Email: email, ExpiresAt: now.Add(welcomeTTL)}, now); err != nil {
+		return false, err
+	}
+	sent := s.send(ctx, renderEmail(emailLocale(u.Locale, lang), s.publicURL, email, mailConfirm,
+		map[string]string{"username": u.Username, "name": displayName(u)}, s.publicURL+"/app/confirm-email#"+token))
+	if !sent {
+		return false, nil
+	}
+	return true, s.accounts.MarkLinkEmailed(token, email)
+}
+
+// ChangeEmail pide el cambio del correo propio: no cambia hasta que se abra el
+// enlace que llega al nuevo. Contesta lo mismo, y tarda lo mismo, esté o no
+// cogido por otra cuenta.
+func (s *AccountService) ChangeEmail(ctx context.Context, userID, email, lang string) error {
+	u, err := s.users.FindByID(userID)
+	if err != nil {
+		return err
+	}
+	email = repository.NormalizeEmail(email)
+	if email == repository.NormalizeEmail(u.Email) {
+		return nil
+	}
+	if email == "" {
+		return s.users.UpdateUser(userID, map[string]any{"email": ""})
+	}
+	if s.mail == nil {
+		return ErrMailOff
+	}
+	work := func(ctx context.Context) {
+		other, err := s.accounts.FindByEmail(email)
+		if err == nil && other.ID != userID {
+			return
+		}
+		if _, err := s.RequestEmailConfirmation(ctx, u, email, lang); err != nil {
+			lg.Error("confirm email: " + err.Error())
+		}
+	}
+	if s.async {
+		go work(context.WithoutCancel(ctx))
+	} else {
+		work(ctx)
+	}
+	return nil
+}
+
+// ConfirmEmail canjea el enlace. Sólo lo canjea la cuenta que lo pidió, con su
+// sesión: hace falta tener el buzón y la cuenta a la vez.
+func (s *AccountService) ConfirmEmail(userID, token string) (string, error) {
+	l, err := s.accounts.UseLink(token, domain.LinkConfirmEmail, s.now(), func(tx *gorm.DB, l *domain.AccountLink) error {
+		if l.UserID != userID {
+			return repository.ErrLinkInvalid
+		}
+		return repository.ConfirmEmail(tx, userID, l.Email)
+	})
+	if err != nil {
+		return "", err
+	}
+	return l.Email, nil
 }
 
 // ForgotPassword manda el enlace para restablecer, si hay a quién.

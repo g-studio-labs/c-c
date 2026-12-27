@@ -16,6 +16,7 @@ import (
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
+	"github.com/guz-studio/cac/backend/internal/core/service"
 )
 
 // Un agente se avisa a sí mismo por la ruta de verdad (#153): sin el permiso
@@ -77,6 +78,9 @@ func selfNoticeDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Fatalf("DB_HOST is set but the database does not answer (a skipped test is not a green one): %v", err)
 	}
+	// El veto de destinatarios es de todo el proceso: el que dejó otra prueba
+	// apunta a una base que ya no está, y vetaría a todos.
+	service.SetRecipientBlock(nil)
 	const name = "cac_test_self_notice"
 	admin.Exec("DROP DATABASE IF EXISTS " + name)
 	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {

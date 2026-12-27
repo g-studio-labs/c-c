@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"github.com/guz-studio/cac/backend/internal/core/i18n"
 	"strings"
@@ -24,6 +25,15 @@ type AuthService struct {
 	// hub: para avisar a los streams abiertos de alguien de que sus sesiones
 	// se cerraron. Sin él (pruebas, colecciones) no se avisa a nadie.
 	hub *events.Hub
+	// emailChange: el cambio de correo pasa por confirmarlo (AccountService).
+	// Sin él, el correo no se cambia.
+	emailChange func(ctx context.Context, userID, email, lang string) error
+}
+
+// WithEmailChange engancha la confirmación del correo.
+func (s *AuthService) WithEmailChange(fn func(ctx context.Context, userID, email, lang string) error) *AuthService {
+	s.emailChange = fn
+	return s
 }
 
 // SessionRevokedEvent: las sesiones de esa persona se cerraron (cambió la
@@ -199,9 +209,6 @@ func (s *AuthService) UpdateProfile(userID string, req domain.UpdateProfileReque
 	if req.Name != nil {
 		fields["name"] = *req.Name
 	}
-	if req.Email != nil {
-		fields["email"] = *req.Email
-	}
 	if req.GitHubLogin != nil {
 		login, err := domain.NormalizeGitHubLogin(*req.GitHubLogin)
 		if err != nil {
@@ -216,10 +223,16 @@ func (s *AuthService) UpdateProfile(userID string, req domain.UpdateProfileReque
 		}
 		fields["timezone"] = tz
 	}
-	if len(fields) == 0 {
+	// Al final: si otro campo no vale, no sale ningún correo.
+	if len(fields) > 0 {
+		if err := s.repo.UpdateUser(userID, fields); err != nil {
+			return err
+		}
+	}
+	if req.Email == nil || s.emailChange == nil {
 		return nil
 	}
-	return s.repo.UpdateUser(userID, fields)
+	return s.emailChange(context.Background(), userID, *req.Email, req.Lang)
 }
 
 // ChangePassword verifies the caller's current password and sets a new one,

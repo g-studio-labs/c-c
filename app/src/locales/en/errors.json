@@ -1,4 +1,10 @@
 {
+  "forbidden": "You don't have permission to do that.",
+  "images-unavailable": "Attachments aren't available right now.",
+  "client-access-failed": "Couldn't complete that. Try again.",
+  "fetch-failed": "Couldn't read that file.",
+  "access-check-failed": "Your access couldn't be checked. Try again.",
+  "client-account": "A client account can only use the client portal.",
   "admin-required": "You need to be an admin of this organization.",
   "agent-cannot-migrate": "This server's agent can't run migrations; update it.",
   "agent-has-no-token": "This server's agent has no identity yet: reinstall it from the servers page.",
@@ -253,6 +259,7 @@
   "link-invalid": "This link no longer works: it may have been used already or expired.",
   "username-taken": "That username is taken. Choose another one.",
   "bad-username": "That username isn't valid: lowercase letters, numbers, dot, dash or underscore, 3 to 40.",
+  "confirm-failed": "Couldn't confirm the email.",
   "email-taken": "That email already has an account.",
   "already-member": "Already a member of this organization.",
   "invitation-exists": "They already have a pending invitation to this organization.",
