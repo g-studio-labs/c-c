@@ -36,7 +36,10 @@
       "in_progress": "En curso",
       "resolved": "Hecha",
       "closed": "Cerrada"
-    }
+    },
+    "confirmSent": "{{email}} tiene que confirmar su correo primero. Le mandamos el enlace.",
+    "confirmNotSent": "{{email}} tiene que confirmar su correo primero, y el mensaje no salió. Vuelve a invitar para reintentarlo.",
+    "awaiting": "Falta confirmar su correo"
   },
   "action": {
     "save": "Guardar",
@@ -1574,7 +1577,8 @@
     "authorizeWarning": "Si no acabas de pulsar «Entrar con el navegador» en esa app, cierra esta página.",
     "authorizeSubmit": "Autorizar y volver a la app",
     "authorizeDone": "Volviendo a la app… Ya puedes cerrar esta pestaña.",
-    "authorizeGoneTitle": "Este pedido ya no vale"
+    "authorizeGoneTitle": "Este pedido ya no vale",
+    "invitedNoEmail": "El mensaje no salió. Si todavía no ha confirmado su correo, no verá la invitación: vuelve a invitar para reintentarlo."
   },
   "feedback": {
     "title": "Feed",
@@ -2049,5 +2053,12 @@
     "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
     "useFolder": "Usar una carpeta de esta computadora (avanzado)",
     "serverUntouched": "El servidor todavía no se toca."
+  },
+  "confirmEmail": {
+    "lead": "Confirma que este correo es de tu cuenta {{username}}.",
+    "confirm": "Confirmar mi correo",
+    "done": "{{email}} quedó confirmado.",
+    "signInFirst": "Entra en la cuenta de este correo y vuelve a abrir el enlace del mensaje.",
+    "continue": "Continuar"
   }
 }

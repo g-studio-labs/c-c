@@ -55,13 +55,17 @@ export default function OrgClients({ orgId }: { orgId: string }) {
     setBusy(true);
     setLink("");
     try {
-      const res = await api.post<APIResponse<CreateAccountResponse | { status: "assigned" }>>(
+      const res = await api.post<APIResponse<CreateAccountResponse | { status: "assigned" } | { status: "awaiting-confirmation"; emailSent: boolean }>>(
         `${path}/`,
         { name: name.trim(), email: email.trim(), spaceIds: picked },
         true,
       );
       const out = res.data!;
       if (out.status === "assigned") toast.success(t("common:client.assigned", { email: email.trim() }));
+      else if (out.status === "awaiting-confirmation") {
+        if (out.emailSent) toast.success(t("common:client.confirmSent", { email: email.trim() }));
+        else toast.error(t("common:client.confirmNotSent", { email: email.trim() }));
+      }
       else if ("emailSent" in out && out.emailSent) toast.success(t("common:account.created", { email: email.trim() }));
       else if ("link" in out && out.link) setLink(out.link);
       setName("");
@@ -187,6 +191,11 @@ export default function OrgClients({ orgId }: { orgId: string }) {
                   {c.pending && (
                     <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px]">
                       {t("common:client.pending")}
+                    </span>
+                  )}
+                  {c.awaitingConfirmation && (
+                    <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-[11px]">
+                      {t("common:client.awaiting")}
                     </span>
                   )}
                 </span>

@@ -42,5 +42,6 @@ export interface OrgClient {
   name: string;
   email: string;
   pending: boolean;
+  awaitingConfirmation?: boolean;
   spaceIds: string[];
 }

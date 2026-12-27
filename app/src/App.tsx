@@ -65,6 +65,7 @@ const JoinCall = WEB ? lazy(() => import("@/pages/JoinCall")) : NotOnWeb;
 // Y a donde lleva el enlace del correo (alta y restablecer la contraseña):
 // también sólo la web, que es lo que abre un enlace.
 const AccountLink = WEB ? lazy(() => import("@/pages/AccountLink")) : NotOnWeb;
+const ConfirmEmail = WEB ? lazy(() => import("@/pages/ConfirmEmail")) : NotOnWeb;
 // Donde abre la app de escritorio para entrar con el navegador.
 const DesktopAuthorize = WEB ? lazy(() => import("@/pages/DesktopAuthorize")) : NotOnWeb;
 // Los instaladores de la app de escritorio: sólo en la web, que es donde está
@@ -107,6 +108,7 @@ export default function App() {
         {isWebBuild && <Route path="/shared" element={<SharedDoc />} />}
         {isWebBuild && <Route path="/welcome" element={<AccountLink mode="welcome" />} />}
         {isWebBuild && <Route path="/reset-password" element={<AccountLink mode="reset" />} />}
+        {isWebBuild && <Route path="/confirm-email" element={<ConfirmEmail />} />}
         {isWebBuild && <Route path="/desktop-authorize" element={<DesktopAuthorize />} />}
         {isWebBuild && <Route path="/download" element={<Download />} />}
         <Route

@@ -57,7 +57,9 @@ export default function OrgCreateAccount({
     try {
       const out = await createAccount(orgId, { name: name.trim(), email: email.trim(), role });
       if (out.status === "invited") {
-        toast.success(t("common:account.invited", { email: email.trim(), org: orgName }));
+        const invited = t("common:account.invited", { email: email.trim(), org: orgName });
+        if (out.emailSent) toast.success(invited);
+        else toast.warning(invited, { description: t("common:account.invitedNoEmail") });
       } else if (out.emailSent) {
         toast.success(t("common:account.created", { email: email.trim() }));
       } else if (out.link) {

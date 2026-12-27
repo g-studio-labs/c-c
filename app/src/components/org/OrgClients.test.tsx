@@ -69,4 +69,16 @@ describe("organization clients", () => {
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith("/api/v1/organizations/o1/clients/u1"));
     expect(api.put).toHaveBeenCalledTimes(1);
   });
+
+  it("says when the person still has to confirm their email", async () => {
+    api.get.mockResolvedValue({ data: [{ userId: "u1", name: "Pat", email: "pat@example.com", pending: false, awaitingConfirmation: true, spaceIds: ["s1"] }] });
+    api.post.mockResolvedValue({ data: { status: "awaiting-confirmation", emailSent: true } });
+    render(<OrgClients orgId="o1" />);
+    expect(await screen.findByText("Waiting for email confirmation")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Lee" } });
+    fireEvent.change(screen.getByLabelText("Client email"), { target: { value: "lee@example.com" } });
+    fireEvent.click(screen.getByLabelText("Mobile — new client"));
+    fireEvent.click(screen.getByRole("button", { name: /Invite client/ }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("lee@example.com has to confirm their email first. We sent them the link."));
+  });
 });

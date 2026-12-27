@@ -101,14 +101,15 @@
     "namePlaceholder": "Jane Doe",
     "nameHelp": "What people see instead of your username, in channels, mentions and members lists. Leave it empty and your username is used.",
     "email": "Email",
-    "emailHelp": "Only to tell two accounts apart on a shared machine. cac sends no mail.",
+    "emailHelp": "To change it, we send a link to the new address. Invitations only reach a confirmed email.",
     "username": "Username",
     "usernameHelp": "Your identifier: it's what you type after an @, and it can't be changed here.",
     "save": "Save",
     "saving": "Saving…",
     "saved": "Profile saved",
     "errSave": "Could not save your profile",
-    "changePassword": "Change password"
+    "changePassword": "Change password",
+    "confirmEmail": "We sent a link to {{email}}. Your email changes when you open it."
   },
   "mobile": {
     "label": "Navigation",

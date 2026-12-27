@@ -51,7 +51,14 @@ export default function Profile() {
       // cuenta y en media aplicación, así que sin esto se guardaría bien y se
       // seguiría viendo el de antes hasta reiniciar.
       await refreshSession();
-      toast.success(t("nav:profile.saved"));
+      // El correo nuevo no entra hasta abrir el enlace que llega a él.
+      const wanted = email.trim().toLowerCase();
+      if (wanted && wanted !== (session?.email ?? "").toLowerCase()) {
+        toast.success(t("nav:profile.confirmEmail", { email: wanted }));
+        setEmail(session?.email ?? "");
+      } else {
+        toast.success(t("nav:profile.saved"));
+      }
     } catch (e) {
       toast.error(t("nav:profile.errSave"), {
         description: e instanceof Error ? e.message : String(e),
