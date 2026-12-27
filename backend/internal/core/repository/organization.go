@@ -271,7 +271,9 @@ func (r *OrganizationRepository) RemoveMember(orgID, userID string) error {
 	if res.RowsAffected == 0 {
 		return ErrMembershipNotFound
 	}
-	return nil
+	// Sacar a alguien de la organización le quita también sus espacios de
+	// cliente de ella.
+	return RevokeClientGrants(r.db, orgID, userID)
 }
 
 // CountAdmins returns how many admins an org has (used to block removing the

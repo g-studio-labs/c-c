@@ -13,6 +13,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**27-dic, cuentas de cliente, servidor** (command-and-control-769): una persona
+invitada como cliente de uno o varios espacios ve sus fichas públicas y
+responde. Portero en `middleware/client_gate.go`; rutas clasificadas en
+`adapters/http/testdata/client_routes.txt`. Faltan las pantallas. Sin publicar.
+
 **24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
 relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
 `listen wait` con «Mi PC» (761) y marcar «no se espera respuesta» (768). Subida

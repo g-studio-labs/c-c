@@ -35,7 +35,7 @@ func NewNotificationService(repo *repository.NotificationRepository) *Notificati
 // olvide de `Group` compila igual, así que **un sitio nuevo que notifique
 // produciría filas no agrupables en silencio**. De ahí la red de abajo.
 func (s *NotificationService) Notify(a domain.Aviso) {
-	if s == nil || s.repo == nil || a.UserID == "" {
+	if s == nil || s.repo == nil || a.UserID == "" || recipientBlocked(a.UserID) {
 		return
 	}
 	// Checked here rather than at every call site: the services that publish

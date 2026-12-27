@@ -182,3 +182,12 @@ func UsernameTaken(tx *gorm.DB, username, exceptID string) (bool, error) {
 
 // IsUniqueViolation: si un error de la base es un índice único que chocó.
 func IsUniqueViolation(err error) bool { return isUniqueViolation(err) }
+
+// CreatePendingUser: una cuenta sin membresía, la de un cliente.
+func (r *AccountRepository) CreatePendingUser(u *domain.User) error {
+	err := r.db.Create(u).Error
+	if isUniqueViolation(err) {
+		return ErrEmailTaken
+	}
+	return err
+}

@@ -116,7 +116,19 @@ func (s *AccountService) CreateForOrg(ctx context.Context, orgID, inviterID, lan
 		return nil, err
 	}
 
-	// Un usuario y una contraseña que nadie sabe, hasta que elija los suyos.
+	u, err := s.newPendingUser(email, req.Name)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.accounts.CreatePendingMember(u, orgID, req.Role); err != nil {
+		return nil, err
+	}
+	return s.sendWelcome(ctx, u, org, inviter, lang)
+}
+
+// newPendingUser arma una cuenta sin terminar, con un usuario y una contraseña
+// que nadie sabe hasta que elija los suyos.
+func (s *AccountService) newPendingUser(email, name string) (*domain.User, error) {
 	secret, err := randomSecret()
 	if err != nil {
 		return nil, err
@@ -127,13 +139,10 @@ func (s *AccountService) CreateForOrg(ctx context.Context, orgID, inviterID, lan
 	}
 	u := &domain.User{
 		Username: "pending-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12],
-		Password: hashed, Email: email, Name: strings.TrimSpace(req.Name), SetupPending: true,
+		Password: hashed, Email: email, Name: strings.TrimSpace(name), SetupPending: true,
 	}
 	u.ID = uuid.NewString()
-	if err := s.accounts.CreatePendingMember(u, orgID, req.Role); err != nil {
-		return nil, err
-	}
-	return s.sendWelcome(ctx, u, org, inviter, lang)
+	return u, nil
 }
 
 // ResendWelcome: otro enlace para alguien que no terminó el registro. El de
