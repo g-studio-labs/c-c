@@ -35,6 +35,7 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reconnect, setReconnect] = useState(false);
 
   useEffect(() => {
     if (!token) {
@@ -64,8 +65,10 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
         ? await publicAccount.welcome(token, username, password)
         : await publicAccount.reset(token, password);
       startSession(session);
+      // Con tokens revocados, primero cómo volver a conectarlos.
+      if (!welcome && (info?.tokens?.length || info?.agentTasks || info?.agentSpaces)) setReconnect(true);
       // Reemplazando: «atrás» no tiene que volver a un enlace ya gastado.
-      navigate("/overview", { replace: true });
+      else navigate("/overview", { replace: true });
     } catch (err) {
       const code = codigoDe(err) || (err instanceof Error ? err.message : "");
       if (code === "link-invalid") setInvalid(true);
@@ -84,7 +87,16 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {invalid ? (
+          {reconnect ? (
+            <div className="space-y-3">
+              <p className="font-medium">{t("common:reset.doneTitle")}</p>
+              <Agents tasks={info?.agentTasks} spaces={info?.agentSpaces} />
+              {!!info?.tokens?.length && <Reconnect tokens={info.tokens} />}
+              <Button className="w-full" onClick={() => navigate("/overview", { replace: true })}>
+                {t("common:confirmEmail.continue")}
+              </Button>
+            </div>
+          ) : invalid ? (
             <div className="space-y-3">
               <p className="font-medium">{t("common:account.invalidTitle")}</p>
               <p className="text-sm text-muted-foreground">
@@ -169,7 +181,12 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
               </div>
 
               {!welcome && (
-                <p className="text-xs text-muted-foreground">{t("common:passkey.keptOnPasswordChange")}</p>
+                <div className="space-y-2 rounded-md border px-3 py-2 text-xs" data-testid="reset-closes">
+                  <p>{t("common:reset.closes")}</p>
+                  {!!info.passkeys && <p>{t("common:reset.passkeys")}</p>}
+                  <Agents tasks={info.agentTasks} spaces={info.agentSpaces} />
+                  {!!info.tokens?.length && <Reconnect tokens={info.tokens} />}
+                </div>
               )}
 
               {error && (
@@ -204,4 +221,30 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
       </Card>
     </div>
   );
+}
+
+/** Los tokens que restablecer revoca, y cómo crear otros. */
+function Reconnect({ tokens }: { tokens: NonNullable<AccountLinkInfo["tokens"]> }) {
+  const { t } = useT();
+  return (
+    <div className="space-y-1 text-xs">
+      <p>{t("common:reset.tokens")}</p>
+      <ul className="list-disc pl-4">
+        {tokens.map((tok, i) => (
+          <li key={i} className="break-words">
+            {tok.name}
+            {tok.scopes ? <span className="text-muted-foreground"> · {tok.scopes.replace(/,/g, ", ")}</span> : null}
+          </li>
+        ))}
+      </ul>
+      <p>{t("common:reset.reconnect")}</p>
+    </div>
+  );
+}
+
+/** Dónde están puestos los agentes de esos tokens, que se quitan. */
+function Agents({ tasks = 0, spaces = 0 }: { tasks?: number; spaces?: number }) {
+  const { t } = useT();
+  if (!tasks && !spaces) return null;
+  return <p className="text-xs">{t("common:reset.agents", { tasks, spaces })}</p>;
 }

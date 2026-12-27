@@ -86,6 +86,8 @@ export default function OrganizationSettings() {
       const out = await resendAccountLink(current.id, m.userId);
       if (out.emailSent) {
         toast.success(t("common:account.resent"));
+      } else if (out.linkWithheld) {
+        toast.error(t("common:account.linkWithheld", { email: m.email ?? "" }));
       } else if (out.link) {
         const link = out.link;
         toast.info(t("common:account.linkTitle"), {

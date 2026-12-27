@@ -80,6 +80,14 @@ describe("dar de alta por correo", () => {
     );
   });
 
+  it("says why there is no sign-up link to hand over", async () => {
+    createAccount.mockResolvedValue({ status: "created", userId: "u", emailSent: false, linkWithheld: true });
+    montar();
+    llenar("Bea", "bea@x.io");
+    fireEvent.click(boton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("also in another organization")));
+  });
+
   it("un error del servidor se lee en tu idioma", async () => {
     createAccount.mockRejectedValue(Object.assign(new Error("already-member"), { code: "already-member" }));
     montar();

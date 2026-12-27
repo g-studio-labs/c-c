@@ -364,12 +364,27 @@ func TestNoGstdJobRunsFromAPullRequest(t *testing.T) {
 // suyas. Roturas que atrapa: una ruta nueva en `App.tsx` sin su regla; mandarla
 // al backend; quitar la redirección de nginx o perder la consulta; meter
 // `/api` en la lista (el backend dejaría de contestar).
+// webRoutes: el primer tramo de cada `path="/…"` de `App.tsx`, esté el
+// `<Route` en una línea o en varias.
+var webRoutes = regexp.MustCompile(`\bpath=\{?["'](/[a-z-]+)`)
+
+func TestWebRoutesAreSeenAcrossLines(t *testing.T) {
+	src := "<Route path=\"/one\" element={<A />} />\n<Route\n  path=\"/two\"\n  element={<B />}\n/>\n<Route\n  element={<C />}\n  path={'/three/:id'}\n/>"
+	var got []string
+	for _, m := range webRoutes.FindAllStringSubmatch(src, -1) {
+		got = append(got, m[1])
+	}
+	if strings.Join(got, " ") != "/one /two /three" {
+		t.Fatalf("rutas vistas: %v", got)
+	}
+}
+
 func TestEveryWebRouteWithoutAppLeadsToIt(t *testing.T) {
 	app, err := os.ReadFile("../../app/src/App.tsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	routes := regexp.MustCompile(`<Route path="(/[a-z-]+)"`).FindAllStringSubmatch(string(app), -1)
+	routes := webRoutes.FindAllStringSubmatch(string(app), -1)
 	if len(routes) < 10 {
 		t.Fatalf("sólo %d rutas en App.tsx: ¿cambió cómo se escriben?", len(routes))
 	}

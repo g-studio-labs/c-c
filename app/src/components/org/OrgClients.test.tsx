@@ -81,4 +81,21 @@ describe("organization clients", () => {
     fireEvent.click(screen.getByRole("button", { name: /Invite client/ }));
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("lee@example.com has to confirm their email first. We sent them the link."));
   });
+
+  it("says what happened to a space added for an unconfirmed account", async () => {
+    api.put.mockResolvedValue({ data: { status: "awaiting-confirmation", emailSent: false } });
+    render(<OrgClients orgId="o1" />);
+    fireEvent.click(await screen.findByLabelText("Mobile — pat@example.com"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("email didn't go out")));
+  });
+
+  it("says why there is no sign-up link to hand over", async () => {
+    api.post.mockResolvedValue({ data: { status: "created", emailSent: false, linkWithheld: true } });
+    render(<OrgClients orgId="o1" />);
+    fireEvent.change(screen.getByLabelText("Client name"), { target: { value: "Lee" } });
+    fireEvent.change(screen.getByLabelText("Client email"), { target: { value: "lee@example.com" } });
+    fireEvent.click(screen.getByLabelText("Mobile — new client"));
+    fireEvent.click(screen.getByRole("button", { name: /Invite client/ }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("also in another organization")));
+  });
 });

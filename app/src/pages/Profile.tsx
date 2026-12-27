@@ -7,9 +7,10 @@ import { PasskeysSection } from "@/components/PasskeysSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, refreshSession } from "@/lib/api";
+import { api, codigoDe, refreshSession } from "@/lib/api";
 import { useT } from "@/lib/i18n";
 import { isWebBuild } from "@/lib/platform";
+import { phraseFor } from "@/lib/server-errors";
 import { useAuthStore } from "@/store/auth.store";
 import type { APIResponse } from "@/types/auth";
 
@@ -60,9 +61,8 @@ export default function Profile() {
         toast.success(t("nav:profile.saved"));
       }
     } catch (e) {
-      toast.error(t("nav:profile.errSave"), {
-        description: e instanceof Error ? e.message : String(e),
-      });
+      const code = codigoDe(e) || (e instanceof Error ? e.message : String(e));
+      toast.error(t("nav:profile.errSave"), { description: phraseFor(code, code) });
     } finally {
       setGuardando(false);
     }

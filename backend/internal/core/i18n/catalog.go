@@ -291,6 +291,18 @@ var catalogo = map[string]map[Locale]string{
 		EN: "Hi {{name}},",
 		ES: "Hola, {{name}}:",
 	},
+	"email.greeting.plain": {
+		EN: "Hi,",
+		ES: "Hola:",
+	},
+	"email.someone": {
+		EN: "Someone",
+		ES: "Alguien",
+	},
+	"email.anOrg": {
+		EN: "an organization",
+		ES: "una organización",
+	},
 	"email.welcome.body": {
 		EN: "{{inviter}} created an account for you in {{org}}. Choose your username and password to get started.",
 		ES: "{{inviter}} te creó una cuenta en {{org}}. Elige tu usuario y tu contraseña para empezar.",
@@ -328,8 +340,8 @@ var catalogo = map[string]map[Locale]string{
 		ES: "Confirma tu correo en cac",
 	},
 	"email.confirm.body": {
-		EN: "Confirm that this address belongs to the cac account {{username}}. Sign in to that account first, then open the link. If it isn't yours, ignore this email.",
-		ES: "Confirma que este correo es de la cuenta {{username}} de cac. Entra primero en esa cuenta y abre el enlace. Si no es tuya, ignora este correo.",
+		EN: "You asked to use this address on your cac account. Sign in to that account first, then open the link. If you didn't ask, ignore this email.",
+		ES: "Pediste usar este correo en tu cuenta de cac. Entra primero en esa cuenta y abre el enlace. Si no lo pediste, ignora este correo.",
 	},
 	"email.confirm.button": {
 		EN: "Confirm my email",
@@ -339,13 +351,33 @@ var catalogo = map[string]map[Locale]string{
 		EN: "The link is valid for 7 days and works once.",
 		ES: "El enlace vale 7 días y funciona una sola vez.",
 	},
+	"email.confirmInvite.subject": {
+		EN: "{{inviter}} invited you to {{org}}: confirm your email",
+		ES: "{{inviter}} te invitó a {{org}}: confirma tu correo",
+	},
+	"email.confirmInvite.body": {
+		EN: "{{inviter}} invited you to join {{org}} on cac. You'll see the invitation once you confirm this address on your cac account. Sign in first, then open the link.",
+		ES: "{{inviter}} te invitó a unirte a {{org}} en cac. Verás la invitación cuando confirmes este correo en tu cuenta de cac. Entra primero en tu cuenta y abre el enlace.",
+	},
+	"email.confirmClient.body": {
+		EN: "{{inviter}} gave you access as a client of {{org}} on cac. You'll see it once you confirm this address on your cac account. Sign in first, then open the link.",
+		ES: "{{inviter}} te dio acceso como cliente de {{org}} en cac. Lo verás cuando confirmes este correo en tu cuenta de cac. Entra primero en tu cuenta y abre el enlace.",
+	},
+	"email.taken.subject": {
+		EN: "Someone tried to use your email on cac",
+		ES: "Alguien quiso usar tu correo en cac",
+	},
+	"email.taken.body": {
+		EN: "Someone asked to use this address on another cac account, but it already belongs to yours. Nothing changed. If it wasn't you, ignore this email.",
+		ES: "Alguien pidió usar este correo en otra cuenta de cac, pero ya es de la tuya. No cambió nada. Si no fuiste tú, ignora este mensaje.",
+	},
 	"email.reset.subject": {
 		EN: "Reset your cac password",
 		ES: "Restablece tu contraseña de cac",
 	},
 	"email.reset.body": {
-		EN: "Someone asked to reset the password of {{username}}. If it was you, choose a new one.",
-		ES: "Alguien pidió restablecer la contraseña de {{username}}. Si fuiste tú, elige una nueva.",
+		EN: "Someone asked to reset the password of your cac account. If it was you, choose a new one.",
+		ES: "Alguien pidió restablecer la contraseña de tu cuenta de cac. Si fuiste tú, elige una nueva.",
 	},
 	"email.reset.button": {
 		EN: "Choose a new password",

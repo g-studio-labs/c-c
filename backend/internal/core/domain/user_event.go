@@ -50,12 +50,16 @@ const (
 	UserEventCerebroSpecApproved = "cerebro:spec-approved"
 )
 
+// UserEventAgentsRemoved: resetting the password revoked a token whose agent
+// was on tasks or spaces; the data says which. Only in the journal.
+const UserEventAgentsRemoved = "agent:removed"
+
 // JournalEventTypes: every type the journal writes. The listen skill's table
 // names exactly these (TestTheListenSkillNamesWhatTheJournalWrites).
 var JournalEventTypes = []string{
 	UserEventNotification, UserEventBasecamp, RequestAnsweredEvent, UserEventAgentAssigned,
 	UserEventAgentMessage, UserEventCerebroChanged, UserEventCerebroSpecApproved,
-	UserEventBriefReady, UserEventGap, UserEventSkipped,
+	UserEventBriefReady, UserEventAgentsRemoved, UserEventGap, UserEventSkipped,
 }
 
 // Retención del diario.

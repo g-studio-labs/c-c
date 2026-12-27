@@ -33,7 +33,7 @@ var clientRoutes = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/passkeys(/(options|proof-options))?$`)},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/auth/passkeys/[^/]+$`)},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/passkeys/[^/]+/remove$`)},
-	{http.MethodGet, regexp.MustCompile(`^/api/v1/auth/me$`)},
+	{http.MethodGet, regexp.MustCompile(`^/api/v1/auth/(me|awaiting)$`)},
 	{http.MethodPatch, regexp.MustCompile(`^/api/v1/auth/(me|locale)$`)},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/change-password$`)},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/auth/confirm-email$`)},

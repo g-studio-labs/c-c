@@ -62,6 +62,8 @@ export default function OrgCreateAccount({
         else toast.warning(invited, { description: t("common:account.invitedNoEmail") });
       } else if (out.emailSent) {
         toast.success(t("common:account.created", { email: email.trim() }));
+      } else if (out.linkWithheld) {
+        toast.error(t("common:account.linkWithheld", { email: email.trim() }));
       } else if (out.link) {
         setManual({ name: name.trim(), link: out.link });
       }

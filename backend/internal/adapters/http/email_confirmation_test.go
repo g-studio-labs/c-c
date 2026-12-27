@@ -3,6 +3,7 @@ package http_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -17,11 +18,33 @@ import (
 type outbox struct {
 	mu   sync.Mutex
 	sent []domain.Email
+	down bool
+}
+
+func (o *outbox) setDown(v bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.down = v
+}
+
+// last: el último correo a esa dirección.
+func (o *outbox) last(to string) domain.Email {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for i := len(o.sent) - 1; i >= 0; i-- {
+		if o.sent[i].To == to {
+			return o.sent[i]
+		}
+	}
+	return domain.Email{}
 }
 
 func (o *outbox) Send(_ context.Context, e domain.Email) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.down {
+		return errors.New("mail is down")
+	}
 	o.sent = append(o.sent, e)
 	return nil
 }

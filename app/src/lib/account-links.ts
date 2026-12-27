@@ -17,6 +17,11 @@ export interface AccountLinkInfo {
   name: string;
   email: string;
   orgName?: string;
+  /** Sólo al restablecer: lo que se va a cerrar. */
+  tokens?: { name: string; agentName?: string; scopes?: string }[];
+  passkeys?: number;
+  agentTasks?: number;
+  agentSpaces?: number;
 }
 
 /** Lo que puede elegir alguien como usuario. El servidor lo vuelve a mirar. */

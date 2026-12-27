@@ -270,6 +270,14 @@ func (h *authHandler) UpdateMe(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Lang = r.Header.Get("Accept-Language")
 	if err := h.authService.UpdateProfile(claims.UserID, req); err != nil {
+		if errors.Is(err, service.ErrMailFailed) {
+			SendErrorResponse(w, http.StatusServiceUnavailable, "The confirmation email could not be sent", "email-not-sent")
+			return
+		}
+		if errors.Is(err, repository.ErrTooManyAddresses) {
+			SendErrorResponse(w, http.StatusTooManyRequests, "Too many different addresses today", "too-many-addresses")
+			return
+		}
 		if errors.Is(err, service.ErrMailOff) {
 			SendErrorResponse(w, http.StatusServiceUnavailable, "Email is not configured", "email-off")
 			return

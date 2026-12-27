@@ -66,6 +66,7 @@ export default function OrgClients({ orgId }: { orgId: string }) {
         if (out.emailSent) toast.success(t("common:client.confirmSent", { email: email.trim() }));
         else toast.error(t("common:client.confirmNotSent", { email: email.trim() }));
       }
+      else if ("linkWithheld" in out && out.linkWithheld) toast.error(t("common:account.linkWithheld", { email: email.trim() }));
       else if ("emailSent" in out && out.emailSent) toast.success(t("common:account.created", { email: email.trim() }));
       else if ("link" in out && out.link) setLink(out.link);
       setName("");
@@ -100,7 +101,16 @@ export default function OrgClients({ orgId }: { orgId: string }) {
     // Quitar el último espacio es quitar al cliente: pregunta antes.
     if (next.length === 0) return remove(c);
     try {
-      await api.put(`${path}/${c.userId}`, { spaceIds: next });
+      const res = await api.put<APIResponse<CreateAccountResponse | { status: "awaiting-confirmation"; emailSent: boolean; link?: string; linkWithheld?: boolean } | null>>(
+        `${path}/${c.userId}`,
+        { spaceIds: next },
+      );
+      const out = res?.data;
+      if (out) {
+        if (out.emailSent) toast.success(t("common:client.confirmSent", { email: c.email }));
+        else if (out.link) setLink(out.link);
+        else toast.error(t("common:client.confirmNotSent", { email: c.email }));
+      }
       load();
     } catch (e) {
       fail(e);

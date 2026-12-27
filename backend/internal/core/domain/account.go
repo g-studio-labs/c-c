@@ -62,6 +62,16 @@ type CreateAccountResponse struct {
 	// rechazó), Link trae el enlace para que el admin se lo pase a mano.
 	EmailSent bool   `json:"emailSent"`
 	Link      string `json:"link,omitempty"`
+	// LinkWithheld: el correo no salió y el enlace no se entrega a mano,
+	// porque la cuenta también es de otra organización.
+	LinkWithheld bool `json:"linkWithheld,omitempty"`
+}
+
+// AwaitingAccess: si a la cuenta le falta confirmar su correo para recibir algo.
+type AwaitingAccess struct {
+	Waiting  bool   `json:"waiting"`
+	Email    string `json:"email,omitempty"`
+	CanEmail bool   `json:"canEmail"`
 }
 
 // AccountLinkRequest: el token del enlace, que la web lee de su `#`.
@@ -80,6 +90,31 @@ type AccountLinkInfo struct {
 	Name    string `json:"name"`
 	Email   string `json:"email"`
 	OrgName string `json:"orgName,omitempty"`
+	// Tokens y Passkeys: lo que restablecer la contraseña va a cerrar, para
+	// decirlo antes. Sólo en los enlaces de restablecer.
+	Tokens   []ResetToken `json:"tokens,omitempty"`
+	Passkeys int          `json:"passkeys,omitempty"`
+	// AgentTasks y AgentSpaces: en cuántas tareas y espacios están puestos los
+	// agentes de esos tokens.
+	AgentTasks  int `json:"agentTasks,omitempty"`
+	AgentSpaces int `json:"agentSpaces,omitempty"`
+}
+
+// RemovedAgent: dónde estaba puesto el agente de un token revocado, para poder
+// volver a ponerlo. Es el `data` de UserEventAgentsRemoved.
+type RemovedAgent struct {
+	Name      string   `json:"name"`
+	AgentName string   `json:"agentName,omitempty"`
+	TaskIDs   []string `json:"taskIds,omitempty"`
+	SpaceIDs  []string `json:"spaceIds,omitempty"`
+}
+
+// ResetToken: un token personal que se va a revocar, con lo que hace falta
+// para crear otro igual.
+type ResetToken struct {
+	Name      string `json:"name"`
+	AgentName string `json:"agentName,omitempty"`
+	Scopes    string `json:"scopes,omitempty"`
 }
 
 type CompleteWelcomeRequest struct {

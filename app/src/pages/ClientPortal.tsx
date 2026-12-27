@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AwaitingNotice from "@/components/AwaitingNotice";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowLeft, LogOut, Search } from "lucide-react";
 import { Toaster, toast } from "sonner";
@@ -106,6 +107,7 @@ export default function ClientPortal() {
           <LogOut className="mr-1 size-4" /> {t("common:client.signOut")}
         </Button>
       </header>
+      <AwaitingNotice />
 
       <div className="min-h-0 flex-1 overflow-auto p-4">
         <div className="mx-auto w-full max-w-3xl space-y-4">
