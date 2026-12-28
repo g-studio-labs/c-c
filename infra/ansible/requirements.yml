@@ -6,12 +6,27 @@
 # 2.24 quitan, y llenaban la salida de avisos de deprecación. Al subir una de
 # versión mayor, mirar en su changelog los breaking_changes de los módulos de
 # aquí (cada línea dice cuáles).
+# Straight from GitHub, not from Ansible Galaxy: with Galaxy down (27 and 28 Dec 2026)
+# neither CI nor a new server could install them. Each one is pinned to the commit
+# of its release tag, because a tag can be moved.
 collections:
-  - name: community.docker      # docker_swarm, docker_network, docker_secret
-    version: "5.4.0"
-  - name: community.general     # cloudflare_dns, ufw, modprobe
-    version: "13.5.0"
-  - name: ansible.posix         # sysctl, authorized_key
-    version: "2.2.2"
-  - name: kubernetes.core       # helm, helm_repository (sólo necesita el binario en el servidor)
-    version: "6.6.0"
+  # 5.4.0: docker_swarm, docker_network, docker_secret
+  - name: https://github.com/ansible-collections/community.docker.git
+    type: git
+    version: 6be1a09bebd60cb5d07e4f4753b2f393e44fe0e2
+  # 1.1.5: needed by docker and general; listed so it is not looked up in Galaxy
+  - name: https://github.com/ansible-collections/community.library_inventory_filtering.git
+    type: git
+    version: 5f70dd8678885157cb186e8b64382a30cab3e12f
+  # 13.5.0: cloudflare_dns, ufw, modprobe
+  - name: https://github.com/ansible-collections/community.general.git
+    type: git
+    version: bbe4fa1a88a60db1000e18982849b4c54fa84fe0
+  # 2.2.2: sysctl, authorized_key
+  - name: https://github.com/ansible-collections/ansible.posix.git
+    type: git
+    version: e98d9a0756458be1ac710988498000973889075c
+  # 6.6.0: helm, helm_repository (sólo necesita el binario en el servidor)
+  - name: https://github.com/ansible-collections/kubernetes.core.git
+    type: git
+    version: e91b3171ea9bb55f2fc0c3fc7ab06fb571f05ddc
