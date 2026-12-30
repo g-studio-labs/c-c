@@ -189,6 +189,7 @@ func (h *ingestHandler) CreateReport(w http.ResponseWriter, r *http.Request) {
 		Category:      r.FormValue("category"),
 		Priority:      r.FormValue("priority"),
 		Area:          r.FormValue("area"),
+		Tags:          r.Form["tags"],
 		TelemetryJSON: r.FormValue("telemetry"),
 		SnapshotJSON:  r.FormValue("snapshot"),
 		ContextJSON:   r.FormValue("context"),

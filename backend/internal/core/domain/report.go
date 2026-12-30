@@ -224,11 +224,37 @@ func (p ReportPriority) IsValid() bool { return NormalizePriority(string(p)) == 
 const maxAreaLen = 60
 
 func NormalizeArea(s string) string {
+	return cutRunes(s, maxAreaLen)
+}
+
+// cutRunes trims and cuts by characters, as varchar(n) counts them. Cutting by
+// bytes could split an accented letter, and Postgres refuses the whole row.
+func cutRunes(s string, n int) string {
 	s = strings.TrimSpace(s)
-	if len(s) > maxAreaLen {
-		return strings.TrimSpace(s[:maxAreaLen])
+	if r := []rune(s); len(r) > n {
+		return strings.TrimSpace(string(r[:n]))
 	}
 	return s
+}
+
+const (
+	maxTenantTags = 10
+	maxTagLen     = 60 // task_tags.name
+)
+
+// NormalizeTenantTags drops blanks and repeats, whatever their case, and cuts
+// the rest: like the other labels, they never cost a report.
+func NormalizeTenantTags(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, tag := range in {
+		tag = cutRunes(tag, maxTagLen)
+		if key := strings.ToLower(tag); tag != "" && !seen[key] && len(out) < maxTenantTags {
+			seen[key] = true
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 // ReportTaxonomy is what GET /reports/taxonomy answers: the closed sets a
@@ -426,11 +452,12 @@ type IngestReportInput struct {
 	Viewport      string
 	ReporterName  string
 	ReporterEmail string
-	ReporterID    string // host app's own user id (from reporter() callback)
-	Origin        string // "" / "user" | "system" (system reports dedup by title)
-	Category      string // normalized; unknown or empty becomes "other"
-	Priority      string // normalized; unknown or empty becomes "medium"
-	Area          string // free text, trimmed to 60 chars
+	ReporterID    string   // host app's own user id (from reporter() callback)
+	Origin        string   // "" / "user" | "system" (system reports dedup by title)
+	Category      string   // normalized; unknown or empty becomes "other"
+	Priority      string   // normalized; unknown or empty becomes "medium"
+	Area          string   // free text, trimmed to 60 chars
+	Tags          []string // normalized; see NormalizeTenantTags
 	// Raw JSON strings from the widget (decision 4/7). Combined, server-redacted
 	// and AES-GCM encrypted into reports.telemetry.
 	TelemetryJSON string
@@ -518,35 +545,40 @@ type ReportListQuery struct {
 	// lets a tenant build a "my reports" view without cac keeping a per-user
 	// index: the caller already has the id from its own session.
 	ReporterID string
-	From       *time.Time
-	To         *time.Time
-	Limit      int
-	Offset     int
+	// Area and Tag match exactly what the tenant sent.
+	Area   string
+	Tag    string
+	From   *time.Time
+	To     *time.Time
+	Limit  int
+	Offset int
 }
 
 type ReportListItem struct {
-	ID             string         `json:"id"`
-	ProjectID      string         `json:"projectId"`
-	ProjectSlug    string         `json:"projectSlug"`
-	ProjectName    string         `json:"projectName"`
-	Seq            int            `json:"seq"`
-	Folio          string         `json:"folio" gorm:"-"`
-	Title          string         `json:"title"`
-	Status         ReportStatus   `json:"status"`
-	Category       ReportCategory `json:"category"`
-	Priority       ReportPriority `json:"priority"`
-	Area           string         `json:"area"`
-	Origin         string         `json:"origin"`
-	ReporterName   string         `json:"reporterName"`
-	ReporterEmail  string         `json:"reporterEmail"`
-	ReporterID     string         `json:"reporterId"`
-	AssigneeUserID *string        `json:"assigneeUserId,omitempty"`
-	AssigneeName   string         `json:"assigneeName,omitempty"`
-	ImageCount     int            `json:"imageCount"` // gallery only (comment_id IS NULL)
-	CommentCount   int            `json:"commentCount"`
-	CreatedAt      time.Time      `json:"createdAt"`
-	UpdatedAt      time.Time      `json:"updatedAt"`
-	ResolvedAt     *time.Time     `json:"resolvedAt,omitempty"`
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"projectId"`
+	ProjectSlug string         `json:"projectSlug"`
+	ProjectName string         `json:"projectName"`
+	Seq         int            `json:"seq"`
+	Folio       string         `json:"folio" gorm:"-"`
+	Title       string         `json:"title"`
+	Status      ReportStatus   `json:"status"`
+	Category    ReportCategory `json:"category"`
+	Priority    ReportPriority `json:"priority"`
+	Area        string         `json:"area"`
+	// The labels this tenant sent, never the ones the team put on the card.
+	TenantTags     []string   `json:"tags,omitempty" gorm:"serializer:json"`
+	Origin         string     `json:"origin"`
+	ReporterName   string     `json:"reporterName"`
+	ReporterEmail  string     `json:"reporterEmail"`
+	ReporterID     string     `json:"reporterId"`
+	AssigneeUserID *string    `json:"assigneeUserId,omitempty"`
+	AssigneeName   string     `json:"assigneeName,omitempty"`
+	ImageCount     int        `json:"imageCount"` // gallery only (comment_id IS NULL)
+	CommentCount   int        `json:"commentCount"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+	ResolvedAt     *time.Time `json:"resolvedAt,omitempty"`
 }
 
 type ReportListResult struct {
@@ -679,25 +711,27 @@ type ReportImageResponse struct {
 }
 
 type ReportDetailResponse struct {
-	ID             string         `json:"id"`
-	ProjectID      string         `json:"projectId"`
-	ProjectSlug    string         `json:"projectSlug"`
-	Seq            int            `json:"seq"`
-	Folio          string         `json:"folio"`
-	Title          string         `json:"title"`
-	Description    string         `json:"description"`
-	Status         ReportStatus   `json:"status"`
-	Category       ReportCategory `json:"category"`
-	Priority       ReportPriority `json:"priority"`
-	Area           string         `json:"area"`
-	Origin         string         `json:"origin"`
-	URL            string         `json:"url"`
-	UserAgent      string         `json:"userAgent"`
-	Viewport       string         `json:"viewport"`
-	ReporterName   string         `json:"reporterName"`
-	ReporterEmail  string         `json:"reporterEmail"`
-	ReporterID     string         `json:"reporterId"`
-	AssigneeUserID *string        `json:"assigneeUserId,omitempty"`
+	ID          string         `json:"id"`
+	ProjectID   string         `json:"projectId"`
+	ProjectSlug string         `json:"projectSlug"`
+	Seq         int            `json:"seq"`
+	Folio       string         `json:"folio"`
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Status      ReportStatus   `json:"status"`
+	Category    ReportCategory `json:"category"`
+	Priority    ReportPriority `json:"priority"`
+	Area        string         `json:"area"`
+	// The labels this tenant sent, never the ones the team put on the card.
+	TenantTags     []string `json:"tags,omitempty"`
+	Origin         string   `json:"origin"`
+	URL            string   `json:"url"`
+	UserAgent      string   `json:"userAgent"`
+	Viewport       string   `json:"viewport"`
+	ReporterName   string   `json:"reporterName"`
+	ReporterEmail  string   `json:"reporterEmail"`
+	ReporterID     string   `json:"reporterId"`
+	AssigneeUserID *string  `json:"assigneeUserId,omitempty"`
 	// AssigneeName is here because the list already carries it and the detail
 	// did not: a client showing a report had the id and no way to render a name
 	// without fetching every user.
