@@ -248,6 +248,7 @@ func (s *ReportService) Ingest(ctx context.Context, project *domain.ReportProjec
 		Category:      domain.NormalizeCategory(in.Category),
 		Priority:      domain.ItemPriority(domain.NormalizePriority(in.Priority)),
 		Area:          domain.NormalizeArea(in.Area),
+		TenantTags:    domain.NormalizeTenantTags(in.Tags),
 		Origin:        origin,
 		URL:           in.URL,
 		UserAgent:     in.UserAgent,
@@ -273,6 +274,9 @@ func (s *ReportService) Ingest(ctx context.Context, project *domain.ReportProjec
 
 	if err := s.repo.CreateWithSeq(report); err != nil {
 		return nil, err
+	}
+	if err := s.repo.LinkTenantTags(report); err != nil {
+		lg.Warn("report " + report.ID + " filed without its tags on the board: " + err.Error())
 	}
 
 	uploaded := 0
@@ -683,6 +687,7 @@ func (s *ReportService) Detail(reportID string, includeWithdrawn bool) (*domain.
 		Category:       report.Category,
 		Priority:       domain.ReportPriority(report.Priority.ReportWire()),
 		Area:           report.Area,
+		TenantTags:     report.TenantTags,
 		Origin:         report.Origin,
 		URL:            report.URL,
 		UserAgent:      report.UserAgent,

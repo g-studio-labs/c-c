@@ -154,6 +154,8 @@ func (h *reportAdminHandler) List(w http.ResponseWriter, r *http.Request) {
 		ProjectID:  qs.Get("projectId"),
 		AssigneeID: qs.Get("assigneeUserId"),
 		ReporterID: qs.Get("reporterId"),
+		Area:       domain.NormalizeArea(qs.Get("area")),
+		Tag:        strings.TrimSpace(qs.Get("tag")),
 		Limit:      50,
 	}
 	if s := qs.Get("status"); s != "" {
