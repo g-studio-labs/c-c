@@ -1,0 +1,3455 @@
+{
+ "nodes": [
+  {
+   "id": "s0",
+   "type": "group",
+   "x": 0,
+   "y": 0,
+   "width": 1760,
+   "height": 1300,
+   "color": "1",
+   "label": "1. Descubrimiento"
+  },
+  {
+   "id": "c0",
+   "type": "text",
+   "x": 50,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de devolución 1\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c1",
+   "type": "text",
+   "x": 400,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de medición 2\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c2",
+   "type": "text",
+   "x": 750,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de atención 3\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c3",
+   "type": "text",
+   "x": 1100,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de diseño 4\nLa pantalla muestra el último cambio y quién lo hizo.",
+   "color": "1"
+  },
+  {
+   "id": "c4",
+   "type": "text",
+   "x": 1450,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 5\nUna excepción necesita comentario y evidencia.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c5",
+   "type": "text",
+   "x": 50,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de catálogo 6\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c6",
+   "type": "text",
+   "x": 400,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de inventario 7\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c7",
+   "type": "text",
+   "x": 750,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de medición 8\nEl equipo confirma que los datos están completos antes de continuar.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c8",
+   "type": "text",
+   "x": 1100,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de conciliación 9\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c9",
+   "type": "text",
+   "x": 1450,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de inventario 10\nAquí se decide quién aprueba y en qué orden.\nSeñal de alerta: más de tres intentos en el mismo día.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c10",
+   "type": "text",
+   "x": 50,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de envío 11\nSi falta información, se regresa a la persona que la capturó.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c11",
+   "type": "text",
+   "x": 400,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de atención 12\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c12",
+   "type": "text",
+   "x": 750,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de diseño 13\nLa pantalla muestra el último cambio y quién lo hizo.\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar.",
+   "color": "5"
+  },
+  {
+   "id": "c13",
+   "type": "text",
+   "x": 1100,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de migración 14\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c14",
+   "type": "text",
+   "x": 1450,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de diseño 15\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c15",
+   "type": "text",
+   "x": 50,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de medición 16\nUna excepción necesita comentario y evidencia.\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c16",
+   "type": "text",
+   "x": 400,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de suscripción 17\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c17",
+   "type": "text",
+   "x": 750,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de catálogo 18\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c18",
+   "type": "text",
+   "x": 1100,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de facturación 19\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSeñal de alerta: más de tres intentos en el mismo día.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c19",
+   "type": "text",
+   "x": 1450,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de devolución 20\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c20",
+   "type": "text",
+   "x": 50,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 21\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c21",
+   "type": "text",
+   "x": 400,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de envío 22\nAquí se decide quién aprueba y en qué orden.\nLa pantalla muestra el último cambio y quién lo hizo.",
+   "color": "4"
+  },
+  {
+   "id": "c22",
+   "type": "text",
+   "x": 750,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de inventario 23\nSi falta información, se regresa a la persona que la capturó.\nUna excepción necesita comentario y evidencia.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c23",
+   "type": "text",
+   "x": 1100,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de diseño 24\nLos números se comparan contra la semana anterior.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c24",
+   "type": "text",
+   "x": 1450,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de devolución 25\nSeñal de alerta: más de tres intentos en el mismo día.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "s1",
+   "type": "group",
+   "x": 1920,
+   "y": 0,
+   "width": 1760,
+   "height": 1300,
+   "color": "2",
+   "label": "2. Diseño"
+  },
+  {
+   "id": "c25",
+   "type": "text",
+   "x": 1970,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de facturación 26\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c26",
+   "type": "text",
+   "x": 2320,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de suscripción 27\nSi falta información, se regresa a la persona que la capturó.\nEl equipo confirma que los datos están completos antes de continuar.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c27",
+   "type": "text",
+   "x": 2670,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de migración 28\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c28",
+   "type": "text",
+   "x": 3020,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de migración 29\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c29",
+   "type": "text",
+   "x": 3370,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de suscripción 30\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c30",
+   "type": "text",
+   "x": 1970,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de facturación 31\nEl equipo confirma que los datos están completos antes de continuar.\nSi falta información, se regresa a la persona que la capturó.",
+   "color": "3"
+  },
+  {
+   "id": "c31",
+   "type": "text",
+   "x": 2320,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de envío 32\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c32",
+   "type": "text",
+   "x": 2670,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de suscripción 33\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c33",
+   "type": "text",
+   "x": 3020,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de suscripción 34\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c34",
+   "type": "text",
+   "x": 3370,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de conciliación 35\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c35",
+   "type": "text",
+   "x": 1970,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de devolución 36\nUna excepción necesita comentario y evidencia.\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c36",
+   "type": "text",
+   "x": 2320,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 37\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c37",
+   "type": "text",
+   "x": 2670,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de catálogo 38\nLa pantalla muestra el último cambio y quién lo hizo.\nEl equipo confirma que los datos están completos antes de continuar.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c38",
+   "type": "text",
+   "x": 3020,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de diseño 39\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c39",
+   "type": "text",
+   "x": 3370,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de recepción 40\nAquí se decide quién aprueba y en qué orden.",
+   "color": "4"
+  },
+  {
+   "id": "c40",
+   "type": "text",
+   "x": 1970,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de atención 41\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c41",
+   "type": "text",
+   "x": 2320,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de migración 42\nEl equipo confirma que los datos están completos antes de continuar.\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c42",
+   "type": "text",
+   "x": 2670,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de atención 43\nUna excepción necesita comentario y evidencia.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c43",
+   "type": "text",
+   "x": 3020,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de conciliación 44\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c44",
+   "type": "text",
+   "x": 3370,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de medición 45\nEl equipo confirma que los datos están completos antes de continuar.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c45",
+   "type": "text",
+   "x": 1970,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de facturación 46\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c46",
+   "type": "text",
+   "x": 2320,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de envío 47\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c47",
+   "type": "text",
+   "x": 2670,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de diseño 48\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c48",
+   "type": "text",
+   "x": 3020,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 49\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nEl equipo confirma que los datos están completos antes de continuar.",
+   "color": "3"
+  },
+  {
+   "id": "c49",
+   "type": "text",
+   "x": 3370,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de diseño 50\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "s2",
+   "type": "group",
+   "x": 3840,
+   "y": 0,
+   "width": 1760,
+   "height": 1300,
+   "color": "3",
+   "label": "3. Operación"
+  },
+  {
+   "id": "c50",
+   "type": "text",
+   "x": 3890,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de catálogo 51\nUna excepción necesita comentario y evidencia.\nSi falta información, se regresa a la persona que la capturó.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c51",
+   "type": "text",
+   "x": 4240,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de recepción 52\nLos números se comparan contra la semana anterior.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c52",
+   "type": "text",
+   "x": 4590,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 53\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c53",
+   "type": "text",
+   "x": 4940,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de suscripción 54\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c54",
+   "type": "text",
+   "x": 5290,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de facturación 55\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c55",
+   "type": "text",
+   "x": 3890,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de migración 56\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c56",
+   "type": "text",
+   "x": 4240,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de migración 57\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c57",
+   "type": "text",
+   "x": 4590,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de catálogo 58\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día.",
+   "color": "5"
+  },
+  {
+   "id": "c58",
+   "type": "text",
+   "x": 4940,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de inventario 59\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c59",
+   "type": "text",
+   "x": 5290,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de migración 60\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c60",
+   "type": "text",
+   "x": 3890,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de devolución 61\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c61",
+   "type": "text",
+   "x": 4240,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de medición 62\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c62",
+   "type": "text",
+   "x": 4590,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de catálogo 63\nLa pantalla muestra el último cambio y quién lo hizo.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c63",
+   "type": "text",
+   "x": 4940,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de atención 64\nLos números se comparan contra la semana anterior.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c64",
+   "type": "text",
+   "x": 5290,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 65\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c65",
+   "type": "text",
+   "x": 3890,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de suscripción 66\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c66",
+   "type": "text",
+   "x": 4240,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de diseño 67\nSeñal de alerta: más de tres intentos en el mismo día.\nUna excepción necesita comentario y evidencia.",
+   "color": "6"
+  },
+  {
+   "id": "c67",
+   "type": "text",
+   "x": 4590,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de devolución 68\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c68",
+   "type": "text",
+   "x": 4940,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 69\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c69",
+   "type": "text",
+   "x": 5290,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de catálogo 70\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c70",
+   "type": "text",
+   "x": 3890,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de diseño 71\nEl equipo confirma que los datos están completos antes de continuar.\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c71",
+   "type": "text",
+   "x": 4240,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de devolución 72\nSi falta información, se regresa a la persona que la capturó.\nUna excepción necesita comentario y evidencia.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c72",
+   "type": "text",
+   "x": 4590,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de facturación 73\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c73",
+   "type": "text",
+   "x": 4940,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de envío 74\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c74",
+   "type": "text",
+   "x": 5290,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de migración 75\nSeñal de alerta: más de tres intentos en el mismo día.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "s3",
+   "type": "group",
+   "x": 5760,
+   "y": 0,
+   "width": 1760,
+   "height": 1300,
+   "color": "4",
+   "label": "4. Facturación"
+  },
+  {
+   "id": "c75",
+   "type": "text",
+   "x": 5810,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de migración 76\nAquí se decide quién aprueba y en qué orden.",
+   "color": "2"
+  },
+  {
+   "id": "c76",
+   "type": "text",
+   "x": 6160,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de envío 77\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c77",
+   "type": "text",
+   "x": 6510,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de diseño 78\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c78",
+   "type": "text",
+   "x": 6860,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de diseño 79\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c79",
+   "type": "text",
+   "x": 7210,
+   "y": 90,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de atención 80\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c80",
+   "type": "text",
+   "x": 5810,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de migración 81\nSi falta información, se regresa a la persona que la capturó.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c81",
+   "type": "text",
+   "x": 6160,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de envío 82\nLa pantalla muestra el último cambio y quién lo hizo.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c82",
+   "type": "text",
+   "x": 6510,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de catálogo 83\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c83",
+   "type": "text",
+   "x": 6860,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de catálogo 84\nLa pantalla muestra el último cambio y quién lo hizo.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c84",
+   "type": "text",
+   "x": 7210,
+   "y": 336,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de diseño 85\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSeñal de alerta: más de tres intentos en el mismo día.",
+   "color": "4"
+  },
+  {
+   "id": "c85",
+   "type": "text",
+   "x": 5810,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de envío 86\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c86",
+   "type": "text",
+   "x": 6160,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de suscripción 87\nUna excepción necesita comentario y evidencia.\nSeñal de alerta: más de tres intentos en el mismo día.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c87",
+   "type": "text",
+   "x": 6510,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de envío 88\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c88",
+   "type": "text",
+   "x": 6860,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 89\nAquí se decide quién aprueba y en qué orden.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c89",
+   "type": "text",
+   "x": 7210,
+   "y": 582,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de inventario 90\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c90",
+   "type": "text",
+   "x": 5810,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de envío 91\nSi falta información, se regresa a la persona que la capturó.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c91",
+   "type": "text",
+   "x": 6160,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de inventario 92\nSeñal de alerta: más de tres intentos en el mismo día.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c92",
+   "type": "text",
+   "x": 6510,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 93\nEl equipo confirma que los datos están completos antes de continuar.\nSi falta información, se regresa a la persona que la capturó.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c93",
+   "type": "text",
+   "x": 6860,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de recepción 94\nSi falta información, se regresa a la persona que la capturó.",
+   "color": "5"
+  },
+  {
+   "id": "c94",
+   "type": "text",
+   "x": 7210,
+   "y": 828,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de suscripción 95\nEl equipo confirma que los datos están completos antes de continuar.\nUna excepción necesita comentario y evidencia.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c95",
+   "type": "text",
+   "x": 5810,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de suscripción 96\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c96",
+   "type": "text",
+   "x": 6160,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de recepción 97\nSeñal de alerta: más de tres intentos en el mismo día.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c97",
+   "type": "text",
+   "x": 6510,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de catálogo 98\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSeñal de alerta: más de tres intentos en el mismo día.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c98",
+   "type": "text",
+   "x": 6860,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de suscripción 99\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c99",
+   "type": "text",
+   "x": 7210,
+   "y": 1074,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de facturación 100\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "s4",
+   "type": "group",
+   "x": 0,
+   "y": 1460,
+   "width": 1760,
+   "height": 1300,
+   "color": "5",
+   "label": "5. Envíos"
+  },
+  {
+   "id": "c100",
+   "type": "text",
+   "x": 50,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 101\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c101",
+   "type": "text",
+   "x": 400,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de catálogo 102\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nUna excepción necesita comentario y evidencia.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c102",
+   "type": "text",
+   "x": 750,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de envío 103\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó.\nAquí se decide quién aprueba y en qué orden.",
+   "color": "2"
+  },
+  {
+   "id": "c103",
+   "type": "text",
+   "x": 1100,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de suscripción 104\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c104",
+   "type": "text",
+   "x": 1450,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de conciliación 105\nAquí se decide quién aprueba y en qué orden.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c105",
+   "type": "text",
+   "x": 50,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de catálogo 106\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c106",
+   "type": "text",
+   "x": 400,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de atención 107\nLos números se comparan contra la semana anterior.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c107",
+   "type": "text",
+   "x": 750,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de catálogo 108\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c108",
+   "type": "text",
+   "x": 1100,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de migración 109\nEl equipo confirma que los datos están completos antes de continuar.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c109",
+   "type": "text",
+   "x": 1450,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de atención 110\nSeñal de alerta: más de tres intentos en el mismo día.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c110",
+   "type": "text",
+   "x": 50,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de inventario 111\nLos números se comparan contra la semana anterior.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c111",
+   "type": "text",
+   "x": 400,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de diseño 112\nSi falta información, se regresa a la persona que la capturó.\nEl equipo confirma que los datos están completos antes de continuar.",
+   "color": "2"
+  },
+  {
+   "id": "c112",
+   "type": "text",
+   "x": 750,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de facturación 113\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c113",
+   "type": "text",
+   "x": 1100,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de recepción 114\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c114",
+   "type": "text",
+   "x": 1450,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de recepción 115\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c115",
+   "type": "text",
+   "x": 50,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de medición 116\nUna excepción necesita comentario y evidencia.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c116",
+   "type": "text",
+   "x": 400,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de atención 117\nSeñal de alerta: más de tres intentos en el mismo día.\nLos números se comparan contra la semana anterior.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c117",
+   "type": "text",
+   "x": 750,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de facturación 118\nEl equipo confirma que los datos están completos antes de continuar.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c118",
+   "type": "text",
+   "x": 1100,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de migración 119\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c119",
+   "type": "text",
+   "x": 1450,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de facturación 120\nEl equipo confirma que los datos están completos antes de continuar.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c120",
+   "type": "text",
+   "x": 50,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de facturación 121\nSi falta información, se regresa a la persona que la capturó.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.",
+   "color": "2"
+  },
+  {
+   "id": "c121",
+   "type": "text",
+   "x": 400,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de facturación 122\nSi falta información, se regresa a la persona que la capturó.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c122",
+   "type": "text",
+   "x": 750,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de inventario 123\nUna excepción necesita comentario y evidencia.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c123",
+   "type": "text",
+   "x": 1100,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de diseño 124\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c124",
+   "type": "text",
+   "x": 1450,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de atención 125\nLa pantalla muestra el último cambio y quién lo hizo.\nEl equipo confirma que los datos están completos antes de continuar.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "s5",
+   "type": "group",
+   "x": 1920,
+   "y": 1460,
+   "width": 1760,
+   "height": 1300,
+   "color": "6",
+   "label": "6. Atención al cliente"
+  },
+  {
+   "id": "c125",
+   "type": "text",
+   "x": 1970,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de recepción 126\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c126",
+   "type": "text",
+   "x": 2320,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de catálogo 127\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c127",
+   "type": "text",
+   "x": 2670,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de catálogo 128\nSeñal de alerta: más de tres intentos en el mismo día.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c128",
+   "type": "text",
+   "x": 3020,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de medición 129\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c129",
+   "type": "text",
+   "x": 3370,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de devolución 130\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.",
+   "color": "1"
+  },
+  {
+   "id": "c130",
+   "type": "text",
+   "x": 1970,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de inventario 131\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c131",
+   "type": "text",
+   "x": 2320,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de atención 132\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c132",
+   "type": "text",
+   "x": 2670,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 133\nUna excepción necesita comentario y evidencia.\nLos números se comparan contra la semana anterior.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c133",
+   "type": "text",
+   "x": 3020,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de atención 134\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c134",
+   "type": "text",
+   "x": 3370,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de catálogo 135\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c135",
+   "type": "text",
+   "x": 1970,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de catálogo 136\nAquí se decide quién aprueba y en qué orden.\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c136",
+   "type": "text",
+   "x": 2320,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 137\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c137",
+   "type": "text",
+   "x": 2670,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de facturación 138\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLa pantalla muestra el último cambio y quién lo hizo.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c138",
+   "type": "text",
+   "x": 3020,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de inventario 139\nUna excepción necesita comentario y evidencia.",
+   "color": "5"
+  },
+  {
+   "id": "c139",
+   "type": "text",
+   "x": 3370,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de medición 140\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c140",
+   "type": "text",
+   "x": 1970,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de recepción 141\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c141",
+   "type": "text",
+   "x": 2320,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de envío 142\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c142",
+   "type": "text",
+   "x": 2670,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de suscripción 143\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c143",
+   "type": "text",
+   "x": 3020,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de devolución 144\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c144",
+   "type": "text",
+   "x": 3370,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 145\nLa pantalla muestra el último cambio y quién lo hizo.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c145",
+   "type": "text",
+   "x": 1970,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de envío 146\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c146",
+   "type": "text",
+   "x": 2320,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de conciliación 147\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c147",
+   "type": "text",
+   "x": 2670,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de recepción 148\nLa pantalla muestra el último cambio y quién lo hizo.\nSi falta información, se regresa a la persona que la capturó.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.",
+   "color": "1"
+  },
+  {
+   "id": "c148",
+   "type": "text",
+   "x": 3020,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 149\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c149",
+   "type": "text",
+   "x": 3370,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de conciliación 150\nEl equipo confirma que los datos están completos antes de continuar.\nLa pantalla muestra el último cambio y quién lo hizo.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "s6",
+   "type": "group",
+   "x": 3840,
+   "y": 1460,
+   "width": 1760,
+   "height": 1300,
+   "color": "1",
+   "label": "7. Medición"
+  },
+  {
+   "id": "c150",
+   "type": "text",
+   "x": 3890,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de recepción 151\nLa pantalla muestra el último cambio y quién lo hizo.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c151",
+   "type": "text",
+   "x": 4240,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de diseño 152\nAquí se decide quién aprueba y en qué orden.\nLos números se comparan contra la semana anterior.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c152",
+   "type": "text",
+   "x": 4590,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de diseño 153\nLos números se comparan contra la semana anterior.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c153",
+   "type": "text",
+   "x": 4940,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de suscripción 154\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c154",
+   "type": "text",
+   "x": 5290,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de migración 155\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c155",
+   "type": "text",
+   "x": 3890,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de atención 156\nUna excepción necesita comentario y evidencia.\nLos números se comparan contra la semana anterior.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c156",
+   "type": "text",
+   "x": 4240,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de atención 157\nEl equipo confirma que los datos están completos antes de continuar.",
+   "color": "6"
+  },
+  {
+   "id": "c157",
+   "type": "text",
+   "x": 4590,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de diseño 158\nLa pantalla muestra el último cambio y quién lo hizo.\nEl equipo confirma que los datos están completos antes de continuar.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c158",
+   "type": "text",
+   "x": 4940,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de inventario 159\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c159",
+   "type": "text",
+   "x": 5290,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de facturación 160\nSeñal de alerta: más de tres intentos en el mismo día.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c160",
+   "type": "text",
+   "x": 3890,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 161\nEl equipo confirma que los datos están completos antes de continuar.\nLos números se comparan contra la semana anterior.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c161",
+   "type": "text",
+   "x": 4240,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de medición 162\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c162",
+   "type": "text",
+   "x": 4590,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de recepción 163\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c163",
+   "type": "text",
+   "x": 4940,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de facturación 164\nSi falta información, se regresa a la persona que la capturó.\nLos números se comparan contra la semana anterior.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c164",
+   "type": "text",
+   "x": 5290,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de facturación 165\nSeñal de alerta: más de tres intentos en el mismo día.\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c165",
+   "type": "text",
+   "x": 3890,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de recepción 166\nLa pantalla muestra el último cambio y quién lo hizo.",
+   "color": "2"
+  },
+  {
+   "id": "c166",
+   "type": "text",
+   "x": 4240,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de migración 167\nSeñal de alerta: más de tres intentos en el mismo día.\nLa pantalla muestra el último cambio y quién lo hizo.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c167",
+   "type": "text",
+   "x": 4590,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de facturación 168\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c168",
+   "type": "text",
+   "x": 4940,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de inventario 169\nLa pantalla muestra el último cambio y quién lo hizo.\nEl equipo confirma que los datos están completos antes de continuar.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c169",
+   "type": "text",
+   "x": 5290,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de envío 170\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c170",
+   "type": "text",
+   "x": 3890,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de migración 171\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nSeñal de alerta: más de tres intentos en el mismo día.\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c171",
+   "type": "text",
+   "x": 4240,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de envío 172\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c172",
+   "type": "text",
+   "x": 4590,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de inventario 173\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c173",
+   "type": "text",
+   "x": 4940,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de facturación 174\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c174",
+   "type": "text",
+   "x": 5290,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de recepción 175\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLa pantalla muestra el último cambio y quién lo hizo.\nUna excepción necesita comentario y evidencia.",
+   "color": "4"
+  },
+  {
+   "id": "s7",
+   "type": "group",
+   "x": 5760,
+   "y": 1460,
+   "width": 1760,
+   "height": 1300,
+   "color": "2",
+   "label": "8. Cierre"
+  },
+  {
+   "id": "c175",
+   "type": "text",
+   "x": 5810,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de facturación 176\nLa pantalla muestra el último cambio y quién lo hizo.\nAquí se decide quién aprueba y en qué orden.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c176",
+   "type": "text",
+   "x": 6160,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de suscripción 177\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c177",
+   "type": "text",
+   "x": 6510,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de suscripción 178\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c178",
+   "type": "text",
+   "x": 6860,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de recepción 179\nLa pantalla muestra el último cambio y quién lo hizo.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c179",
+   "type": "text",
+   "x": 7210,
+   "y": 1550,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de facturación 180\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c180",
+   "type": "text",
+   "x": 5810,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de atención 181\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c181",
+   "type": "text",
+   "x": 6160,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de diseño 182\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nEl equipo confirma que los datos están completos antes de continuar.\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c182",
+   "type": "text",
+   "x": 6510,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de devolución 183\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c183",
+   "type": "text",
+   "x": 6860,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de suscripción 184\nEl equipo confirma que los datos están completos antes de continuar.\nSi falta información, se regresa a la persona que la capturó.",
+   "color": "1"
+  },
+  {
+   "id": "c184",
+   "type": "text",
+   "x": 7210,
+   "y": 1796,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de suscripción 185\nSeñal de alerta: más de tres intentos en el mismo día.\nLa pantalla muestra el último cambio y quién lo hizo.\nAquí se decide quién aprueba y en qué orden."
+  },
+  {
+   "id": "c185",
+   "type": "text",
+   "x": 5810,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de migración 186\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c186",
+   "type": "text",
+   "x": 6160,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de devolución 187\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c187",
+   "type": "text",
+   "x": 6510,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de devolución 188\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c188",
+   "type": "text",
+   "x": 6860,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de devolución 189\nSi falta información, se regresa a la persona que la capturó.\nSeñal de alerta: más de tres intentos en el mismo día."
+  },
+  {
+   "id": "c189",
+   "type": "text",
+   "x": 7210,
+   "y": 2042,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de migración 190\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c190",
+   "type": "text",
+   "x": 5810,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de recepción 191\nSi falta información, se regresa a la persona que la capturó.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c191",
+   "type": "text",
+   "x": 6160,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Auditoría de conciliación 192\nSi falta información, se regresa a la persona que la capturó.\nAquí se decide quién aprueba y en qué orden.\nLa pantalla muestra el último cambio y quién lo hizo."
+  },
+  {
+   "id": "c192",
+   "type": "text",
+   "x": 6510,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Revisión de recepción 193\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.",
+   "color": "1"
+  },
+  {
+   "id": "c193",
+   "type": "text",
+   "x": 6860,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Diseño de inventario 194\n¿Qué pasa si el pago llega después del cierre? Se anota aparte.\nLos números se comparan contra la semana anterior.\nSi falta información, se regresa a la persona que la capturó."
+  },
+  {
+   "id": "c194",
+   "type": "text",
+   "x": 7210,
+   "y": 2288,
+   "width": 260,
+   "height": 176,
+   "text": "# Validación de catálogo 195\nUna excepción necesita comentario y evidencia.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c195",
+   "type": "text",
+   "x": 5810,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Aprobación de devolución 196\nLos números se comparan contra la semana anterior."
+  },
+  {
+   "id": "c196",
+   "type": "text",
+   "x": 6160,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Registro de conciliación 197\nUna excepción necesita comentario y evidencia."
+  },
+  {
+   "id": "c197",
+   "type": "text",
+   "x": 6510,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Sincronización de atención 198\nLa pantalla muestra el último cambio y quién lo hizo.\nLos números se comparan contra la semana anterior.\nEl equipo confirma que los datos están completos antes de continuar."
+  },
+  {
+   "id": "c198",
+   "type": "text",
+   "x": 6860,
+   "y": 2534,
+   "width": 260,
+   "height": 176,
+   "text": "# Publicación de inventario 199\nUna excepción necesita comentario y evidencia.\nLa pantalla muestra el último cambio y quién lo hizo.\n¿Qué pasa si el pago llega después del cierre? Se anota aparte."
+  },
+  {
+   "id": "c199",
+   "type": "text",
+   "x": 50,
+   "y": -640,
+   "width": 1180,
+   "height": 540,
+   "text": "```mermaid\nflowchart LR\n  A[Llega la solicitud] --> B{¿Está completa?}\n  B -- no --> C[Pedir información]\n  C --> A\n  B -- sí --> D[Revisión técnica]\n  D --> E{¿Aprobada?}\n  E -- no --> F[Devolver con notas]\n  F --> D\n  E -- sí --> G[Programar envío]\n  G --> H[Confirmar recepción]\n  H --> I[Cerrar y medir]\n```"
+  }
+ ],
+ "edges": [
+  {
+   "id": "e0",
+   "fromNode": "c199",
+   "toNode": "c2",
+   "label": "sí",
+   "color": "4",
+   "fromEnd": "arrow",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e1",
+   "fromNode": "c100",
+   "toNode": "c192"
+  },
+  {
+   "id": "e2",
+   "fromNode": "c40",
+   "toNode": "c63",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e3",
+   "fromNode": "c104",
+   "toNode": "c16"
+  },
+  {
+   "id": "e4",
+   "fromNode": "c166",
+   "toNode": "c8",
+   "fromSide": "left",
+   "toSide": "right"
+  },
+  {
+   "id": "e5",
+   "fromNode": "c123",
+   "toNode": "c141"
+  },
+  {
+   "id": "e6",
+   "fromNode": "c139",
+   "toNode": "c83",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e7",
+   "fromNode": "c41",
+   "toNode": "c109"
+  },
+  {
+   "id": "e8",
+   "fromNode": "c26",
+   "toNode": "c18",
+   "fromSide": "left",
+   "toSide": "right"
+  },
+  {
+   "id": "e9",
+   "fromNode": "c67",
+   "toNode": "c159"
+  },
+  {
+   "id": "e10",
+   "fromNode": "c21",
+   "toNode": "c53",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e11",
+   "fromNode": "c94",
+   "toNode": "c99",
+   "label": "después"
+  },
+  {
+   "id": "e12",
+   "fromNode": "c41",
+   "toNode": "c46",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e13",
+   "fromNode": "c166",
+   "toNode": "c167"
+  },
+  {
+   "id": "e14",
+   "fromNode": "c20",
+   "toNode": "c21",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e15",
+   "fromNode": "c18",
+   "toNode": "c19"
+  },
+  {
+   "id": "e16",
+   "fromNode": "c95",
+   "toNode": "c96",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e17",
+   "fromNode": "c50",
+   "toNode": "c55",
+   "color": "6"
+  },
+  {
+   "id": "e18",
+   "fromNode": "c163",
+   "toNode": "c164",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e19",
+   "fromNode": "c18",
+   "toNode": "c23"
+  },
+  {
+   "id": "e20",
+   "fromNode": "c109",
+   "toNode": "c114",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e21",
+   "fromNode": "c140",
+   "toNode": "c145"
+  },
+  {
+   "id": "e22",
+   "fromNode": "c21",
+   "toNode": "c22",
+   "label": "después",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e23",
+   "fromNode": "c32",
+   "toNode": "c37"
+  },
+  {
+   "id": "e24",
+   "fromNode": "c118",
+   "toNode": "c119",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e25",
+   "fromNode": "c54",
+   "toNode": "c59"
+  },
+  {
+   "id": "e26",
+   "fromNode": "c126",
+   "toNode": "c131",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e27",
+   "fromNode": "c41",
+   "toNode": "c42"
+  },
+  {
+   "id": "e28",
+   "fromNode": "c178",
+   "toNode": "c183",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e29",
+   "fromNode": "c185",
+   "toNode": "c190",
+   "fromEnd": "arrow"
+  },
+  {
+   "id": "e30",
+   "fromNode": "c164",
+   "toNode": "c169",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e31",
+   "fromNode": "c136",
+   "toNode": "c141"
+  },
+  {
+   "id": "e32",
+   "fromNode": "c100",
+   "toNode": "c105",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e33",
+   "fromNode": "c191",
+   "toNode": "c196",
+   "label": "no"
+  },
+  {
+   "id": "e34",
+   "fromNode": "c176",
+   "toNode": "c177",
+   "color": "2",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e35",
+   "fromNode": "c170",
+   "toNode": "c171"
+  },
+  {
+   "id": "e36",
+   "fromNode": "c12",
+   "toNode": "c13",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e37",
+   "fromNode": "c195",
+   "toNode": "c196"
+  },
+  {
+   "id": "e38",
+   "fromNode": "c104",
+   "toNode": "c109",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e39",
+   "fromNode": "c156",
+   "toNode": "c161"
+  },
+  {
+   "id": "e40",
+   "fromNode": "c186",
+   "toNode": "c191",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e41",
+   "fromNode": "c123",
+   "toNode": "c124"
+  },
+  {
+   "id": "e42",
+   "fromNode": "c26",
+   "toNode": "c31",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e43",
+   "fromNode": "c52",
+   "toNode": "c53"
+  },
+  {
+   "id": "e44",
+   "fromNode": "c10",
+   "toNode": "c15",
+   "label": "no",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e45",
+   "fromNode": "c43",
+   "toNode": "c44"
+  },
+  {
+   "id": "e46",
+   "fromNode": "c98",
+   "toNode": "c99",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e47",
+   "fromNode": "c163",
+   "toNode": "c168"
+  },
+  {
+   "id": "e48",
+   "fromNode": "c85",
+   "toNode": "c90",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e49",
+   "fromNode": "c121",
+   "toNode": "c122"
+  },
+  {
+   "id": "e50",
+   "fromNode": "c87",
+   "toNode": "c92",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e51",
+   "fromNode": "c178",
+   "toNode": "c179",
+   "color": "4"
+  },
+  {
+   "id": "e52",
+   "fromNode": "c92",
+   "toNode": "c93",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e53",
+   "fromNode": "c137",
+   "toNode": "c138"
+  },
+  {
+   "id": "e54",
+   "fromNode": "c165",
+   "toNode": "c166",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e55",
+   "fromNode": "c6",
+   "toNode": "c11",
+   "label": "después"
+  },
+  {
+   "id": "e56",
+   "fromNode": "c8",
+   "toNode": "c13",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e57",
+   "fromNode": "c81",
+   "toNode": "c82"
+  },
+  {
+   "id": "e58",
+   "fromNode": "c63",
+   "toNode": "c64",
+   "fromEnd": "arrow",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e59",
+   "fromNode": "c16",
+   "toNode": "c17"
+  },
+  {
+   "id": "e60",
+   "fromNode": "c42",
+   "toNode": "c47",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e61",
+   "fromNode": "c97",
+   "toNode": "c98"
+  },
+  {
+   "id": "e62",
+   "fromNode": "c111",
+   "toNode": "c112",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e63",
+   "fromNode": "c40",
+   "toNode": "c45"
+  },
+  {
+   "id": "e64",
+   "fromNode": "c160",
+   "toNode": "c161",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e65",
+   "fromNode": "c188",
+   "toNode": "c193"
+  },
+  {
+   "id": "e66",
+   "fromNode": "c105",
+   "toNode": "c106",
+   "label": "revisión",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e67",
+   "fromNode": "c136",
+   "toNode": "c137"
+  },
+  {
+   "id": "e68",
+   "fromNode": "c69",
+   "toNode": "c74",
+   "color": "6",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e69",
+   "fromNode": "c103",
+   "toNode": "c104"
+  },
+  {
+   "id": "e70",
+   "fromNode": "c89",
+   "toNode": "c94",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e71",
+   "fromNode": "c16",
+   "toNode": "c21"
+  },
+  {
+   "id": "e72",
+   "fromNode": "c155",
+   "toNode": "c156",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e73",
+   "fromNode": "c58",
+   "toNode": "c63"
+  },
+  {
+   "id": "e74",
+   "fromNode": "c182",
+   "toNode": "c187",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e75",
+   "fromNode": "c25",
+   "toNode": "c30"
+  },
+  {
+   "id": "e76",
+   "fromNode": "c113",
+   "toNode": "c118",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e77",
+   "fromNode": "c146",
+   "toNode": "c147",
+   "label": "no"
+  },
+  {
+   "id": "e78",
+   "fromNode": "c176",
+   "toNode": "c181",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e79",
+   "fromNode": "c117",
+   "toNode": "c118"
+  },
+  {
+   "id": "e80",
+   "fromNode": "c181",
+   "toNode": "c182",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e81",
+   "fromNode": "c182",
+   "toNode": "c183"
+  },
+  {
+   "id": "e82",
+   "fromNode": "c6",
+   "toNode": "c7",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e83",
+   "fromNode": "c33",
+   "toNode": "c34"
+  },
+  {
+   "id": "e84",
+   "fromNode": "c115",
+   "toNode": "c116",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e85",
+   "fromNode": "c27",
+   "toNode": "c32",
+   "color": "6"
+  },
+  {
+   "id": "e86",
+   "fromNode": "c118",
+   "toNode": "c123",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e87",
+   "fromNode": "c14",
+   "toNode": "c19",
+   "fromEnd": "arrow"
+  },
+  {
+   "id": "e88",
+   "fromNode": "c108",
+   "toNode": "c113",
+   "label": "revisión",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e89",
+   "fromNode": "c8",
+   "toNode": "c9"
+  },
+  {
+   "id": "e90",
+   "fromNode": "c68",
+   "toNode": "c69",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e91",
+   "fromNode": "c27",
+   "toNode": "c28"
+  },
+  {
+   "id": "e92",
+   "fromNode": "c59",
+   "toNode": "c64",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e93",
+   "fromNode": "c19",
+   "toNode": "c24"
+  },
+  {
+   "id": "e94",
+   "fromNode": "c62",
+   "toNode": "c63",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e95",
+   "fromNode": "c151",
+   "toNode": "c152"
+  },
+  {
+   "id": "e96",
+   "fromNode": "c7",
+   "toNode": "c8",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e97",
+   "fromNode": "c90",
+   "toNode": "c95"
+  },
+  {
+   "id": "e98",
+   "fromNode": "c183",
+   "toNode": "c188",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e99",
+   "fromNode": "c143",
+   "toNode": "c144",
+   "label": "sí"
+  },
+  {
+   "id": "e100",
+   "fromNode": "c191",
+   "toNode": "c192",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e101",
+   "fromNode": "c29",
+   "toNode": "c34"
+  },
+  {
+   "id": "e102",
+   "fromNode": "c145",
+   "toNode": "c146",
+   "color": "3",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e103",
+   "fromNode": "c188",
+   "toNode": "c189"
+  },
+  {
+   "id": "e104",
+   "fromNode": "c2",
+   "toNode": "c3",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e105",
+   "fromNode": "c133",
+   "toNode": "c138"
+  },
+  {
+   "id": "e106",
+   "fromNode": "c58",
+   "toNode": "c59",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e107",
+   "fromNode": "c106",
+   "toNode": "c107"
+  },
+  {
+   "id": "e108",
+   "fromNode": "c51",
+   "toNode": "c56",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e109",
+   "fromNode": "c66",
+   "toNode": "c67"
+  },
+  {
+   "id": "e110",
+   "fromNode": "c13",
+   "toNode": "c14",
+   "label": "si falla",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e111",
+   "fromNode": "c26",
+   "toNode": "c27"
+  },
+  {
+   "id": "e112",
+   "fromNode": "c193",
+   "toNode": "c194",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e113",
+   "fromNode": "c130",
+   "toNode": "c131"
+  },
+  {
+   "id": "e114",
+   "fromNode": "c102",
+   "toNode": "c103",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e115",
+   "fromNode": "c57",
+   "toNode": "c58"
+  },
+  {
+   "id": "e116",
+   "fromNode": "c25",
+   "toNode": "c26",
+   "fromEnd": "arrow",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e117",
+   "fromNode": "c56",
+   "toNode": "c57"
+  },
+  {
+   "id": "e118",
+   "fromNode": "c192",
+   "toNode": "c193",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e119",
+   "fromNode": "c83",
+   "toNode": "c88",
+   "color": "3"
+  },
+  {
+   "id": "e120",
+   "fromNode": "c12",
+   "toNode": "c17",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e121",
+   "fromNode": "c79",
+   "toNode": "c84",
+   "label": "revisión"
+  },
+  {
+   "id": "e122",
+   "fromNode": "c55",
+   "toNode": "c60",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e123",
+   "fromNode": "c75",
+   "toNode": "c76"
+  },
+  {
+   "id": "e124",
+   "fromNode": "c32",
+   "toNode": "c33",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e125",
+   "fromNode": "c76",
+   "toNode": "c81"
+  },
+  {
+   "id": "e126",
+   "fromNode": "c173",
+   "toNode": "c174",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e127",
+   "fromNode": "c1",
+   "toNode": "c6"
+  },
+  {
+   "id": "e128",
+   "fromNode": "c171",
+   "toNode": "c172",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e129",
+   "fromNode": "c3",
+   "toNode": "c4"
+  },
+  {
+   "id": "e130",
+   "fromNode": "c90",
+   "toNode": "c91",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e131",
+   "fromNode": "c72",
+   "toNode": "c73"
+  },
+  {
+   "id": "e132",
+   "fromNode": "c116",
+   "toNode": "c121",
+   "label": "si falla",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e133",
+   "fromNode": "c116",
+   "toNode": "c117"
+  },
+  {
+   "id": "e134",
+   "fromNode": "c106",
+   "toNode": "c111",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e135",
+   "fromNode": "c103",
+   "toNode": "c108"
+  },
+  {
+   "id": "e136",
+   "fromNode": "c186",
+   "toNode": "c187",
+   "color": "3",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e137",
+   "fromNode": "c70",
+   "toNode": "c71"
+  },
+  {
+   "id": "e138",
+   "fromNode": "c184",
+   "toNode": "c189",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e139",
+   "fromNode": "c187",
+   "toNode": "c192"
+  },
+  {
+   "id": "e140",
+   "fromNode": "c187",
+   "toNode": "c188",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e141",
+   "fromNode": "c160",
+   "toNode": "c165"
+  },
+  {
+   "id": "e142",
+   "fromNode": "c180",
+   "toNode": "c185",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e143",
+   "fromNode": "c135",
+   "toNode": "c140",
+   "label": "si falla"
+  },
+  {
+   "id": "e144",
+   "fromNode": "c44",
+   "toNode": "c49",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e145",
+   "fromNode": "c40",
+   "toNode": "c41",
+   "fromEnd": "arrow"
+  },
+  {
+   "id": "e146",
+   "fromNode": "c33",
+   "toNode": "c38",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e147",
+   "fromNode": "c150",
+   "toNode": "c151"
+  },
+  {
+   "id": "e148",
+   "fromNode": "c148",
+   "toNode": "c149",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e149",
+   "fromNode": "c132",
+   "toNode": "c137"
+  },
+  {
+   "id": "e150",
+   "fromNode": "c155",
+   "toNode": "c160",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e151",
+   "fromNode": "c31",
+   "toNode": "c32"
+  },
+  {
+   "id": "e152",
+   "fromNode": "c112",
+   "toNode": "c113",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e153",
+   "fromNode": "c31",
+   "toNode": "c36",
+   "color": "6"
+  },
+  {
+   "id": "e154",
+   "fromNode": "c9",
+   "toNode": "c14",
+   "label": "si falla",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e155",
+   "fromNode": "c80",
+   "toNode": "c81"
+  },
+  {
+   "id": "e156",
+   "fromNode": "c43",
+   "toNode": "c48",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e157",
+   "fromNode": "c0",
+   "toNode": "c5"
+  },
+  {
+   "id": "e158",
+   "fromNode": "c30",
+   "toNode": "c35",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e159",
+   "fromNode": "c61",
+   "toNode": "c66"
+  },
+  {
+   "id": "e160",
+   "fromNode": "c56",
+   "toNode": "c61",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e161",
+   "fromNode": "c130",
+   "toNode": "c135"
+  },
+  {
+   "id": "e162",
+   "fromNode": "c53",
+   "toNode": "c54",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e163",
+   "fromNode": "c156",
+   "toNode": "c157"
+  },
+  {
+   "id": "e164",
+   "fromNode": "c78",
+   "toNode": "c79",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e165",
+   "fromNode": "c96",
+   "toNode": "c97",
+   "label": "no"
+  },
+  {
+   "id": "e166",
+   "fromNode": "c57",
+   "toNode": "c62",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e167",
+   "fromNode": "c151",
+   "toNode": "c156"
+  },
+  {
+   "id": "e168",
+   "fromNode": "c35",
+   "toNode": "c36",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e169",
+   "fromNode": "c196",
+   "toNode": "c197"
+  },
+  {
+   "id": "e170",
+   "fromNode": "c11",
+   "toNode": "c12",
+   "color": "4",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e171",
+   "fromNode": "c166",
+   "toNode": "c171"
+  },
+  {
+   "id": "e172",
+   "fromNode": "c161",
+   "toNode": "c166",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e173",
+   "fromNode": "c114",
+   "toNode": "c119"
+  },
+  {
+   "id": "e174",
+   "fromNode": "c153",
+   "toNode": "c154",
+   "fromEnd": "arrow",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e175",
+   "fromNode": "c7",
+   "toNode": "c12"
+  },
+  {
+   "id": "e176",
+   "fromNode": "c47",
+   "toNode": "c48",
+   "label": "no",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e177",
+   "fromNode": "c63",
+   "toNode": "c68"
+  },
+  {
+   "id": "e178",
+   "fromNode": "c3",
+   "toNode": "c8",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e179",
+   "fromNode": "c140",
+   "toNode": "c141"
+  },
+  {
+   "id": "e180",
+   "fromNode": "c86",
+   "toNode": "c87",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e181",
+   "fromNode": "c36",
+   "toNode": "c37"
+  },
+  {
+   "id": "e182",
+   "fromNode": "c172",
+   "toNode": "c173",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e183",
+   "fromNode": "c147",
+   "toNode": "c148"
+  },
+  {
+   "id": "e184",
+   "fromNode": "c37",
+   "toNode": "c38",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e185",
+   "fromNode": "c126",
+   "toNode": "c127"
+  },
+  {
+   "id": "e186",
+   "fromNode": "c50",
+   "toNode": "c51",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e187",
+   "fromNode": "c179",
+   "toNode": "c184",
+   "label": "no",
+   "color": "2"
+  },
+  {
+   "id": "e188",
+   "fromNode": "c132",
+   "toNode": "c133",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e189",
+   "fromNode": "c190",
+   "toNode": "c191"
+  },
+  {
+   "id": "e190",
+   "fromNode": "c84",
+   "toNode": "c89",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e191",
+   "fromNode": "c1",
+   "toNode": "c2"
+  },
+  {
+   "id": "e192",
+   "fromNode": "c154",
+   "toNode": "c159",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e193",
+   "fromNode": "c93",
+   "toNode": "c94"
+  },
+  {
+   "id": "e194",
+   "fromNode": "c138",
+   "toNode": "c139",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e195",
+   "fromNode": "c39",
+   "toNode": "c44"
+  },
+  {
+   "id": "e196",
+   "fromNode": "c60",
+   "toNode": "c65",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e197",
+   "fromNode": "c30",
+   "toNode": "c31"
+  },
+  {
+   "id": "e198",
+   "fromNode": "c91",
+   "toNode": "c92",
+   "label": "no",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e199",
+   "fromNode": "c82",
+   "toNode": "c87"
+  },
+  {
+   "id": "e200",
+   "fromNode": "c45",
+   "toNode": "c46",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e201",
+   "fromNode": "c143",
+   "toNode": "c148"
+  },
+  {
+   "id": "e202",
+   "fromNode": "c13",
+   "toNode": "c18",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e203",
+   "fromNode": "c15",
+   "toNode": "c20",
+   "fromEnd": "arrow"
+  },
+  {
+   "id": "e204",
+   "fromNode": "c110",
+   "toNode": "c111",
+   "color": "2",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e205",
+   "fromNode": "c67",
+   "toNode": "c68"
+  },
+  {
+   "id": "e206",
+   "fromNode": "c101",
+   "toNode": "c102",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e207",
+   "fromNode": "c181",
+   "toNode": "c186"
+  },
+  {
+   "id": "e208",
+   "fromNode": "c162",
+   "toNode": "c163",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e209",
+   "fromNode": "c100",
+   "toNode": "c101",
+   "label": "si falla"
+  },
+  {
+   "id": "e210",
+   "fromNode": "c128",
+   "toNode": "c129",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e211",
+   "fromNode": "c46",
+   "toNode": "c47"
+  },
+  {
+   "id": "e212",
+   "fromNode": "c112",
+   "toNode": "c117",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e213",
+   "fromNode": "c133",
+   "toNode": "c134"
+  },
+  {
+   "id": "e214",
+   "fromNode": "c5",
+   "toNode": "c6",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e215",
+   "fromNode": "c88",
+   "toNode": "c93"
+  },
+  {
+   "id": "e216",
+   "fromNode": "c35",
+   "toNode": "c40",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e217",
+   "fromNode": "c152",
+   "toNode": "c157"
+  },
+  {
+   "id": "e218",
+   "fromNode": "c139",
+   "toNode": "c144",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e219",
+   "fromNode": "c144",
+   "toNode": "c149"
+  },
+  {
+   "id": "e220",
+   "fromNode": "c169",
+   "toNode": "c174",
+   "label": "revisión",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e221",
+   "fromNode": "c122",
+   "toNode": "c123",
+   "color": "2"
+  },
+  {
+   "id": "e222",
+   "fromNode": "c86",
+   "toNode": "c91",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e223",
+   "fromNode": "c11",
+   "toNode": "c16"
+  },
+  {
+   "id": "e224",
+   "fromNode": "c71",
+   "toNode": "c72",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e225",
+   "fromNode": "c193",
+   "toNode": "c198"
+  },
+  {
+   "id": "e226",
+   "fromNode": "c183",
+   "toNode": "c184",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e227",
+   "fromNode": "c110",
+   "toNode": "c115"
+  },
+  {
+   "id": "e228",
+   "fromNode": "c162",
+   "toNode": "c167",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e229",
+   "fromNode": "c142",
+   "toNode": "c147"
+  },
+  {
+   "id": "e230",
+   "fromNode": "c138",
+   "toNode": "c143",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e231",
+   "fromNode": "c107",
+   "toNode": "c112",
+   "label": "si falla"
+  },
+  {
+   "id": "e232",
+   "fromNode": "c190",
+   "toNode": "c195",
+   "fromEnd": "arrow",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e233",
+   "fromNode": "c185",
+   "toNode": "c186"
+  },
+  {
+   "id": "e234",
+   "fromNode": "c23",
+   "toNode": "c24",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e235",
+   "fromNode": "c34",
+   "toNode": "c39"
+  },
+  {
+   "id": "e236",
+   "fromNode": "c15",
+   "toNode": "c16",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e237",
+   "fromNode": "c125",
+   "toNode": "c126"
+  },
+  {
+   "id": "e238",
+   "fromNode": "c37",
+   "toNode": "c42",
+   "color": "1",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e239",
+   "fromNode": "c157",
+   "toNode": "c158"
+  },
+  {
+   "id": "e240",
+   "fromNode": "c73",
+   "toNode": "c74",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e241",
+   "fromNode": "c180",
+   "toNode": "c181"
+  },
+  {
+   "id": "e242",
+   "fromNode": "c83",
+   "toNode": "c84",
+   "label": "después",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e243",
+   "fromNode": "c167",
+   "toNode": "c172"
+  },
+  {
+   "id": "e244",
+   "fromNode": "c61",
+   "toNode": "c62",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e245",
+   "fromNode": "c10",
+   "toNode": "c11"
+  },
+  {
+   "id": "e246",
+   "fromNode": "c0",
+   "toNode": "c1",
+   "fromSide": "right",
+   "toSide": "left"
+  },
+  {
+   "id": "e247",
+   "fromNode": "c77",
+   "toNode": "c82"
+  },
+  {
+   "id": "e248",
+   "fromNode": "c91",
+   "toNode": "c96",
+   "fromSide": "bottom",
+   "toSide": "top"
+  },
+  {
+   "id": "e249",
+   "fromNode": "c75",
+   "toNode": "c80"
+  }
+ ]
+}
