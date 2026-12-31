@@ -68,6 +68,17 @@ impl Core {
         me.my_work().ensure_loaded(me.orgs().state().current_org_id).await;
     }
 
+    /// Back to what "My work" shows before anyone chooses: the lens, where it
+    /// looks and whether finished work is in.
+    pub async fn clear_work_filters(&self) {
+        let me = &self.seated();
+        let work = me.my_work();
+        work.set_lens(crate::mywork::WorkLens::default());
+        work.set_scope(None);
+        work.set_include_closed(false);
+        work.ensure_loaded(me.orgs().state().current_org_id).await;
+    }
+
     /// Asks again for what "My work" shows.
     pub async fn reload_my_work(&self) {
         let me = &self.seated();

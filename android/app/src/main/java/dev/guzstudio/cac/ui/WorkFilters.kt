@@ -1,11 +1,13 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -21,12 +23,18 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.unassignedFilter
 import uniffi.cac_core.FilterOptions
+import uniffi.cac_core.MyWorkState
 import uniffi.cac_core.TaskFilter
+import uniffi.cac_core.WorkLens
 
 /** [picks] are assignee, priority, tag, category and area, in that order; a shorter list is nothing picked. */
 internal fun workFilter(query: String, picks: List<String>): TaskFilter {
@@ -35,9 +43,6 @@ internal fun workFilter(query: String, picks: List<String>): TaskFilter {
 }
 
 internal fun TaskFilter.narrows(): Boolean = listOf(query, assignee, priority, tag, category, area).any(String::isNotBlank)
-
-internal fun FilterOptions.anything(): Boolean =
-    assignees.isNotEmpty() || priorities.isNotEmpty() || tags.isNotEmpty() || categories.isNotEmpty() || areas.isNotEmpty()
 
 @Composable
 internal fun FilterButton(active: Int, onClick: () -> Unit) {
@@ -54,9 +59,36 @@ internal fun FilterButton(active: Int, onClick: () -> Unit) {
     }
 }
 
-/** Every filter at once and one tap each: the web opens five pickers inside its sheet. */
+private val LENSES = listOf(
+    WorkLens.ASSIGNED to "assigned",
+    WorkLens.CREATED to "created",
+    WorkLens.WATCHING to "watching",
+    WorkLens.CLIENTS to "clients",
+    WorkLens.ALL to "all",
+)
+
+/**
+ * The one place for where the list looks, which tasks, finished ones, grouping
+ * and the five filters, one tap each.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FilterSheet(options: FilterOptions, picks: List<String>, shown: Int, total: Int, onPicks: (List<String>) -> Unit, onDismiss: () -> Unit) {
+internal fun FilterSheet(
+    options: FilterOptions,
+    picks: List<String>,
+    shown: Int,
+    total: Int,
+    set: Int,
+    state: MyWorkState,
+    byDate: Boolean,
+    onPicks: (List<String>) -> Unit,
+    onScope: () -> Unit,
+    onLens: (WorkLens) -> Unit,
+    onClosed: (Boolean) -> Unit,
+    onByDate: (Boolean) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val texts = LocalTexts.current
     val unassigned = texts["work:board.filter.nobody"]
     val people = options.assignees.map { it.value to it.label }
@@ -78,13 +110,42 @@ internal fun FilterSheet(options: FilterOptions, picks: List<String>, shown: Int
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (picks.any(String::isNotEmpty)) TextButton({ onPicks(picks.map { "" }) }) { Text(texts["work:board.filter.clear"]) }
+                if (set > 0) TextButton(onClear) { Text(texts["work:board.filter.clear"]) }
+            }
+            SheetHeading(texts["work:myWork.scopePicker"])
+            Row(
+                Modifier.fillMaxWidth().clip(ControlShape).clickable(role = Role.DropdownList, onClick = onScope).heightIn(min = 48.dp).padding(horizontal = 4.dp),
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_folder), null, Modifier.size(18.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(state.scope?.name ?: texts["work:myWork.everywhere"], Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                Icon(painterResource(R.drawable.ic_down), null, Modifier.size(16.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SheetHeading(texts["work:myWork.lensPicker"])
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                for ((lens, key) in LENSES) Choice(texts["work:myWork.lens.$key"], state.lens == lens) { if (state.lens != lens) onLens(lens) }
+                Choice(texts["work:myWork.showFinished"], state.includeClosed) { onClosed(!state.includeClosed) }
+            }
+            FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
+                Choice(texts["work:myWork.grouping.space"], !byDate) { onByDate(false) }
+                Choice(texts["work:myWork.grouping.date"], byDate) { onByDate(true) }
             }
             groups.forEachIndexed { index, (any, choices) ->
                 if (choices.isNotEmpty()) Chips(any, choices, picks[index]) { value -> onPicks(picks.toMutableList().also { it[index] = value }) }
             }
         }
     }
+}
+
+@Composable
+private fun SheetHeading(text: String) {
+    Text(text, Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() }, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+}
+
+@Composable
+private fun Choice(label: String, chosen: Boolean, onClick: () -> Unit) {
+    FilterChip(chosen, onClick, { Text(label, Modifier.padding(vertical = 6.dp)) })
 }
 
 /** The first chip is the group's «any …», which also says what the group is about. */

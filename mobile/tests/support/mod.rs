@@ -1,6 +1,7 @@
 //! El teléfono y el servidor de mentira que comparten las pruebas.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use cac_mobile::{CacCore, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
 use pollster::block_on;
@@ -8,16 +9,19 @@ use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-struct Phone;
+#[derive(Default)]
+struct Phone(Mutex<HashMap<String, String>>);
 
 impl SecureStorage for Phone {
-    fn get(&self, _key: String) -> Result<Option<String>, HostError> {
-        Ok(None)
+    fn get(&self, key: String) -> Result<Option<String>, HostError> {
+        Ok(self.0.lock().unwrap().get(&key).cloned())
     }
-    fn set(&self, _key: String, _value: String) -> Result<(), HostError> {
+    fn set(&self, key: String, value: String) -> Result<(), HostError> {
+        self.0.lock().unwrap().insert(key, value);
         Ok(())
     }
-    fn remove(&self, _key: String) -> Result<(), HostError> {
+    fn remove(&self, key: String) -> Result<(), HostError> {
+        self.0.lock().unwrap().remove(&key);
         Ok(())
     }
 }
@@ -101,7 +105,7 @@ pub fn signed_in() -> (tokio::runtime::Runtime, MockServer, Arc<CacCore>) {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
     let server = server(&runtime);
     let config = MobileConfig { base_url: server.uri(), allow_plain_http: true };
-    let core = CacCore::new(config, Box::new(Phone), Box::new(Phone)).unwrap();
+    let core = CacCore::new(config, Box::new(Phone::default()), Box::new(Phone::default())).unwrap();
     block_on(core.login("ana".into(), "password-1".into())).unwrap();
     block_on(core.open_workspace());
     (runtime, server, core)

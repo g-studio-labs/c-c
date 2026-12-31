@@ -10,6 +10,7 @@ pub mod board;
 pub mod calendar;
 pub mod filter;
 pub mod list;
+pub mod outline;
 pub mod today;
 mod types;
 
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::dates::due_day;
 use crate::error::ApiError;
 use crate::tree::{folder_list_ids, node_name, SpaceTree};
+use crate::texts::Locale;
 use crate::Core;
 
 pub use board::{
@@ -31,11 +33,12 @@ pub use calendar::{
     week_start, week_title, week_view, weekday_name, CalendarChip, CalendarCursor, CalendarDay, CalendarView, CalendarWeek, MonthView,
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
-pub use filter::{filter_options, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
+pub use filter::{filter_options, filters_set, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
 pub use list::{agenda_groups, day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
+pub use outline::{agenda_outline, work_outline, OutlineRow, WorkSection};
 pub use today::{
-    today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
-    TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
+    today_refusal_phrase, today_sections, today_target, today_view, Brief, BriefCounts, BriefLine, BriefSections, TodayBlock, TodayOpened, TodayPhase,
+    TodayRow, TodaySection, TodayTarget, TodayView, TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
 };
 pub use types::{MyWorkState, OpenTask, ScopeKind, WorkLens, WorkScope};
 
@@ -396,9 +399,20 @@ impl MyWork {
     async fn load_brief_on(&self, today: chrono::NaiveDate) {
         *self.core.own().brief_asked_on.lock().expect("brief ask lock") = Some(today);
         let answer = self.core.get_optional::<Brief>("/api/v1/me/brief").await;
-        if let Ok(brief) = answer {
-            self.update(|state| state.brief = brief);
-        }
+        *self.core.own().brief_answered.lock().expect("brief answer lock") = Some(answer.is_ok());
+        // A failure keeps what was there, and is still announced: a screen waiting
+        // for the first brief has to stop waiting.
+        self.update(|state| {
+            if let Ok(brief) = answer {
+                state.brief = brief;
+            }
+        });
+    }
+
+    /// «Hoy» as a phone paints it. `today` is the phone's day, to word the dates.
+    pub fn today_brief(&self, locale: Locale, today: chrono::NaiveDate) -> TodayView {
+        let answered = *self.core.own().brief_answered.lock().expect("brief answer lock");
+        today_view(self.state().brief.as_ref(), answered, locale, today)
     }
 
     /// The local day turned since the brief was last asked for: yesterday's

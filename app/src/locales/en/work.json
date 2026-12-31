@@ -114,6 +114,9 @@
     "lensPicker": "Which tasks",
     "scopePicker": "Where",
     "everywhere": "All my work",
+    "progress": "{{done}} of {{total}}",
+    "filtersSet_one": "{{count}} filter on",
+    "filtersSet_other": "{{count}} filters on",
     "wholeSpace": "Whole space",
     "scopeSearch": "Find a space or a list",
     "scopeNone": "No space or list by that name"
@@ -1115,6 +1118,10 @@
   },
   "brief": {
     "title": "Today",
+    "empty": "Today's summary has nothing waiting for you.",
+    "none": "There is no summary for today yet.",
+    "failed": "Today's summary could not be loaded.",
+    "stale": "It could not be updated: this is from before.",
     "seen": "Seen",
     "more": "and {{count}} more",
     "sections": {

@@ -37,6 +37,9 @@ sealed interface Route : Serializable {
     /** The detail of a task, by id or by the ref people write (`proteus-12`). */
     data class Task(val id: String) : Route
 
+    /** «All my work», folded by space. [search]: with the keyboard on the search field. */
+    data class AllWork(val search: Boolean = false) : Route
+
     /** «Mi PC»: the conversation with the sessions of the person's computer. */
     data object MyPc : Route
 

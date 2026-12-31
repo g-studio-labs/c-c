@@ -4,9 +4,11 @@
 //! show and in what order, and where each line leads. Mirrors
 //! `domain.BriefView`, held by `tests/contract.rs`.
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::texts::{text, Locale};
+use crate::mywork::list::{day_and_month, due_label};
+use crate::texts::{text, text_with, Locale};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
@@ -208,6 +210,92 @@ pub fn today_target(section: &str, line: &BriefLine) -> TodayTarget {
     found.unwrap_or(TodayTarget::Nowhere)
 }
 
+/// What a phone says instead of the sections when there are none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+pub enum TodayPhase {
+    Loading,
+    /// It could not be asked and there is nothing from before.
+    Failed,
+    /// The server has built none yet.
+    NoBrief,
+    /// There is a brief and nothing in it.
+    Empty,
+    Ready,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct TodayRow {
+    /// «cc-7 · Title», as on the desktop.
+    pub label: String,
+    /// Who and when, if the line says.
+    pub note: Option<String>,
+    pub overdue: bool,
+    pub target: TodayTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct TodayBlock {
+    pub key: String,
+    pub title: String,
+    pub count: i64,
+    pub rows: Vec<TodayRow>,
+    /// «4 more», when the server sent fewer lines than there are.
+    pub more: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+pub struct TodayView {
+    pub phase: TodayPhase,
+    /// The day the brief is of: it is built once, and may be yesterday's.
+    pub day: Option<String>,
+    /// The last ask failed: what is shown is from before.
+    pub stale: bool,
+    pub blocks: Vec<TodayBlock>,
+}
+
+fn today_row(section: &str, line: &BriefLine, locale: Locale, today: NaiveDate) -> TodayRow {
+    let label = match present(&line.r#ref).or(present(&line.code)) {
+        Some(tag) => format!("{tag} · {}", line.title),
+        None => line.title.clone(),
+    };
+    let due = present(&line.due).map(|day| due_label(locale, Some(&format!("{day}T00:00:00Z")), today).map_or_else(|| day.to_string(), |due| due.text));
+    let note = [present(&line.who).map(str::to_string), due].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    TodayRow { label, note: (!note.is_empty()).then_some(note), overdue: line.overdue, target: today_target(section, line) }
+}
+
+/// «Hoy» worded for a screen that only paints. `answered` is how the last ask
+/// ended; `today` is the day of whoever reads.
+pub fn today_view(brief: Option<&Brief>, answered: Option<bool>, locale: Locale, today: NaiveDate) -> TodayView {
+    let blocks: Vec<TodayBlock> = brief
+        .map(today_sections)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|section| {
+            let more = section.count - section.lines.len() as i64;
+            TodayBlock {
+                title: text(locale, &format!("work:brief.sections.{}", section.key)),
+                count: section.count,
+                rows: section.lines.iter().map(|line| today_row(&section.key, line, locale, today)).collect(),
+                more: (more > 0).then(|| text_with(locale, "work:brief.more", &[("count", &more.to_string())])),
+                key: section.key,
+            }
+        })
+        .collect();
+    let phase = match (brief, answered) {
+        (Some(_), _) if !blocks.is_empty() => TodayPhase::Ready,
+        (Some(_), _) => TodayPhase::Empty,
+        (None, None) => TodayPhase::Loading,
+        (None, Some(false)) => TodayPhase::Failed,
+        (None, Some(true)) => TodayPhase::NoBrief,
+    };
+    let day = brief.map(|brief| NaiveDate::parse_from_str(&brief.day, "%Y-%m-%d").map_or_else(|_| brief.day.clone(), |day| day_and_month(locale, day)));
+    TodayView { phase, day, stale: brief.is_some() && answered == Some(false), blocks }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,6 +336,56 @@ mod tests {
         let odd = BriefLine { task_id: Some("t2".into()), link: Some("javascript:alert(1)".into()), ..line("x") };
         assert_eq!(today_target("ciRed", &odd), TodayTarget::Task { task_id: "t2".into(), org_id: "o1".into() });
         assert_eq!(today_target("ciRed", &line("none")), TodayTarget::Nowhere);
+    }
+
+    /// Breaks it catches: saying «nothing for today» while it loads or after a
+    /// failure, hiding the brief from before because the last ask failed, or
+    /// not saying that it did.
+    #[test]
+    fn the_view_tells_apart_loading_failed_none_and_empty() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let view = |brief: Option<&Brief>, answered| {
+            let view = today_view(brief, answered, Locale::Es, today);
+            (view.phase, view.stale)
+        };
+        assert_eq!(view(None, None), (TodayPhase::Loading, false));
+        assert_eq!(view(None, Some(false)), (TodayPhase::Failed, false));
+        assert_eq!(view(None, Some(true)), (TodayPhase::NoBrief, false));
+        let mut brief = Brief { day: "2026-12-13".into(), ..Brief::default() };
+        assert_eq!(view(Some(&brief), Some(true)), (TodayPhase::Empty, false));
+        brief.sections.due = vec![line("d")];
+        assert_eq!(view(Some(&brief), Some(true)), (TodayPhase::Ready, false));
+        assert_eq!(view(Some(&brief), Some(false)), (TodayPhase::Ready, true));
+    }
+
+    /// Breaks it catches: a title or a «more» not from the catalog, a count
+    /// that is the lines sent, a date left as `2026-12-14`, a line that loses
+    /// its ref, its person or its destination.
+    #[test]
+    fn the_view_words_each_line_as_the_desktop_does() {
+        let mut brief = Brief { day: "2026-12-13".into(), ..Brief::default() };
+        brief.sections.due = vec![BriefLine {
+            r#ref: Some("cc-7".into()),
+            who: Some("Bea".into()),
+            due: Some("2026-12-14".into()),
+            overdue: true,
+            task_id: Some("t1".into()),
+            ..line("Renew")
+        }];
+        brief.counts.due = 5;
+        let view = today_view(Some(&brief), Some(true), Locale::Es, NaiveDate::from_ymd_opt(2026, 12, 14).unwrap());
+        assert_eq!(view.day.as_deref(), Some("13 dic"));
+        let block = &view.blocks[0];
+        assert_eq!((block.title.as_str(), block.count, block.more.as_deref()), ("Vence hoy o ya venció", 5, Some("y 4 más")));
+        assert_eq!(
+            block.rows[0],
+            TodayRow {
+                label: "cc-7 · Renew".into(),
+                note: Some("Bea · hoy".into()),
+                overdue: true,
+                target: TodayTarget::Task { task_id: "t1".into(), org_id: "o1".into() },
+            }
+        );
     }
 
     /// Go writes an empty section as `null`; that is an empty one, not a

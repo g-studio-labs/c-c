@@ -68,7 +68,9 @@ impl CacCore {
     /// The screen is in front: what arrives refreshes it. `false` if the core
     /// holds the app where it is (a document with unsaved text).
     pub fn show_requests(&self) -> bool {
-        self.within(|core| core.requests().show(None))
+        // Whoever came for one request (a line of «Hoy», a notice) still gets it:
+        // showing the screen is not choosing another.
+        self.within(|core| core.requests().show(core.requests().state().highlight))
     }
 
     pub fn leave_requests(&self) {

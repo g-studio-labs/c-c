@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A pretend cac backend for trying the phone apps by hand. Invented data only.
 
-    python3 -I mobile/scripts/fake_server.py [port]     # 8787 by default
+    python3 -I mobile/scripts/fake_server.py [port] [long]   # 8787 by default; `long`: see fake_today.py
 
 Sign in as `ana` or `bob`, who share nothing, with `password-1`; `newbie` still
 has a password someone else set. Refresh tokens rotate like the real ones: reusing a spent one signs the
@@ -40,6 +40,7 @@ import fake_inbox
 import fake_org  # noqa: E402
 import fake_requests  # noqa: E402
 import fake_tasks  # noqa: E402
+import fake_today  # noqa: E402
 
 LOCK = threading.Lock()
 COMMS = Comms()
@@ -51,7 +52,7 @@ PEOPLE = {
     "newbie": {"id": "u2", "username": "newbie", "mustChangePassword": True},
 }
 PREFS = {"dms": True, "mentions": True, "comments": True, "reports": True, "messages": True}
-STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "minted": 0, "access": {}, "refresh": {}, "streams": []}
+STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "long": False, "brief": "ok", "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
     {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
@@ -83,6 +84,8 @@ def task(seq, org, space, title, priority="medium", due=None, status="in_progres
 
 def tasks(query):
     org = query.get("orgId", ["o1"])[0]
+    if STATE["long"] and org == "o1" and "watcher" not in query and "creator" not in query and query.get("origin") != ["clients"]:
+        return fake_today.tasks(task)
     if org == "o3":
         return [task(51, "o3", 0, "Order oak for the shelf of Bob", "high", 3)]
     if org == "o2":
@@ -344,6 +347,7 @@ class Handler(BaseHTTPRequestHandler):
             STATE["client_list"] = body.get("clientList", STATE["client_list"])
             STATE["client_space"] = body.get("clientSpace", STATE["client_space"])
             STATE["delay"] = body.get("delay", STATE["delay"])
+            STATE["brief"] = body.get("brief", STATE["brief"])
             STATE["goneSpaces"] = body.get("goneSpaces", STATE.get("goneSpaces", []))
             if body.get("expire"):
                 STATE["access"] = {}
@@ -388,6 +392,10 @@ class Handler(BaseHTTPRequestHandler):
             ])
         if url.path == "/api/v1/notifications/preferences":
             return self.ok(PREFS)
+        if url.path == "/api/v1/me/brief":
+            if STATE["brief"] == "failing":
+                return self.refuse(500, "internal", "The fake is failing")
+            return self.ok(fake_today.brief(tasks({"orgId": ["o1"]}), STATE["brief"]) if STATE["long"] and user != "bob" else None)
         if url.path == "/api/v1/auth/me":
             return self.ok(PEOPLE[user])
         if url.path == "/api/v1/organizations/":
@@ -449,5 +457,8 @@ class Server(ThreadingHTTPServer):
 
 if __name__ == "__main__":
     port = int(sys.argv[1]) if len(sys.argv) > 1 else 8787
+    if sys.argv[2:] == ["long"]:
+        STATE["long"] = True
+        SPACES["o1"] = fake_today.SPACES
     # The emulator reaches this machine's loopback as 10.0.2.2.
     Server(("127.0.0.1", port), Handler).serve_forever()

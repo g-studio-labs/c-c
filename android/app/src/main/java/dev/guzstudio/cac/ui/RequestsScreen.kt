@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -121,7 +122,25 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
             if (state?.scope == RequestScope.TEAM) 1 else 0,
             Modifier.padding(horizontal = 16.dp),
         ) { at -> repository.act { it.setRequestScope(if (at == 0) RequestScope.MINE else RequestScope.TEAM) } }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // The one someone came for (a line of «Hoy», a notice), brought into view once.
+        val list = rememberLazyListState()
+        val wanted = state?.highlight
+        var shownFor by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(wanted, state?.open?.size, state?.closed?.size, state?.resolvedOpen) {
+            if (state == null || wanted == null || shownFor == wanted) return@LaunchedEffect
+            val above = state.elsewhere.size + (if (state.failed) 1 else 0)
+            val open = state.open.indexOfFirst { it.code.equals(wanted, ignoreCase = true) }
+            val closed = if (state.resolvedOpen) state.closed.indexOfFirst { it.code.equals(wanted, ignoreCase = true) } else -1
+            val at = when {
+                open >= 0 -> above + open
+                // After the open ones, the «more» row and the fold of the resolved.
+                closed >= 0 -> above + (if (state.open.isEmpty()) 1 else state.open.size) + (if (state.openPaging.more) 1 else 0) + 1 + closed
+                else -> return@LaunchedEffect
+            }
+            list.scrollToItem(at)
+            shownFor = wanted
+        }
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (state == null || (!state.loaded && !state.failed)) {
                 skeleton(texts)
                 return@LazyColumn
@@ -147,7 +166,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
                 message(texts[if (state.scope == RequestScope.MINE) "work:requests.empty" else "work:requests.emptyTeam"])
             }
             items(state.open, key = { it.code }) { request ->
-                RequestCard(repository, stage, request, view?.lines?.get(request.code), answering) { notice = it }
+                RequestCard(repository, stage, request, view?.lines?.get(request.code), answering, request.code.equals(wanted, ignoreCase = true)) { notice = it }
             }
             if (state.openPaging.more) {
                 item(key = "more") { LaunchedEffect(state.open.size) { repository.core().loadMoreRequests() } }
@@ -166,7 +185,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
             }
             if (state.resolvedOpen) {
                 items(state.closed, key = { it.code }) { request ->
-                    RequestCard(repository, stage, request, view?.lines?.get(request.code), answering) { notice = it }
+                    RequestCard(repository, stage, request, view?.lines?.get(request.code), answering, request.code.equals(wanted, ignoreCase = true)) { notice = it }
                 }
                 if (state.closedPaging.more) {
                     item(key = "more-closed") { LaunchedEffect(state.closed.size) { repository.core().loadMoreRequests() } }
@@ -178,7 +197,7 @@ internal fun RequestsScreen(repository: CoreRepository, stage: Stage.Ready) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest, line: RequestLine?, answering: CoroutineScope, tell: (String) -> Unit) {
+private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request: AgentRequest, line: RequestLine?, answering: CoroutineScope, cameFor: Boolean, tell: (String) -> Unit) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val context = LocalContext.current
@@ -186,7 +205,7 @@ private fun RequestCard(repository: CoreRepository, stage: Stage.Ready, request:
     val quiet = colours.onSurfaceVariant
     val link: (String) -> Unit = { openInBrowser(context, it) }
     Column(
-        Modifier.fillMaxWidth().clip(CardShape).border(1.dp, colours.outlineVariant, CardShape).padding(14.dp),
+        Modifier.fillMaxWidth().clip(CardShape).border(if (cameFor) 2.dp else 1.dp, if (cameFor) colours.primary else colours.outlineVariant, CardShape).padding(14.dp),
         Arrangement.spacedBy(10.dp),
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {

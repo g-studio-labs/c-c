@@ -45,6 +45,8 @@ pub(crate) struct Person {
     /// On which local day the brief was last asked for: see
     /// `MyWork::load_brief`.
     pub(crate) brief_asked_on: Mutex<Option<chrono::NaiveDate>>,
+    /// How the last ask for the brief ended; `None` until one does.
+    pub(crate) brief_answered: Mutex<Option<bool>>,
     pub(crate) orgs: Mutex<OrgsState>,
     /// Lo último que se sabe que hay en disco de sus borradores.
     pub(crate) written: Mutex<Option<crate::saved_drafts::Record>>,

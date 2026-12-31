@@ -116,6 +116,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)
                                 is Route.Task -> TaskScreen(repository, ready, route.id)
+                                is Route.AllWork -> AllWorkScreen(repository, ready, route.search)
                                 Route.Docs -> DocsScreen(repository, ready, navigator::back)
                                 Route.MyPc -> MyPcScreen(repository, navigator::back)
                                 Route.Requests -> RequestsScreen(repository, ready)

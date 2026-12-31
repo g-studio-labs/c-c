@@ -88,7 +88,7 @@ pub(crate) fn parent_crumb(task: &OpenTask) -> Option<String> {
         .map(|seq| format!("› #{seq} {}", task.parent_title.as_deref().unwrap_or("")).trim_end().to_string())
 }
 
-fn row(task: &OpenTask, locale: Locale, today: NaiveDate) -> WorkRow {
+pub(super) fn row(task: &OpenTask, locale: Locale, today: NaiveDate) -> WorkRow {
     WorkRow {
         id: task.id.clone(),
         seq: task.seq,

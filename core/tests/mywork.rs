@@ -886,3 +886,40 @@ async fn how_my_work_is_grouped_is_remembered() {
     let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
     assert!(again.work_by_date());
 }
+
+/// Breaks it catches: forgetting which space was left unfolded on the next
+/// start, not folding it on a second tap, or one organization taking
+/// another's.
+#[tokio::test]
+async fn the_unfolded_space_is_remembered_by_organization() {
+    let rig = rig(Vec::new()).await;
+    assert_eq!(rig.core.work_open_space("o1"), None);
+    rig.core.toggle_work_space("o1", "a").unwrap();
+    rig.core.toggle_work_space("o2", "z").unwrap();
+    let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    assert_eq!(again.work_open_space("o1").as_deref(), Some("a"));
+
+    again.toggle_work_space("o1", "b").unwrap();
+    assert_eq!(again.work_open_space("o1").as_deref(), Some("b"));
+    again.toggle_work_space("o1", "b").unwrap();
+    assert_eq!(again.work_open_space("o1"), None);
+    assert_eq!(again.work_open_space("o2").as_deref(), Some("z"));
+}
+
+/// Breaks it catches: «clear filters» leaving the lens, the scope or the
+/// finished work on, or not asking the server again.
+#[tokio::test]
+async fn clearing_the_filters_goes_back_to_the_default_question() {
+    let rig = rig(vec![task("a", "l1", "s1")]).await;
+    let work = rig.core.my_work();
+    work.set_lens(WorkLens::All);
+    work.set_include_closed(true);
+    work.set_scope(Some(scope(ScopeKind::Space, "s1", "org1")));
+    work.load(None).await;
+
+    rig.core.clear_work_filters().await;
+
+    let state = work.state();
+    assert_eq!((state.lens, state.include_closed, state.scope), (WorkLens::Assigned, false, None));
+    assert_eq!(queries(&rig.server).await.last().unwrap(), "assignee=me&origin=any&limit=200");
+}

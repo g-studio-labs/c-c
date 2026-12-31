@@ -114,6 +114,9 @@
     "lensPicker": "Qué tareas",
     "scopePicker": "Dónde",
     "everywhere": "Todo mi trabajo",
+    "progress": "{{done}} de {{total}}",
+    "filtersSet_one": "{{count}} filtro puesto",
+    "filtersSet_other": "{{count}} filtros puestos",
     "wholeSpace": "Todo el espacio",
     "scopeSearch": "Buscar un espacio o una lista",
     "scopeNone": "Ningún espacio ni lista se llama así"
@@ -1115,6 +1118,10 @@
   },
   "brief": {
     "title": "Hoy",
+    "empty": "El resumen de hoy no trae nada que te espere.",
+    "none": "Todavía no hay resumen de hoy.",
+    "failed": "No se pudo cargar el resumen de hoy.",
+    "stale": "No se pudo actualizar: esto es de antes.",
     "seen": "Visto",
     "more": "y {{count}} más",
     "sections": {

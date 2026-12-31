@@ -179,9 +179,9 @@ pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
     can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
-    agenda_groups, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
+    agenda_groups, agenda_outline, work_outline, filters_set, OutlineRow, WorkSection, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
-    today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
+    today_refusal_phrase, today_sections, today_target, today_view, TodayBlock, TodayPhase, TodayRow, TodayView, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
 };
 pub use mywork::{

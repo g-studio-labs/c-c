@@ -22,6 +22,7 @@ const WORK_LAYOUT_KEY: &str = "work-layout";
 
 /// La clave bajo la que se guarda si «Mi trabajo» se agrupa por fecha.
 const WORK_BY_DATE_KEY: &str = "work-by-date";
+const WORK_OPEN_SPACE_KEY: &str = "work-open-space";
 
 /// La clave bajo la que se guarda si el panel va fijo o plegado.
 const PANEL_KEY: &str = "panel-pinned";
@@ -193,6 +194,27 @@ impl Core {
     pub fn set_work_by_date(&self, by_date: bool) -> Result<(), ApiError> {
         let raw = serde_json::to_string(&by_date).map_err(|error| ApiError::Storage(error.to_string()))?;
         self.inner.storage.set(WORK_BY_DATE_KEY, &raw).map_err(ApiError::Storage)
+    }
+
+    /// The space left unfolded in «All my work» of that organization.
+    pub fn work_open_space(&self, org_id: &str) -> Option<String> {
+        self.work_open_spaces().remove(org_id)
+    }
+
+    /// Unfolds that space, folding whichever was; tapping the unfolded one folds it.
+    pub fn toggle_work_space(&self, org_id: &str, space_id: &str) -> Result<(), ApiError> {
+        let mut open = self.work_open_spaces();
+        if open.get(org_id).is_some_and(|now| now == space_id) {
+            open.remove(org_id);
+        } else {
+            open.insert(org_id.to_string(), space_id.to_string());
+        }
+        let raw = serde_json::to_string(&open).map_err(|error| ApiError::Storage(error.to_string()))?;
+        self.inner.storage.set(WORK_OPEN_SPACE_KEY, &raw).map_err(ApiError::Storage)
+    }
+
+    fn work_open_spaces(&self) -> std::collections::BTreeMap<String, String> {
+        self.inner.storage.get(WORK_OPEN_SPACE_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
     }
 
     /// Si el panel va fijo al lado del riel. Fijo si nadie lo plegó, y

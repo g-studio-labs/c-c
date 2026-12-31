@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{Config, Core, Listener, ServerEvent, Session, Storage, TodayOpened, TodayTarget, WorkLens, TODAY_ORG_GONE};
+use cac_core::{Config, Core, Listener, Locale, ServerEvent, Session, Storage, TodayOpened, TodayPhase, TodayTarget, WorkLens, TODAY_ORG_GONE};
 use serde_json::{json, Value};
 use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -215,4 +215,34 @@ fn every_refusal_has_its_own_phrase() {
         assert!(!gone.contains("brief.refused") && !unsaved.contains("brief.refused"), "{gone} / {unsaved}");
         assert_ne!(gone, unsaved);
     }
+}
+
+/// Records that «Mi trabajo» was announced.
+#[derive(Default)]
+struct Counting(Mutex<usize>);
+
+impl Listener for Counting {
+    fn session_changed(&self, _session: Option<Session>) {}
+    fn my_work_changed(&self, _state: cac_core::MyWorkState) {
+        *self.0.lock().unwrap() += 1;
+    }
+}
+
+/// Breakage it catches: a first load that fails saying nothing, so the screen
+/// waits for ever; or reading it as «nothing for today».
+#[tokio::test]
+async fn a_first_load_that_fails_is_announced_and_said() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET")).and(path("/api/v1/me/brief")).respond_with(ResponseTemplate::new(503)).mount(&server).await;
+    let heard = Arc::new(Counting::default());
+    let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), heard.clone()).unwrap();
+    core.sign_in(person("u-ana", "ana"), "access-ana".into(), "refresh-ana".into()).unwrap();
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+    assert_eq!(core.my_work().today_brief(Locale::En, today).phase, TodayPhase::Loading);
+    let before = *heard.0.lock().unwrap();
+
+    core.my_work().load_brief().await;
+
+    assert_eq!(core.my_work().today_brief(Locale::En, today).phase, TodayPhase::Failed);
+    assert!(*heard.0.lock().unwrap() > before);
 }

@@ -2,7 +2,7 @@
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::types::OpenTask;
+use super::types::{OpenTask, WorkLens};
 use crate::org_admin::{member_face, OrgMember};
 
 /// El valor de «sin asignar». No puede chocar con un id: los ids son UUID.
@@ -28,6 +28,16 @@ impl TaskFilter {
     pub fn is_filtering(&self) -> bool {
         [&self.query, &self.assignee, &self.priority, &self.tag, &self.category, &self.area].iter().any(|v| !v.trim().is_empty())
     }
+}
+
+/// How many choices narrow or widen «My work» from what it shows by default,
+/// for the one filter button of a phone. The search is not counted: it is in view.
+pub fn filters_set(lens: WorkLens, scoped: bool, include_closed: bool, filter: &TaskFilter) -> u32 {
+    let picked = [&filter.assignee, &filter.priority, &filter.tag, &filter.category, &filter.area];
+    u32::from(lens != WorkLens::default())
+        + u32::from(scoped)
+        + u32::from(include_closed)
+        + picked.iter().filter(|value| !value.trim().is_empty()).count() as u32
 }
 
 /// Sin acentos y en minúsculas: «revision» encuentra «Revisión».
@@ -345,6 +355,27 @@ mod tests {
         // Una persona y tareas sin nadie ya son dos cosas que separar.
         let mixed = [task(1, "a", "high", Some("ana")), task(2, "b", "high", None)];
         assert_eq!(labels(&filter_options(&mixed, &[], &TaskFilter::default())), ["ana"]);
+    }
+
+    /// Breaks it catches: a choice the button does not count (lens, scope,
+    /// finished work or any of the five picks), or counting the search box.
+    #[test]
+    fn every_choice_off_the_default_is_counted_once() {
+        let none = TaskFilter::default();
+        assert_eq!(filters_set(WorkLens::Assigned, false, false, &none), 0);
+        assert_eq!(filters_set(WorkLens::Assigned, false, false, &query("x")), 0);
+        assert_eq!(filters_set(WorkLens::All, false, false, &none), 1);
+        assert_eq!(filters_set(WorkLens::Assigned, true, false, &none), 1);
+        assert_eq!(filters_set(WorkLens::Assigned, false, true, &none), 1);
+        let picks = TaskFilter {
+            query: "x".into(),
+            assignee: "ana".into(),
+            priority: "low".into(),
+            tag: "g".into(),
+            category: "bug".into(),
+            area: "a".into(),
+        };
+        assert_eq!(filters_set(WorkLens::Created, true, true, &picks), 8);
     }
 
     /// Rotura que atrapa: dar por puesto un filtro de espacios.
