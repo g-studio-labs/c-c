@@ -20,9 +20,20 @@ pub(crate) fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
     payload.downcast_ref::<&str>().map(|text| text.to_string()).or_else(|| payload.downcast_ref::<String>().cloned()).unwrap_or_else(|| "panic".to_string())
 }
 
+/// What the runtime says when a panic reaches a function that cannot unwind
+/// (a macOS callback) or a destructor: a second panic, with no cause in it.
+const FOLLOW_UPS: [&str; 2] = ["panic in a function that cannot unwind", "panic in a destructor during cleanup"];
+
 /// Lo deja escrito. Un fallo al escribir se calla: reportar un panic no puede
 /// causar otro dentro del gancho.
+///
+/// A follow-up never replaces the panic that caused it, which was recorded
+/// just before; any other panic does replace what was there, because an
+/// earlier one may have been survived (command-and-control-795).
 pub(crate) fn record(dir: &Path, report: &PanicReport) {
+    if FOLLOW_UPS.contains(&report.message.as_str()) && pending(dir).is_some() {
+        return;
+    }
     if let Ok(text) = serde_json::to_string(report) {
         let _ = std::fs::write(path(dir), text);
     }
@@ -67,6 +78,32 @@ mod tests {
         std::fs::write(path(&dir), "{ no es json").unwrap();
         assert_eq!(pending(&dir), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The abort that follows a panic inside a macOS callback keeps the card
+    /// of the panic that caused it; alone, it is still reported; and a later
+    /// real panic replaces an earlier one.
+    ///
+    /// Breakages it catches: the follow-up overwriting the cause (the card of
+    /// command-and-control-795 said nothing useful); dropping it when there is
+    /// nothing else; keeping the first panic whatever comes later.
+    #[test]
+    fn the_abort_after_a_panic_does_not_hide_its_cause() {
+        let report = |message: &str, location: &str| PanicReport { message: message.into(), location: location.into(), at: "2026-12-31T10:00:00Z".into(), version: "0.1.0".into(), os: "macos".into() };
+        for follow_up in FOLLOW_UPS {
+            let dir = scratch("follow-up");
+            let abort = report(follow_up, "library/core/src/panicking.rs:225:5");
+            record(&dir, &abort);
+            assert_eq!(pending(&dir), Some(abort.clone()));
+            let survived = report("survived", "src/a.rs:1:1");
+            record(&dir, &survived);
+            assert_eq!(pending(&dir), Some(survived));
+            let cause = report("already borrowed", "src/b.rs:2:2");
+            record(&dir, &cause);
+            record(&dir, &abort);
+            assert_eq!(pending(&dir), Some(cause));
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// El texto sale tanto de `panic!("fijo")` como de `panic!("{x}")`.
