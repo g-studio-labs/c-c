@@ -191,6 +191,13 @@ type DMReadEvent struct {
 	At             time.Time `json:"at"`
 }
 
+// PresenceChangedData is the payload of `presence:changed`: somebody showed up
+// and this is the moment their last-seen mark moved to.
+type PresenceChangedData struct {
+	UserID     string    `json:"userId"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+}
+
 // DMAttachment: un fichero de una conversación directa (una captura pegada,
 // un PDF). Lo ven **sólo las dos personas de la conversación**, no la org
 // entera como un adjunto de canal: un directo es privado.

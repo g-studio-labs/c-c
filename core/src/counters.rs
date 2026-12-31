@@ -244,6 +244,18 @@ impl Counters {
         });
     }
 
+    /// Somebody showed up (`presence:changed`): their direct row, if any,
+    /// carries the new sighting without asking for the list again.
+    pub(crate) fn apply_sighting(&self, user_id: &str, seen: &str) {
+        self.update(|data| {
+            for direct in data.dms.iter_mut().flatten().filter(|direct| direct.user_id == user_id) {
+                if crate::comms::newer_sighting(direct.last_seen_at.as_deref(), seen) {
+                    direct.last_seen_at = Some(seen.to_string());
+                }
+            }
+        });
+    }
+
     /// Esa conversación se acaba de marcar leída: su contador se quita ya,
     /// sin volver a contar todos los canales por un cambio que se sabe
     /// (`markRead` en `chat.store.ts` y `dm.store.ts`), y luego se le
@@ -287,6 +299,16 @@ impl Counters {
     /// silenciar uno, que el servidor cuenta distinto.
     pub(crate) async fn reload_channels(&self) {
         self.load_one(Source::Channels).await;
+    }
+
+    /// Lights up direct rows with a fresher `last_seen_at` from the people
+    /// list, without waiting for `/dm/` to be asked again.
+    pub(crate) fn merge_presence(&self, org_id: &str, people: &[crate::comms_wire::Person]) {
+        self.update(|data| {
+            if let Some(dms) = data.dms.as_mut() {
+                crate::comms::fresher_presence(dms, org_id, people);
+            }
+        });
     }
 
     /// Vuelve a pedir las conversaciones privadas ya, sin respiro: tras
@@ -363,8 +385,11 @@ impl Counters {
             }
             Source::Dms => {
                 let asked_at = Instant::now();
-                let Ok(rows) = self.core.get_list::<DmSummary>("/api/v1/dm/").await else { return };
-                self.update(|data| data.dms = Some(rows.clone()));
+                let Ok(mut rows) = self.core.get_list::<DmSummary>("/api/v1/dm/").await else { return };
+                self.update(|data| {
+                    crate::comms::keep_sightings(&mut rows, data.dms.as_deref().unwrap_or_default());
+                    data.dms = Some(rows.clone());
+                });
                 // Con ellas, los avisos saben qué mensaje privado era nuevo.
                 self.core.notices().directs_loaded(&rows, asked_at);
             }

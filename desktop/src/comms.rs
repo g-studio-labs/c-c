@@ -368,6 +368,8 @@ impl Render for CommsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leer el estado es lo que hace que la lista se repinte cuando cambia.
         let _ = Backend::snapshot(cx).read(cx).comms.org_id.is_some();
+        // Presence is re-read while this panel is on screen: repaint with it.
+        let _ = Backend::snapshot(cx).read(cx).comms.people_revision;
         let query = self.filter.read(cx).value().to_string();
         let panel = Backend::core(cx).comms().panel(&query, locale(cx), &chrono::Local::now());
         let theme = cx.theme();
@@ -1143,6 +1145,23 @@ mod tests {
         stop(cx);
     }
 
+    /// Somebody showing up lights their direct row at once, without waiting
+    /// for the next poll.
+    #[gpui_kit::test]
+    fn a_presence_event_lights_the_direct_row_on_screen(cx: &mut TestAppContext) {
+        let server = server();
+        let frame = format!("event: presence:changed\ndata: {{\"userId\":\"u2\",\"lastSeenAt\":\"{}\"}}\n\n", chrono::Utc::now().to_rfc3339());
+        let arrived = held_event(&server, &frame);
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        assert_eq!(label(window, "comms-direct-c1-presence", cx), "sin actividad reciente");
+        arrived.open();
+
+        wait_until(cx, "the direct lights up", |cx| label(window, "comms-direct-c1-presence", cx) == "activo hace poco");
+        stop(cx);
+    }
+
     /// Un mensaje de un canal que se sigue sale como aviso del sistema, y
     /// pulsarlo lleva a su organización y a ese canal; un aviso que no es
     /// de esta app no mueve nada.
@@ -1428,6 +1447,26 @@ mod tests {
         assert!(!on_screen(window, "conversation-header", cx));
         assert_eq!(label(window, "conversation-not-yet", cx), "Todavía no hay nada que leer.");
         assert!(!on_screen(window, "comms-channels-count", cx) && !on_screen(window, "comms-directs-count", cx));
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_direct_lights_up_without_opening_new_conversation(cx: &mut TestAppContext) {
+        let server = server();
+        server.mount(get("/api/v1/users/search").and(query_param("orgId", "o1")).respond_with(ok(json!([
+            { "id": "u2", "username": "luis", "name": "Luis Mora", "lastSeenAt": chrono::Utc::now().to_rfc3339() },
+        ]))));
+        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(100));
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the direct lights up from the people list", |cx| label(window, "comms-direct-c1-presence", cx) == "activo hace poco");
+        // `/dm/` keeps answering with an old mark: re-reading it must not
+        // turn the dot off again.
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(10));
+            cx.run_until_parked();
+            assert_eq!(label(window, "comms-direct-c1-presence", cx), "activo hace poco");
+        }
         stop(cx);
     }
 }

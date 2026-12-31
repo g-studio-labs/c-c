@@ -36,7 +36,7 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 	// Who is around, for the members table. Throttled inside the repository, so
 	// this is one conditional UPDATE every few minutes per person and not one
 	// per request.
-	middleware.UseSeenRecorder(repo.TouchLastSeen)
+	middleware.UseSeenRecorder(service.NewPresenceRecorder(repo, hub))
 	handler.UseSessionCheck(svc.SessionClosed)
 
 	r.Route("/api/v1/auth", func(r chi.Router) {

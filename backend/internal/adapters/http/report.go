@@ -108,7 +108,7 @@ func InitReportRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 	imageProxy := handler.NewImageProxyHandler(reportRepo, store)
 	// Con el registrador de presencia: ver el comentario en el handler — esta
 	// ruta no pasa por el middleware que lo hace en todas las demás.
-	eventsH := handler.NewEventsHandler(hub, repository.NewAuthRepository(db).TouchLastSeen,
+	eventsH := handler.NewEventsHandler(hub, service.NewPresenceRecorder(repository.NewAuthRepository(db), hub),
 		service.NewEventJournal(repository.NewUserEventRepository(db), hub))
 
 	// Admin API — JWT, org-scoped.

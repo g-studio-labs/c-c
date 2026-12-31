@@ -30,7 +30,7 @@ func TestElLatidoDelStreamRegistraPresencia(t *testing.T) {
 
 	var mu sync.Mutex
 	var vistos []string
-	h := NewEventsHandler(events.NewHub(), func(userID string) {
+	h := NewEventsHandler(events.NewHub(), func(userID string, _ []string) {
 		mu.Lock()
 		defer mu.Unlock()
 		vistos = append(vistos, userID)
