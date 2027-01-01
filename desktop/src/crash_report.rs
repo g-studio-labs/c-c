@@ -26,8 +26,8 @@ pub(crate) fn payload_text(payload: &(dyn std::any::Any + Send)) -> String {
 /// abort, and neither says why.
 const CANNOT_UNWIND: &str = "panic in a function that cannot unwind";
 const IN_CLEANUP: &str = "panic in a destructor during cleanup";
-/// Added to an abort with no panic before it: what reached the function was
-/// not a Rust panic, in macOS most likely an Objective-C exception.
+/// Added to an abort with no panic before it: what reached the function
+/// skipped the hook, as an Objective-C exception does in macOS.
 const ALONE: &str = " (no panic came before it on this thread)";
 
 thread_local! {
