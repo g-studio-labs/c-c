@@ -189,8 +189,9 @@ fn a_qr_leaves_on_time_and_a_disconnect_made_elsewhere_is_noticed(cx: &mut TestA
     let server = server();
     connected_computer(&server);
     let link = "/api/v1/linked-pc/pc1/links/k1";
-    server.mount(Mock::given(method("GET")).and(path(link)).respond_with(failing(500)).up_to_n_times(2));
-    server.mount(Mock::given(method("GET")).and(path(link)).respond_with(ok(json!({ "status": "waiting" }))).up_to_n_times(2));
+    let (failure, recovery) = (crate::testing::Gate::default(), crate::testing::Gate::default());
+    server.mount(Mock::given(method("GET")).and(path(link)).respond_with(failure.hold(failing(500))).up_to_n_times(1));
+    server.mount(Mock::given(method("GET")).and(path(link)).respond_with(recovery.hold(ok(json!({ "status": "waiting" })))).up_to_n_times(1));
     server.mount(Mock::given(method("GET")).and(path(link)).respond_with(failing(404)));
     server.mount(Mock::given(method("DELETE")).and(path("/api/v1/linked-pc/pc1/phones/k0")).respond_with(failing(500)).up_to_n_times(1));
     server.mount(Mock::given(method("DELETE")).and(path("/api/v1/linked-pc/pc1/phones/k0")).respond_with(ok(json!(true))));
@@ -203,26 +204,27 @@ fn a_qr_leaves_on_time_and_a_disconnect_made_elsewhere_is_noticed(cx: &mut TestA
     click(window, "pc-remove-phone-0", cx);
     wait_until(cx, "the old error goes away", |cx| !on_screen(window, "pc-problem", cx));
 
+    // The next poll is only scheduled once the previous answer is in: every
+    // advance of the clock waits for that first.
     cx.executor().advance_clock(Duration::from_secs(3));
-    wait_until(cx, "it says cac does not answer", |cx| on_screen(window, "pc-offline", cx));
-    // Past its life, with the server still failing.
+    wait_until(cx, "it asks about the QR", |_| failure.held() == 1);
+    // Past its life while cac has not answered.
     cx.executor().advance_clock(Duration::from_secs(120));
-    // The wait already pending fires first; the age is seen on the next one.
-    for _ in 0..2 {
-        std::thread::sleep(Duration::from_millis(100));
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(3));
-    }
+    failure.open();
+    wait_until(cx, "it says cac does not answer", |cx| on_screen(window, "pc-offline", cx));
+    cx.executor().advance_clock(Duration::from_secs(3));
+    wait_until(cx, "it asks again", |_| recovery.held() == 1);
     wait_until(cx, "the QR leaves", |cx| on_screen(window, "pc-expired", cx));
     assert!(!on_screen(window, "pc-qr", cx));
 
+    // cac answers again, still «waiting»: the dead QR stays off.
+    recovery.open();
+    wait_until(cx, "the silence is over", |cx| !on_screen(window, "pc-offline", cx));
+    assert!(on_screen(window, "pc-expired", cx) && !on_screen(window, "pc-qr", cx), "a late answer brought the QR back");
+
     // And the phone disconnects the computer: what is left says so.
     server.mount(Mock::given(method("GET")).and(path("/api/v1/linked-pc")).respond_with(ok(json!([]))).with_priority(1));
-    for _ in 0..6 {
-        cx.executor().advance_clock(Duration::from_secs(3));
-        std::thread::sleep(Duration::from_millis(100));
-        cx.run_until_parked();
-    }
+    cx.executor().advance_clock(Duration::from_secs(3));
     wait_until(cx, "it offers to connect again", |cx| on_screen(window, "pc-connect", cx));
     std::env::remove_var("CAC_PC_CREDENTIAL_FILE");
 }
