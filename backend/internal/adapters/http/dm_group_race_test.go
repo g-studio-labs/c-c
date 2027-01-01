@@ -307,6 +307,26 @@ func TestAddingSomebodyDoesNotHoldTheGroupWhileItWaits(t *testing.T) {
 	}
 }
 
+// Somebody who joins the organization while adding them waits for the group is
+// refused: locking them with the group held would invert the order above.
+func TestAddingSomebodyWhoJustJoinedIsRefusedWithoutANewLock(t *testing.T) {
+	w := newGroupWorld(t)
+	conv := w.group("ana", "Plan", "bea").ConversationID
+	tx := w.db.Begin()
+	defer tx.Rollback()
+	w.must(tx.Exec(`SELECT 1 FROM dm_conversations WHERE id = ? FOR UPDATE`, conv).Error)
+	add := start(w.call("ana", "POST", "/api/v1/dm/"+conv+"/members", `{"userIds":["eli"]}`))
+	w.waits(add)
+	w.must(w.db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: "eli", Role: domain.OrgRoleMember}).Error)
+	w.must(tx.Rollback().Error)
+	if r := <-add; r.code != 403 || !strings.Contains(r.body, "not-colleagues") {
+		t.Errorf("it answers %+v", r)
+	}
+	if again := w.call("ana", "POST", "/api/v1/dm/"+conv+"/members", `{"userIds":["eli"]}`)(); again.code != 200 {
+		t.Errorf("asking again answers %+v", again)
+	}
+}
+
 // Taken out of the group while leaving the organization: they go once.
 func TestLeavingAGroupTwiceAtOnceLeavesOneLine(t *testing.T) {
 	w := newGroupWorld(t)
