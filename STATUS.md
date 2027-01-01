@@ -20,6 +20,11 @@ pantalla: las apps instaladas no los reciben (`groups=1` los pide). Deshacer:
 desplegar el servidor anterior, que arranca con grupos guardados y no los
 enseña.
 
+**1-ene, grupos privados: el core** (command-and-control-798): lista, hilo,
+líneas de sistema, crear, renombrar, personas y salir, para todas las apps. Con
+un servidor que no los conoce no se ofrecen. Sin pantalla todavía; la fachada
+móvil va en `command-and-control-798-mobile`, sobre la línea de Android.
+
 **24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
 relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
 `listen wait` con «Mi PC» (761) y marcar «no se espera respuesta» (768). Subida

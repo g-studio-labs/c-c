@@ -24,6 +24,7 @@ pub mod comms_wire;
 pub mod counters;
 pub mod dates;
 pub mod device_sessions;
+pub mod dm_group;
 pub mod error;
 pub mod package_download;
 pub mod doc_edit;
@@ -123,6 +124,7 @@ pub use comms::{
     comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
+pub use dm_group::{group_event_text, group_sheet, ClosedGroup, GroupEvent, GroupInfo, GroupMember, GroupMemberRow, GroupPerson, GroupSheet, GROUP_NAME_MAX_CHARS, GROUP_PEOPLE_MAX};
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
 pub use comms_wire::{
     ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, ReactionSummary,

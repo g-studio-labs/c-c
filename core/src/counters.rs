@@ -70,6 +70,7 @@ const RING_THE_BELL: &[&str] = &[
     "chat:message",
     "chat:mention",
     "dm:message",
+    "dm-group:message",
     "meeting:reminder",
     "agent:notice",
     "post:new",
@@ -244,6 +245,27 @@ impl Counters {
         });
     }
 
+    pub(crate) fn forget_direct(&self, conversation_id: &str) {
+        self.update(|data| {
+            if let Some(rows) = data.dms.as_mut() {
+                rows.retain(|direct| direct.conversation_id != conversation_id);
+            }
+        });
+    }
+
+    /// A list without the group in front: either whoever looks was taken out of
+    /// it, and it is closed, or the list was asked for before it existed, and
+    /// its row stays.
+    async fn with_open_group(&self, mut rows: Vec<DmSummary>) -> Vec<DmSummary> {
+        let comms = self.core.comms().state();
+        let Some(crate::comms::Conversation::Direct { conversation_id }) = comms.selected else { return rows };
+        let Some(held) = comms.directs.into_iter().find(|direct| direct.conversation_id == conversation_id && direct.is_group()) else { return rows };
+        if !rows.iter().any(|direct| direct.conversation_id == conversation_id) && self.core.comms().still_in_group(&conversation_id).await {
+            rows.insert(0, held);
+        }
+        rows
+    }
+
     /// Esa conversación se acaba de marcar leída: su contador se quita ya,
     /// sin volver a contar todos los canales por un cambio que se sabe
     /// (`markRead` en `chat.store.ts` y `dm.store.ts`), y luego se le
@@ -363,7 +385,9 @@ impl Counters {
             }
             Source::Dms => {
                 let asked_at = Instant::now();
-                let Ok(rows) = self.core.get_list::<DmSummary>("/api/v1/dm/").await else { return };
+                // A server that does not know the groups ignores it.
+                let Ok(rows) = self.core.get_list::<DmSummary>("/api/v1/dm/?groups=1").await else { return };
+                let rows = self.with_open_group(rows).await;
                 self.update(|data| data.dms = Some(rows.clone()));
                 // Con ellas, los avisos saben qué mensaje privado era nuevo.
                 self.core.notices().directs_loaded(&rows, asked_at);
@@ -406,7 +430,7 @@ impl Counters {
         }
         match event.event.as_str() {
             "chat:message" => self.reload_soon(Source::Channels),
-            "dm:message" => self.reload_soon(Source::Dms),
+            "dm:message" | "dm-group:message" | "dm-group:changed" => self.reload_soon(Source::Dms),
             // Entrar a una organización es haber aceptado su invitación,
             // quizá en otro dispositivo.
             "org:membership" => self.reload_soon(Source::Invitations),

@@ -99,7 +99,7 @@ pub fn row_preview(notice_at: &str, messages: &[ThreadMessage], me: Option<&str>
     let at = instant(notice_at)?;
     messages
         .iter()
-        .filter(|message| me != Some(message.author_user_id.as_str()))
+        .filter(|message| me != Some(message.author_user_id.as_str()) && message.event.is_none())
         .filter_map(|message| instant(&message.created_at).map(|written| (written, message)))
         .filter(|(written, _)| {
             let behind = (at - *written).num_milliseconds();
@@ -143,7 +143,7 @@ pub struct QuickLine {
 /// el último de otra persona, y el último a secas si todos son de quien
 /// mira.
 pub fn notice_message(notice_at: &str, messages: &[ThreadMessage], me: Option<&str>) -> Option<String> {
-    let by_others = |message: &&ThreadMessage| me != Some(message.author_user_id.as_str());
+    let by_others = |message: &&ThreadMessage| me != Some(message.author_user_id.as_str()) && message.event.is_none();
     let matched = instant(notice_at).and_then(|at| {
         messages
             .iter()
@@ -165,7 +165,7 @@ pub fn quick_lines<Viewer: TimeZone>(conversation: &Conversation, messages: &[Th
         .zip(messages)
         .map(|(line, message)| {
             let body = message_body(&message.body, base_url);
-            let mut said = quote_text(&body.text);
+            let mut said = line.event_text.unwrap_or_else(|| quote_text(&body.text));
             if said.is_empty() && !body.pictures.is_empty() {
                 said = format!("📷 {}", text(locale, "chat:picture"));
             }
@@ -399,5 +399,19 @@ mod tests {
         assert_eq!(notice_message("", &messages, me).as_deref(), Some("m2"), "sin hora, el último de otra persona");
         assert_eq!(notice_message("", &messages[2..], me).as_deref(), Some("mine"), "si todos son míos, el último");
         assert_eq!(notice_message("", &[], me), None);
+    }
+
+    /// Breakages it catches: a line of cac, which has no text, taken as the
+    /// message of the notice; that line empty in the quick view.
+    #[test]
+    fn what_cac_says_in_a_group_is_not_the_message_of_a_notice() {
+        let mut joined = message("s1", "luis", "2026-11-26T11:00:04Z", "");
+        joined.system = true;
+        joined.event = Some(crate::dm_group::GroupEvent { action: "left".into(), ..Default::default() });
+        let messages = vec![message("m1", "bea", "2026-11-26T11:00:03Z", "hola"), joined];
+        assert_eq!(row_preview("2026-11-26T11:00:05Z", &messages, Some("u1")).as_deref(), Some("hola"));
+        assert_eq!(notice_message("2026-11-26T11:00:05Z", &messages, Some("u1")).as_deref(), Some("m1"));
+        let lines = quick_lines(&direct("g1"), &messages, Some("u1"), Locale::Es, BASE, &now());
+        assert_eq!(lines[1].text, "luis nombre salió del grupo");
     }
 }
