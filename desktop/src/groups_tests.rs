@@ -403,7 +403,7 @@ fn leaving_asks_and_goes_back_to_the_list(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn being_taken_out_says_so(cx: &mut TestAppContext) {
     let (server, fake) = server(|_| {});
-    let (window, workspace) = open_with_workspace(&server, cx);
+    let window = open(&server, cx);
     open_sheet(window, cx);
     fake.0.lock().unwrap().inside = false;
     click(window, "group-rename", cx);
@@ -411,8 +411,27 @@ fn being_taken_out_says_so(cx: &mut TestAppContext) {
     wait_until(cx, "told", |cx| on_screen(window, "conversation-closed", cx));
     assert_eq!(label(window, "conversation-closed", cx), "Ya no estás en este grupo.");
     assert!(!on_screen(window, "group-sheet", cx) && !on_screen(window, "comms-direct-g1", cx));
+    stop(cx);
+}
+
+/// Breakage: whoever is taken out with the sheet closed and a change on its way
+/// being told twice, in the conversation and in a notice.
+#[gpui_kit::test]
+fn being_taken_out_during_a_change_is_said_once(cx: &mut TestAppContext) {
+    let (server, fake) = server(|group| group.refuse = Some((404, "not-found")));
+    let (window, workspace) = open_with_workspace(&server, cx);
+    open_sheet(window, cx);
+    let gate = fake.hold();
+    click(window, "group-rename", cx);
+    press(window, "enter", cx);
+    wait_until(cx, "it is on its way", |_| gate.held() == 1);
+    press(window, "escape", cx);
+    press(window, "escape", cx);
+    assert!(!on_screen(window, "group-sheet", cx) && on_screen(window, "conversation-members", cx));
+    fake.set(|group| group.inside = false);
+    gate.open();
     let work = cx.update(|cx| workspace.read(cx).comms.read(cx).group_work.clone());
-    wait_until(cx, "the change is answered", |cx| !cx.update(|cx| work.read(cx).is_changing("g1")));
+    wait_until(cx, "told", |cx| on_screen(window, "conversation-closed", cx) && !cx.update(|cx| work.read(cx).is_changing("g1")));
     assert!(!on_screen(window, "group-notice", cx), "said twice");
     stop(cx);
 }
