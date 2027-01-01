@@ -32,8 +32,9 @@ use std::time::Duration;
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::app_link::plain_id;
+use crate::app_link::{app_route, plain_id};
 use crate::comms::Conversation;
+use crate::comms_text::notice_text;
 use crate::counters::{count_badge, rings_bell};
 use crate::doc_links::{doc_link, DocLink};
 use crate::error::ApiError;
@@ -287,6 +288,12 @@ pub enum InboxTarget {
     NotHere,
 }
 
+/// Whether a notice has nowhere to go: an agent that gave no link sends the
+/// root, which is a page on the web and no place of what it says.
+pub fn leads_nowhere(link: &str, base_url: &str) -> bool {
+    link.trim().is_empty() || app_route(link, base_url).is_some_and(|route| route.split(['?', '#']).next().unwrap_or_default().trim_end_matches('/').is_empty())
+}
+
 /// A dónde lleva un enlace de la bandeja (los que escribe el servidor).
 ///
 /// Todo id que sale de aquí acaba pegado en una ruta de la API (la tarea, el
@@ -409,7 +416,7 @@ fn row_of<Viewer: TimeZone>(item: &InboxItem, now: &DateTime<Viewer>, locale: Lo
     InboxRow {
         id: item.id.clone(),
         title: item.title.clone(),
-        body: item.body.clone(),
+        body: notice_text(&item.body),
         tag: tag.map(|tag| text(locale, &format!("notifications:kind.{tag}"))),
         icon,
         tone,
@@ -457,14 +464,14 @@ fn groups_of<Viewer: TimeZone>(items: &[&InboxItem], state: &InboxState, read: b
             let detail = match family_of(&newest.kind) {
                 Family::Direct => text_count(locale, "notifications:directCount", loaded),
                 Family::Item | Family::Ci => newest.title.clone(),
-                _ => newest.body.clone(),
+                _ => notice_text(&newest.body),
             };
             let is_expanded = !alone && expanded.contains(&key);
             let hidden = tally.map_or(0, |tally| tally.total - loaded);
             InboxGroup {
                 alone,
                 title: if alone { newest.title.clone() } else { label_of(newest) },
-                detail: if alone { newest.body.clone() } else { detail },
+                detail: if alone { notice_text(&newest.body) } else { detail },
                 count,
                 tag: tag.map(|tag| text(locale, &format!("notifications:kind.{tag}"))),
                 icon: if mention { InboxIcon::Mention } else { icon },
@@ -816,6 +823,24 @@ mod tests {
         assert_eq!(chat.rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["1", "2"]);
         assert_eq!(chat.showing.as_deref(), Some("Se ven 2 de 52. El resto sigue en la conversación."));
         assert!(open.unread[3].rows.is_empty(), "las demás siguen plegadas");
+    }
+
+    /// Breaks it catches: a notice showing the marks of its markdown, in a row
+    /// by itself, in a folded conversation or inside an open one.
+    #[test]
+    fn a_notice_is_read_without_its_markdown() {
+        let said = |id: &str, key: &str| InboxItem {
+            group_key: Some(key.into()),
+            body: "Bea: **Falta uno** de [hoy](https://x.test) en ```cargo test``` y __init__".into(),
+            ..item(id, "chat:message", "2026-11-18T09:00:00Z", false)
+        };
+        let feed = InboxFeed { items: vec![said("1", "chat:a"), said("2", "chat:a"), said("3", "chat:b")], unread: 3, groups: vec![] };
+        let state = InboxState { org_id: Some("o1".into()), loaded: true, failed: false, feed };
+        let panel = inbox_panel(&state, InboxTab::All, &HashSet::from(["chat:a".to_string()]), Locale::Es, &now());
+        for group in &panel.unread {
+            assert_eq!(group.detail, "Bea: Falta uno de hoy en cargo test y __init__");
+            assert!(!group.rows.is_empty() && group.rows.iter().all(|row| row.body == "Bea: Falta uno de hoy en cargo test y __init__"));
+        }
     }
 
     /// Antes de que llegue la bandeja el panel no sabe, y no dice «Nada

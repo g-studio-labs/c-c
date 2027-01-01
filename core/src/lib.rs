@@ -179,7 +179,7 @@ pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
     can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
-    agenda_groups, agenda_outline, work_outline, filters_set, OutlineRow, WorkSection, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
+    agenda_groups, agenda_outline, work_outline, filters_set, OutlineRow, WorkFolds, WorkSection, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
     today_refusal_phrase, today_sections, today_target, today_view, TodayBlock, TodayPhase, TodayRow, TodayView, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
@@ -192,7 +192,7 @@ pub use mywork::{
 pub use alerts::{alert_for, org_line, AlertText, AlertVar, SystemAlert};
 pub use notice_prefs::{pref_rows, DeliveryLog, Delivered, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
 pub use notice::{channel_notice, direct_notice, Announcement, NoticeKind, NoticeTarget, Notices, Viewer};
-pub use inbox::{group_key_of, inbox_panel, link_target, time_ago, GroupTally, Inbox, InboxFeed, InboxGroup, InboxIcon, InboxItem, InboxPanel, InboxRow, InboxState, InboxTab, InboxTarget, InboxTone, INBOX_TABS};
+pub use inbox::{group_key_of, inbox_panel, leads_nowhere, link_target, time_ago, GroupTally, Inbox, InboxFeed, InboxGroup, InboxIcon, InboxItem, InboxPanel, InboxRow, InboxState, InboxTab, InboxTarget, InboxTone, INBOX_TABS};
 pub use inbox_peek::{notice_message, peek_path, previews_wanted, quick_lines, row_preview, with_previews, PreviewWanted, QuickLine, PEEK_LIMIT};
 pub use notice_sound::{render, tone_for, Chime, Tone, TONE_GAP};
 pub use nav::{docs_reachable_from_scope, tree_click, Looking, NodeKind, TreeClick};

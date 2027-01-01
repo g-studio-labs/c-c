@@ -35,7 +35,7 @@ pub use calendar::{
 };
 pub use filter::{filter_options, filters_set, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
 pub use list::{agenda_groups, day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
-pub use outline::{agenda_outline, work_outline, OutlineRow, WorkSection};
+pub use outline::{agenda_outline, work_outline, OutlineRow, WorkFolds, WorkSection};
 pub use today::{
     today_refusal_phrase, today_sections, today_target, today_view, Brief, BriefCounts, BriefLine, BriefSections, TodayBlock, TodayOpened, TodayPhase,
     TodayRow, TodaySection, TodayTarget, TodayView, TODAY_DOC_UNSAVED, TODAY_ORG_GONE,

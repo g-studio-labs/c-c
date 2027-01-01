@@ -887,23 +887,41 @@ async fn how_my_work_is_grouped_is_remembered() {
     assert!(again.work_by_date());
 }
 
-/// Breaks it catches: forgetting which space was left unfolded on the next
-/// start, not folding it on a second tap, or one organization taking
-/// another's.
+/// Breaks it catches: forgetting on the next start which spaces were left folded
+/// or showing everything, not undoing it on a second tap, one space taking
+/// another's place, or one organization taking another's.
 #[tokio::test]
-async fn the_unfolded_space_is_remembered_by_organization() {
+async fn what_was_folded_is_remembered_by_organization() {
     let rig = rig(Vec::new()).await;
-    assert_eq!(rig.core.work_open_space("o1"), None);
-    rig.core.toggle_work_space("o1", "a").unwrap();
-    rig.core.toggle_work_space("o2", "z").unwrap();
+    let folds = |core: &Core, org: &str| {
+        let folds = core.work_folds(org);
+        (folds.open.into_iter().collect::<Vec<_>>().join(" "), folds.folded.into_iter().collect::<Vec<_>>().join(" "))
+    };
+    let said = |open: &str, folded: &str| (open.to_string(), folded.to_string());
+    assert_eq!(folds(&rig.core, "o1"), said("", ""));
+    for (org, open, folded) in [("o1", "a", "c"), ("o1", "b", "d"), ("o2", "y", "z")] {
+        rig.core.toggle_work_space(org, open).unwrap();
+        rig.core.fold_work_space(org, folded).unwrap();
+    }
     let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
-    assert_eq!(again.work_open_space("o1").as_deref(), Some("a"));
+    assert_eq!(folds(&again, "o1"), said("a b", "c d"));
+    assert_eq!(folds(&again, "o2"), said("y", "z"));
 
-    again.toggle_work_space("o1", "b").unwrap();
-    assert_eq!(again.work_open_space("o1").as_deref(), Some("b"));
-    again.toggle_work_space("o1", "b").unwrap();
-    assert_eq!(again.work_open_space("o1"), None);
-    assert_eq!(again.work_open_space("o2").as_deref(), Some("z"));
+    again.toggle_work_space("o1", "a").unwrap();
+    again.fold_work_space("o1", "c").unwrap();
+    assert_eq!(folds(&again, "o1"), said("b", "d"));
+    assert_eq!(folds(&again, "o2"), said("y", "z"));
+}
+
+/// Breaks it catches: losing what was open when it was kept as one space for
+/// each organization.
+#[tokio::test]
+async fn the_space_left_open_by_an_older_version_is_still_open() {
+    let rig = rig(Vec::new()).await;
+    rig.storage.set("work-open-space", r#"{"o1":"a","o2":["y","z"]}"#).unwrap();
+    rig.core.toggle_work_space("o1", "b").unwrap();
+    assert_eq!(rig.core.work_folds("o1").open, ["a".to_string(), "b".to_string()].into());
+    assert_eq!(rig.core.work_folds("o2").open, ["y".to_string(), "z".to_string()].into());
 }
 
 /// Breaks it catches: «clear filters» leaving the lens, the scope or the

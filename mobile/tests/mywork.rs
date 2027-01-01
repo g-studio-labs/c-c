@@ -55,9 +55,16 @@ fn today_and_the_list_come_from_the_core() {
     assert!(folded.sections.iter().all(|section| !section.open));
     assert_eq!(folded.sections[0].rows[0].progress.as_deref(), Some("1 of 2"));
     assert!(folded.sections[0].rows[1].nested);
+    let open = || list(&TaskFilter::default()).sections.iter().map(|section| section.open).collect::<Vec<_>>();
     core.toggle_work_space("s2".into());
-    let open: Vec<bool> = list(&TaskFilter::default()).sections.iter().map(|section| section.open).collect();
-    assert_eq!(open, [false, true]);
+    assert_eq!(open(), [false, true]);
+    core.toggle_work_space("s1".into());
+    assert_eq!(open(), [true, true]);
+    core.fold_work_space("s1".into());
+    let folded = || list(&TaskFilter::default()).sections.iter().map(|section| section.folded).collect::<Vec<_>>();
+    assert_eq!(folded(), [true, false]);
+    core.fold_work_space("s1".into());
+    assert_eq!(folded(), [false, false]);
 
     let picked = list(&TaskFilter { priority: "high".into(), ..TaskFilter::default() });
     assert_eq!((picked.shown, picked.total, picked.filters), (0, 3, 1));
