@@ -44,12 +44,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
@@ -194,9 +196,13 @@ private fun TabBar(tab: Int, unread: String?, waiting: String?, more: Boolean, o
                 drawRect(primary, Offset(width * if (layoutDirection == LayoutDirection.Rtl) 2 - at else at, 0f), Size(width, 2.dp.toPx()))
             }.navigationBarsPadding().selectableGroup(),
         ) {
-            Tab(R.drawable.ic_inbox, texts["nav:mobile.myWork"], !more && tab == 0, Modifier.weight(1f)) { onTab(0) }
-            Tab(R.drawable.ic_messages, texts["nav:mobile.comms"], !more && tab == 1, Modifier.weight(1f), unread) { onTab(1) }
-            Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), waiting, onClick = onMore)
+            // A third of the screen does not hold «Comunicación» at double size, so the bar's text stops growing before it is cut.
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.5f))) {
+                Tab(R.drawable.ic_inbox, texts["nav:mobile.myWork"], !more && tab == 0, Modifier.weight(1f)) { onTab(0) }
+                Tab(R.drawable.ic_messages, texts["nav:mobile.comms"], !more && tab == 1, Modifier.weight(1f), unread) { onTab(1) }
+                Tab(R.drawable.ic_more, texts["nav:mobile.more"], more, Modifier.weight(1f), waiting, onClick = onMore)
+            }
         }
     }
 }
