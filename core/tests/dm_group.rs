@@ -157,7 +157,11 @@ impl Respond for Fake {
                 group.members.retain(|id| *id != gone);
                 ok(group.info())
             }
-            ("GET", "/g1/messages") => ok(json!(group.lines)),
+            ("GET", "/g1/messages") => {
+                let asked = request.url.query_pairs().any(|(key, value)| key == "groups" && value == "1");
+                ok(group.lines.iter().filter(|line| asked || line["kind"].is_null()).cloned().collect())
+            }
+            ("GET", route) if route.starts_with("/g1/attachments/") => refused(404, "not-found"),
             _ => ok(json!({})),
         }
     }
@@ -268,9 +272,9 @@ impl Rig {
     }
 
     /// The group closed, without an error and without anything else in front.
-    fn assert_closed(&self, phrase: &str) {
+    fn assert_closed(&self, phrase: Option<&str>) {
         let state = self.core.comms().state();
-        assert_eq!(state.closed_group.as_ref().map(|closed| closed.phrase(Locale::Es)).as_deref(), Some(phrase));
+        assert_eq!(state.closed_group.as_ref().map(|closed| closed.phrase(Locale::Es)), Some(phrase.map(String::from)));
         assert_eq!(state.selected, None, "something else took its place by itself");
         assert!(!state.directs.iter().any(|direct| direct.conversation_id == "g1"));
         let thread = self.core.chat().state();
@@ -375,7 +379,7 @@ async fn being_taken_out_closes_the_group_with_a_phrase() {
     rig.open_group().await;
     rig.change(|group| group.inside = false);
     rig.core.chat().refresh().await;
-    rig.assert_closed("Ya no estás en «Plan».");
+    rig.assert_closed(Some("Ya no estás en este grupo."));
     rig.core.chat().follow().await;
     assert!(rig.requests("POST", "/api/v1/task-spaces/gen/chat/read").await.is_empty());
 
@@ -396,14 +400,14 @@ async fn every_way_of_finding_out_closes_it() {
     assert!(opening.core.comms().select(g1()));
     opening.change(|group| group.inside = false);
     opening.core.chat().follow().await;
-    opening.assert_closed("Ya no estás en «Plan».");
+    opening.assert_closed(Some("Ya no estás en este grupo."));
     opening.core.stream().stop();
 
     let listing = rig().await;
     listing.open_group().await;
     listing.change(|group| group.inside = false);
     listing.core.counters().refresh().await;
-    listing.assert_closed("Ya no estás en «Plan».");
+    listing.assert_closed(Some("Ya no estás en este grupo."));
     listing.core.stream().stop();
 
     let writing = rig().await;
@@ -413,7 +417,7 @@ async fn every_way_of_finding_out_closes_it() {
     assert_eq!(writing.core.comms().state().selected, Some(g1()), "a message that is gone closed the group");
     writing.change(|group| group.inside = false);
     assert_eq!(code(writing.core.chat().send(g1(), "hola".into(), None).await), "not-in-group");
-    writing.assert_closed("Ya no estás en «Plan».");
+    writing.assert_closed(Some("Ya no estás en este grupo."));
     writing.core.stream().stop();
 }
 
@@ -492,10 +496,10 @@ async fn a_group_is_renamed_and_people_come_and_go() {
 }
 
 /// Breakages it catches: «you are no longer in it» to somebody who chose to
-/// leave; taking oneself out by the route that answers with a group; not
+/// leave from here; taking oneself out by the route that answers with a group; not
 /// warning the owner; a failure to leave that closes the group anyway.
 #[tokio::test]
-async fn leaving_says_that_one_left() {
+async fn leaving_closes_it_without_a_phrase() {
     let rig = rig_with(|group| group.members = vec!["u1".into(), "u2".into()]).await;
     rig.open_group().await;
     let comms = rig.core.comms();
@@ -509,7 +513,7 @@ async fn leaving_says_that_one_left() {
 
     comms.remove_from_group("g1", "u1").await.unwrap();
     assert_eq!(rig.requests("POST", "/api/v1/dm/g1/leave").await.len(), 2);
-    rig.assert_closed("Saliste de «Plan».");
+    rig.assert_closed(None);
     rig.core.stream().stop();
 }
 
@@ -553,6 +557,46 @@ async fn a_change_in_a_group_that_is_not_open_reaches_its_row() {
     rig.change(|group| group.name = "Viaje".into());
     said.open();
     until("the row is renamed", || rig.core.comms().state().directs[0].shown_name() == "Viaje").await;
+    rig.core.stream().stop();
+}
+
+/// Taken out, or having left from another device.
+///
+/// Breakages it catches: the conversation staying on screen; the bell keeping
+/// its count, when the server already took the group out of it.
+#[tokio::test]
+async fn whoever_is_taken_out_is_told_at_once() {
+    let rig = rig().await;
+    let said = rig.events("event: dm-group:removed\ndata: {\"conversationId\":\"g1\"}\n\n").await;
+    rig.open_group().await;
+    // Nothing else has answered yet: only the event can tell.
+    Mock::given(method("GET")).and(path("/api/v1/dm/")).respond_with(Gate::default().hold(ok(json!([])))).with_priority(1).mount(&rig.server).await;
+    let bell = rig.requests("GET", "/api/v1/notifications/").await.len();
+    said.open();
+    until("it closes", || rig.core.comms().state().closed_group.is_some()).await;
+    rig.assert_closed(Some("Ya no estás en este grupo."));
+    for _ in 0..300 {
+        if rig.requests("GET", "/api/v1/notifications/").await.len() > bell {
+            rig.core.stream().stop();
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the bell was not counted again");
+}
+
+/// Breakages it catches: «that does not exist» for a file from before one
+/// joined; the same phrase in a pair, where it is gone.
+#[tokio::test]
+async fn a_file_from_before_one_joined_is_not_available() {
+    let rig = rig().await;
+    rig.core.open_workspace().await;
+    let path = "/api/v1/dm/g1/attachments/a1/raw";
+    assert_eq!(code(rig.core.chat().picture(path).await), "attachment-unavailable");
+    let target = std::env::temp_dir().join(format!("cac-dm-group-{}", std::process::id()));
+    assert_eq!(code(rig.core.chat().save_file(path, &target).await), "attachment-unavailable");
+    Mock::given(method("GET")).and(path_regex("^/api/v1/dm/c1/attachments/")).respond_with(refused(404, "not-found")).with_priority(1).mount(&rig.server).await;
+    assert_ne!(code(rig.core.chat().picture("/api/v1/dm/c1/attachments/a1/raw").await), "attachment-unavailable");
     rig.core.stream().stop();
 }
 

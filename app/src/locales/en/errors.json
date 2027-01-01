@@ -431,5 +431,6 @@
   "not-the-group-owner": "Only the owner of the group can remove somebody else.",
   "member-not-found": "That person is no longer in the group.",
   "group-in-person": "Who is in a private group is decided in person, not with a token.",
+  "attachment-unavailable": "This file is not available.",
   "not-in-group": "You are no longer in that group."
 }

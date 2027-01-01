@@ -92,13 +92,13 @@ pub struct ClosedGroup {
     pub org_id: String,
     pub conversation_id: String,
     pub name: String,
-    /// They left themselves.
+    /// They left from here: nothing to tell them.
     pub left: bool,
 }
 
 impl ClosedGroup {
-    pub fn phrase(&self, locale: Locale) -> String {
-        text_with(locale, if self.left { "chat:groupYouLeft" } else { "chat:groupClosed" }, &[("name", &self.name)])
+    pub fn phrase(&self, locale: Locale) -> Option<String> {
+        (!self.left).then(|| text(locale, "chat:groupClosed"))
     }
 }
 
@@ -188,7 +188,7 @@ pub fn group_event_text(event: &GroupEvent, author_id: &str, author_name: &str, 
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct GroupChangedEvent {
+struct GroupEventPlace {
     conversation_id: String,
 }
 
@@ -454,8 +454,12 @@ impl Comms {
                 }
                 self.publish();
             }
+            "dm-group:removed" => {
+                let Ok(said) = serde_json::from_str::<GroupEventPlace>(&event.data) else { return };
+                self.close_group(&said.conversation_id);
+            }
             "dm-group:changed" => {
-                let Ok(said) = serde_json::from_str::<GroupChangedEvent>(&event.data) else { return };
+                let Ok(said) = serde_json::from_str::<GroupEventPlace>(&event.data) else { return };
                 if self.data().groups.details.contains_key(&said.conversation_id) {
                     let comms = self.core.comms();
                     tokio::spawn(async move { comms.load_group(&said.conversation_id).await });
@@ -464,6 +468,15 @@ impl Comms {
             _ => {}
         }
     }
+}
+
+/// What was uploaded before one joined answers 404, the same as what is gone.
+pub(crate) fn file_refused(comms: &Comms, path: &str, error: ApiError) -> ApiError {
+    let group = path.strip_prefix("/api/v1/dm/").and_then(|rest| rest.split('/').next()).is_some_and(|id| comms.is_group(id));
+    if group && matches!(error, ApiError::Server { status: 404, .. }) {
+        return ApiError::Server { status: 404, code: "attachment-unavailable".into(), message: "That file is not available".into() };
+    }
+    error
 }
 
 pub(crate) fn not_in_group() -> ApiError {
@@ -550,7 +563,7 @@ mod tests {
     fn every_refusal_has_a_phrase() {
         for code in [
             "not-a-group", "group-needs-people", "group-needs-a-name", "group-name-too-long", "group-too-many-people", "group-not-colleagues",
-            "not-the-group-owner", "member-not-found", "group-in-person", "not-in-group", "not-a-user-message", "reply-elsewhere", "not-found",
+            "not-the-group-owner", "member-not-found", "group-in-person", "not-in-group", "attachment-unavailable", "not-a-user-message", "reply-elsewhere", "not-found",
         ] {
             let phrase = |locale| crate::texts::error_phrase(locale, &refusal(code, "raw"), None);
             // A phrase missing in Spanish comes out in English.

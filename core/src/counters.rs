@@ -431,6 +431,11 @@ impl Counters {
         match event.event.as_str() {
             "chat:message" => self.reload_soon(Source::Channels),
             "dm:message" | "dm-group:message" | "dm-group:changed" => self.reload_soon(Source::Dms),
+            // The server takes the rows of that group out of the bell.
+            "dm-group:removed" => {
+                self.reload_soon(Source::Notifications);
+                self.reload_soon(Source::Dms);
+            }
             // Entrar a una organización es haber aceptado su invitación,
             // quizá en otro dispositivo.
             "org:membership" => self.reload_soon(Source::Invitations),
