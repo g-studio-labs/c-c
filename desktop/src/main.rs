@@ -47,6 +47,7 @@ mod editor_menu;
 mod file_log;
 mod files;
 mod goals;
+mod group_work;
 mod groups;
 #[cfg(test)]
 mod groups_tests;

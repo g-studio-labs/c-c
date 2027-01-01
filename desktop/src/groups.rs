@@ -3,10 +3,8 @@
 //! Who may do what, what is asked first and every phrase of a refusal come
 //! from the core (`cac_core::dm_group`).
 
-use std::future::Future;
-
 use cac_core::task::Question;
-use cac_core::{ApiError, Core, GroupMemberRow, Person};
+use cac_core::{GroupMemberRow, Person};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -17,7 +15,8 @@ use gpui_kit::*;
 
 use crate::ask::question_dialog;
 use crate::backend::Backend;
-use crate::comms::{dialog_shell, DialogClosed};
+use crate::comms::{dialog_shell, people_failed, DialogClosed, PeopleState};
+use crate::group_work::{names, Ended, GroupChange, GroupWork};
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 
@@ -30,9 +29,9 @@ struct Picker {
 }
 
 impl Picker {
-    fn new<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Self {
+    fn new<V: 'static>(chosen: Vec<Person>, window: &mut Window, cx: &mut Context<V>) -> Self {
         let placeholder = tr(cx, "common:last.findSomebody");
-        Self { search: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), chosen: Vec::new() }
+        Self { search: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), chosen }
     }
 
     fn query(&self, cx: &App) -> String {
@@ -64,16 +63,9 @@ impl Picker {
         true
     }
 
-    fn ids(&self) -> Vec<String> {
-        self.chosen.iter().map(|person| person.id.clone()).collect()
-    }
-
-    fn names(&self) -> Vec<String> {
-        self.chosen.iter().map(|person| person.shown_name().to_string()).collect()
-    }
-
-    /// The box, the chosen ones and the people offered.
-    fn render<V: 'static>(&self, offered: Vec<Person>, loaded: bool, toggle: fn(&mut V, &Person, &mut Context<V>), cx: &mut Context<V>) -> Div {
+    /// The box, the chosen ones and the people offered. While `busy`, what was
+    /// chosen is on its way and nothing of it can be changed.
+    fn render<V: PicksPeople>(&self, offered: Vec<Person>, state: PeopleState, busy: bool, cx: &mut Context<V>) -> Div {
         let theme = cx.theme();
         let (muted, hover, border, primary) = (theme.muted_foreground, theme.accent, theme.border, theme.primary);
         let chips: Vec<AnyElement> = self
@@ -92,9 +84,12 @@ impl Picker {
                     .px_2()
                     .py_0p5()
                     .leading_xs()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| toggle(this, &gone, cx)))
+                    .map(|this| {
+                        if busy {
+                            return this.opacity(0.5);
+                        }
+                        this.cursor_pointer().hover(move |style| style.bg(hover)).on_click(cx.listener(move |this, _, _, cx| this.toggle(&gone, cx)))
+                    })
                     .aria_label(name.clone())
                     .child(name)
                     .child(Icon::new(Lucide::X).size_3().text_color(muted))
@@ -119,9 +114,12 @@ impl Picker {
                     .px_2()
                     .py_1p5()
                     .leading_sm()
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(hover))
-                    .on_click(cx.listener(move |this, _, _, cx| toggle(this, &picked, cx)))
+                    .map(|this| {
+                        if busy {
+                            return this.opacity(0.5);
+                        }
+                        this.cursor_pointer().hover(move |style| style.bg(hover)).on_click(cx.listener(move |this, _, _, cx| this.toggle(&picked, cx)))
+                    })
                     .aria_label(name.clone())
                     .aria_selected(chosen)
                     .child(div().size_4().flex_none().when(chosen, |this| this.child(Icon::new(Lucide::Check).size_4().text_color(primary))))
@@ -131,23 +129,32 @@ impl Picker {
                     .into_any_element()
             })
             .collect();
-        let nobody = loaded && rows.is_empty();
+        let nobody = state == PeopleState::Loaded && rows.is_empty();
+        let failed = (state == PeopleState::Failed && rows.is_empty()).then(|| people_failed(V::load_people, cx));
         div()
             .w_full()
             .flex()
             .flex_col()
             .gap_2()
-            .child(Input::new(&self.search).id("group-search").prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)))
+            .child(Input::new(&self.search).id("group-search").disabled(busy).prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)))
             .when(!chips.is_empty(), |this| this.child(div().flex().flex_wrap().gap_1().children(chips)))
             .when(nobody, |this| {
                 this.child(div().id("group-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support())
             })
+            .children(failed)
             .when(!rows.is_empty(), |this| this.child(div().id("group-people").max_h(px(LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().gap_0p5().children(rows)))
     }
 }
 
-fn problem_line(problem: Option<&String>, cx: &App) -> Option<impl IntoElement> {
-    let problem = problem?.clone();
+/// A dialog with a [`Picker`].
+trait PicksPeople: 'static + Sized {
+    fn toggle(&mut self, person: &Person, cx: &mut Context<Self>);
+    /// Brings the people offered, again if they could not be read.
+    fn load_people(&mut self, cx: &mut Context<Self>);
+}
+
+fn problem_line(problem: Option<String>, cx: &App) -> Option<impl IntoElement> {
+    let problem = problem?;
     Some(div().id("group-problem").w_full().leading_xs().text_color(cx.theme().danger).aria_label(problem.clone()).child(problem).test_support())
 }
 
@@ -171,15 +178,55 @@ fn action(id: &'static str, label: String) -> Button {
     Button::new(id).small().h_8().px_3().label(label)
 }
 
+/// What failed in a group with no dialog in front to say it. It stays until it
+/// is closed: whoever asked is somewhere else.
+pub(crate) fn failure_notice(work: &Entity<GroupWork>, cx: &App) -> Option<AnyElement> {
+    let (id, said) = work.read(cx).unsaid(cx)?;
+    let theme = cx.theme();
+    let work = work.clone();
+    Some(
+        div().absolute().top(px(104.)).left_0().right_0().px_4().flex().justify_center().child(
+            div()
+                .id("group-notice")
+                .occlude()
+                .max_w(px(460.))
+                .flex()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme.border)
+                .bg(theme.popover)
+                .text_color(theme.foreground)
+                .shadow_lg()
+                .leading_sm()
+                .aria_label(said.clone())
+                .child(Icon::new(Lucide::TriangleAlert).size_4().flex_none().mt(px(2.)).text_color(theme.warning))
+                .child(div().min_w_0().flex_1().child(said))
+                .child(
+                    Button::new("group-notice-close")
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(Lucide::X))
+                        .tooltip(tr(cx, "common:action.close"))
+                        .on_click(move |_, _, cx| work.update(cx, |work, cx| work.dismiss(id, cx))),
+                )
+                .test_support(),
+        )
+        .into_any_element(),
+    )
+}
+
 // ── «Nuevo grupo» ───────────────────────────────────────────────────────
 
 pub struct NewGroup {
+    work: Entity<GroupWork>,
     name: Entity<InputState>,
     picker: Picker,
-    org_id: Option<String>,
-    busy: bool,
-    problem: Option<String>,
-    loaded: bool,
+    org_id: String,
+    people: PeopleState,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -187,21 +234,29 @@ pub struct NewGroup {
 impl EventEmitter<DialogClosed> for NewGroup {}
 
 impl NewGroup {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// With what was written in the one still being created, or that failed.
+    pub(crate) fn new(org_id: String, work: Entity<GroupWork>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (written, chosen) = work.read(cx).new_group(&org_id).map(|task| (task.name.clone(), task.people.clone())).unwrap_or_default();
+        let busy = work.read(cx).is_creating(&org_id);
         let placeholder = tr(cx, "chat:groupName");
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        let picker = Picker::new(window, cx);
-        name.update(cx, |name, cx| name.focus(window, cx));
-        let on_name = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, _, cx| {
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(written));
+        let picker = Picker::new(chosen, window, cx);
+        let focus = cx.focus_handle();
+        if busy {
+            focus.focus(window, cx);
+        } else {
+            name.update(cx, |name, cx| name.focus(window, cx));
+        }
+        let on_name = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                this.create(cx);
+                this.create(window, cx);
             }
         });
         let on_search = cx.subscribe_in(&picker.search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let offered = Backend::core(cx).comms().people(&this.picker.query(cx));
                 if !this.picker.take_first(offered, window, cx) {
-                    this.create(cx);
+                    this.create(window, cx);
                 }
                 cx.notify();
             }
@@ -211,69 +266,71 @@ impl NewGroup {
         // The people are of one organization: moving to another closes it.
         let snapshot = Backend::snapshot(cx);
         let on_snapshot = cx.observe(&snapshot, |this, snapshot, cx| {
-            if snapshot.read(cx).comms.org_id != this.org_id {
+            if snapshot.read(cx).comms.org_id.as_ref() != Some(&this.org_id) {
                 cx.emit(DialogClosed);
             }
         });
-        let org_id = snapshot.read(cx).comms.org_id.clone();
-        let people = Backend::ask(cx, |core| async move { core.comms().load_people().await });
-        cx.spawn(async move |this, cx| {
-            let _ = people.await;
-            this.update(cx, |this, cx| {
-                this.loaded = true;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-        Self { name, picker, org_id, busy: false, problem: None, loaded: false, focus: cx.focus_handle(), _subscriptions: vec![on_name, on_search, on_snapshot] }
+        let on_work = cx.observe(&work, |_, _, cx| cx.notify());
+        let on_ended = cx.subscribe_in(&work, window, |this, _, ended: &Ended, window, cx| {
+            if ended.org_id.as_ref() != Some(&this.org_id) {
+                return;
+            }
+            if ended.ok {
+                cx.emit(DialogClosed);
+            } else {
+                this.name.update(cx, |name, cx| name.focus(window, cx));
+            }
+        });
+        let mut dialog = Self { work, name, picker, org_id, people: PeopleState::Loading, focus, _subscriptions: vec![on_name, on_search, on_snapshot, on_work, on_ended] };
+        dialog.load_people(cx);
+        dialog
     }
 
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (org_id, name, people) = (self.org_id.clone(), self.name.read(cx).value().to_string(), self.picker.chosen.clone());
+        self.work.update(cx, |work, cx| work.create(org_id, name, people, cx));
+        // The fields go inactive: Escape is still for the dialog.
+        self.focus.focus(window, cx);
+    }
+
+    fn give_up(&mut self, cx: &mut Context<Self>) {
+        let org_id = self.org_id.clone();
+        self.work.update(cx, |work, cx| work.discard_new(&org_id, cx));
+        cx.emit(DialogClosed);
+    }
+}
+
+impl PicksPeople for NewGroup {
     fn toggle(&mut self, person: &Person, cx: &mut Context<Self>) {
         self.picker.toggle(person);
-        self.problem = None;
+        let org_id = self.org_id.clone();
+        self.work.update(cx, |work, cx| work.read_new(&org_id, cx));
         cx.notify();
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.problem = None;
-        cx.notify();
-        let (name, ids) = (self.name.read(cx).value().to_string(), self.picker.ids());
-        let answer = Backend::ask(cx, move |core| async move { core.comms().create_group(&name, ids).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(created) = answer.await else { return };
-            this.update(cx, |this, cx| {
-                this.busy = false;
-                match created {
-                    Ok(_) => cx.emit(DialogClosed),
-                    Err(error) => this.problem = Some(error_text(cx, &error, "chat:groupActionFailed")),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+    fn load_people(&mut self, cx: &mut Context<Self>) {
+        PeopleState::load(cx, |this, state| this.people = state);
     }
 }
 
 impl Render for NewGroup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let busy = self.work.read(cx).is_creating(&self.org_id);
+        let problem = self.work.read(cx).new_group_problem(&self.org_id, cx);
         let offered = Backend::core(cx).comms().people(&self.picker.query(cx));
-        let people = self.picker.render(offered, self.loaded, Self::toggle, cx);
+        let people = self.picker.render(offered, self.people, busy, cx);
         let audience = (!self.picker.chosen.is_empty()).then(|| {
-            let names = cac_core::voice::join_names(&self.picker.names(), locale(cx));
-            note("group-audience", cac_core::text_with(locale(cx), "chat:groupAudience", &[("people", &names)]), cx)
+            let mut everyone = vec![tr(cx, "chat:groupAudienceYou")];
+            everyone.extend(names(&self.picker.chosen));
+            let everyone = cac_core::voice::join_names(&everyone, locale(cx));
+            note("group-audience", cac_core::text_with(locale(cx), "chat:groupAudience", &[("people", &everyone)]), cx)
         });
-        let cancel = action("group-cancel", tr(cx, "chat:cancel")).outline().on_click(cx.listener(|_, _, _, cx| cx.emit(DialogClosed)));
-        let create = action("group-create", tr(cx, "chat:groupCreate")).primary().disabled(self.busy).on_click(cx.listener(|this, _, _, cx| this.create(cx)));
-        let mut body = vec![Input::new(&self.name).id("group-name").into_any_element(), people.into_any_element()];
+        let cancel = action("group-cancel", tr(cx, "chat:cancel")).outline().on_click(cx.listener(|this, _, _, cx| this.give_up(cx)));
+        let create = action("group-create", tr(cx, "chat:groupCreate")).primary().disabled(busy).on_click(cx.listener(|this, _, window, cx| this.create(window, cx)));
+        let mut body = vec![Input::new(&self.name).id("group-name").disabled(busy).into_any_element(), people.into_any_element()];
         body.extend(audience.map(IntoElement::into_any_element));
-        body.extend(problem_line(self.problem.as_ref(), cx).map(IntoElement::into_any_element));
-        body.push(footer(cx, self.busy, vec![cancel, create]).into_any_element());
+        body.extend(problem_line(problem, cx).map(IntoElement::into_any_element));
+        body.push(footer(cx, busy, vec![cancel, create]).into_any_element());
         dialog_shell("new-group", tr(cx, "chat:groupNew"), body, &self.focus, |_, _, cx| cx.emit(DialogClosed), cx)
     }
 }
@@ -287,21 +344,19 @@ enum Mode {
     Adding,
 }
 
-/// What the question on screen is about.
-enum Asked {
-    Leave,
-    Remove(String),
-}
-
 pub struct GroupSheetView {
+    work: Entity<GroupWork>,
     conversation_id: String,
     mode: Mode,
+    /// What the screen in front asked for: another's answer does not move it.
+    sent: Option<u64>,
     rename: Entity<InputState>,
     picker: Picker,
-    busy: bool,
+    /// Why the group could not be read.
     problem: Option<String>,
     loaded: bool,
-    asking: Option<(Question, Asked)>,
+    people: PeopleState,
+    asking: Option<(Question, GroupChange)>,
     focus: FocusHandle,
     question_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -310,9 +365,9 @@ pub struct GroupSheetView {
 impl EventEmitter<DialogClosed> for GroupSheetView {}
 
 impl GroupSheetView {
-    pub fn new(conversation_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(conversation_id: String, work: Entity<GroupWork>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let rename = cx.new(|cx| InputState::new(window, cx));
-        let picker = Picker::new(window, cx);
+        let picker = Picker::new(Vec::new(), window, cx);
         let on_rename = cx.subscribe_in(&rename, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.save_name(window, cx);
@@ -338,14 +393,16 @@ impl GroupSheetView {
                 cx.emit(DialogClosed);
             }
         });
+        let on_work = cx.observe(&work, |_, _, cx| cx.notify());
+        let on_ended = cx.subscribe_in(&work, window, |this, _, ended: &Ended, window, cx| {
+            if this.sent == Some(ended.id) {
+                this.answered(ended.ok, window, cx);
+            }
+        });
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let id = conversation_id.clone();
-        let loading = Backend::ask(cx, move |core| async move {
-            let group = core.comms().load_group(&id).await;
-            core.comms().load_people().await;
-            group
-        });
+        let loading = Backend::ask(cx, move |core| async move { core.comms().load_group(&id).await });
         cx.spawn(async move |this, cx| {
             let Ok(loaded) = loading.await else { return };
             this.update(cx, |this, cx| {
@@ -358,33 +415,39 @@ impl GroupSheetView {
             .ok();
         })
         .detach();
-        Self {
+        let mut sheet = Self {
+            work,
             conversation_id,
             mode: Mode::People,
+            sent: None,
             rename,
             picker,
-            busy: false,
             problem: None,
             loaded: false,
+            people: PeopleState::Loading,
             asking: None,
             focus,
             question_focus: cx.focus_handle(),
-            _subscriptions: vec![on_rename, on_search, on_snapshot],
-        }
+            _subscriptions: vec![on_rename, on_search, on_snapshot, on_work, on_ended],
+        };
+        sheet.load_people(cx);
+        sheet
     }
 
     fn candidates(&self, cx: &App) -> Vec<Person> {
         Backend::core(cx).comms().group_candidates(&self.conversation_id, &self.picker.query(cx))
     }
 
-    fn toggle(&mut self, person: &Person, cx: &mut Context<Self>) {
-        self.picker.toggle(person);
+    /// The failure on screen was read.
+    fn forget_problem(&mut self, cx: &mut Context<Self>) {
         self.problem = None;
-        cx.notify();
+        let id = self.conversation_id.clone();
+        self.work.update(cx, |work, cx| work.forget(&id, cx));
     }
 
     fn show(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        self.problem = None;
+        self.forget_problem(cx);
+        self.sent = None;
         self.picker.chosen.clear();
         match mode {
             Mode::Renaming => {
@@ -404,34 +467,24 @@ impl GroupSheetView {
         cx.notify();
     }
 
-    /// Asks the server for a change. A refusal is said here; `then` runs when
-    /// it was accepted.
-    fn change<F, Fut>(&mut self, send: F, then: fn(&mut Self, &mut Window, &mut Context<Self>), window: &mut Window, cx: &mut Context<Self>)
-    where
-        F: FnOnce(Core, String) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), ApiError>> + Send + 'static,
-    {
-        if self.busy {
-            return;
-        }
-        self.busy = true;
-        self.problem = None;
-        cx.notify();
+    fn send(&mut self, change: GroupChange, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.conversation_id.clone();
-        let answer = Backend::ask(cx, move |core| send(core, id));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(answer) = answer.await else { return };
-            this.update_in(cx, |this, window, cx| {
-                this.busy = false;
-                match answer {
-                    Ok(()) => then(this, window, cx),
-                    Err(error) => this.problem = Some(error_text(cx, &error, "chat:groupActionFailed")),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
+        if let Some(sent) = self.work.update(cx, |work, cx| work.change(id, change, cx)) {
+            self.sent = Some(sent);
+            self.problem = None;
+        }
+        // The fields go inactive: Escape is still for the dialog.
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn answered(&mut self, ok: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match self.mode {
+            _ if ok => self.show(Mode::People, window, cx),
+            Mode::Renaming => self.rename.update(cx, |field, cx| field.focus(window, cx)),
+            Mode::Adding => self.picker.search.update(cx, |search, cx| search.focus(window, cx)),
+            Mode::People => {}
+        }
     }
 
     fn back_to_people(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -440,40 +493,37 @@ impl GroupSheetView {
 
     fn save_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.rename.read(cx).value().to_string();
-        self.change(move |core, id| async move { core.comms().rename_group(&id, &name).await }, Self::back_to_people, window, cx);
+        self.send(GroupChange::Rename(name), window, cx);
     }
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.picker.ids();
-        self.change(move |core, id| async move { core.comms().add_to_group(&id, ids).await }, Self::back_to_people, window, cx);
+        self.send(GroupChange::Add(self.picker.chosen.clone()), window, cx);
     }
 
-    fn ask(&mut self, asked: Asked, window: &mut Window, cx: &mut Context<Self>) {
+    /// Only with nothing on its way, and nothing else can be asked for while it
+    /// is on screen: what is confirmed is always sent.
+    fn ask(&mut self, change: GroupChange, window: &mut Window, cx: &mut Context<Self>) {
         let comms = Backend::core(cx).comms();
-        let question = match &asked {
-            Asked::Leave => comms.leave_group_question(&self.conversation_id, locale(cx)),
-            Asked::Remove(user) => comms.remove_from_group_question(&self.conversation_id, user, locale(cx)),
+        let question = match &change {
+            GroupChange::Remove { user_id, .. } => comms.remove_from_group_question(&self.conversation_id, user_id, locale(cx)),
+            _ => comms.leave_group_question(&self.conversation_id, locale(cx)),
         };
-        self.asking = Some((question, asked));
-        self.problem = None;
+        self.forget_problem(cx);
+        self.asking = Some((question, change));
         self.question_focus.focus(window, cx);
         cx.notify();
     }
 
     fn answer(&mut self, yes: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, asked)) = self.asking.take() else { return };
+        let Some((_, change)) = self.asking.take() else { return };
         self.focus.focus(window, cx);
         cx.notify();
-        if !yes {
-            return;
-        }
-        match asked {
-            Asked::Leave => self.change(|core, id| async move { core.comms().leave_group(&id).await }, |_, _, cx| cx.emit(DialogClosed), window, cx),
-            Asked::Remove(user) => self.change(move |core, id| async move { core.comms().remove_from_group(&id, &user).await }, |_, _, _| {}, window, cx),
+        if yes {
+            self.send(change, window, cx);
         }
     }
 
-    fn render_member(member: &GroupMemberRow, cx: &mut Context<Self>) -> AnyElement {
+    fn render_member(member: &GroupMemberRow, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, primary) = (theme.muted_foreground, theme.primary);
         let handle = (!member.me && member.name != member.username).then(|| format!("@{}", member.username));
@@ -492,12 +542,13 @@ impl GroupSheetView {
                 .test_support()
         });
         let remove = member.can_remove.then(|| {
-            let user = member.user_id.clone();
+            let (user_id, name) = (member.user_id.clone(), member.name.clone());
             Button::new(SharedString::from(format!("group-remove-{}", member.user_id)))
                 .outline()
                 .small()
                 .label(tr(cx, "chat:groupRemove"))
-                .on_click(cx.listener(move |this, _, window, cx| this.ask(Asked::Remove(user.clone()), window, cx)))
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, window, cx| this.ask(GroupChange::Remove { user_id: user_id.clone(), name: name.clone() }, window, cx)))
         });
         div()
             .id(SharedString::from(format!("group-member-{}", member.user_id)))
@@ -532,8 +583,30 @@ impl GroupSheetView {
     }
 }
 
+impl PicksPeople for GroupSheetView {
+    fn toggle(&mut self, person: &Person, cx: &mut Context<Self>) {
+        self.picker.toggle(person);
+        self.forget_problem(cx);
+        cx.notify();
+    }
+
+    fn load_people(&mut self, cx: &mut Context<Self>) {
+        PeopleState::load(cx, |this, state| this.people = state);
+    }
+}
+
 impl Render for GroupSheetView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The question takes the place of the sheet: underneath, its edges showed.
+        if let Some((question, _)) = &self.asking {
+            let view = cx.entity().downgrade();
+            let answer = move |yes: bool, window: &mut Window, cx: &mut App| {
+                let _ = view.update(cx, |this, cx| this.answer(yes, window, cx));
+            };
+            return question_dialog("group-ask", question.clone(), &self.question_focus, answer, window, cx).into_any_element();
+        }
+        let busy = self.work.read(cx).is_changing(&self.conversation_id);
+        let problem = self.work.read(cx).change_problem(&self.conversation_id, self.sent, cx).or_else(|| self.problem.clone());
         let sheet = Backend::core(cx).comms().group_sheet(&self.conversation_id, locale(cx));
         let name = sheet.as_ref().map(|sheet| sheet.name.clone()).unwrap_or_else(|| {
             let directs = &Backend::snapshot(cx).read(cx).comms.directs;
@@ -544,7 +617,7 @@ impl Render for GroupSheetView {
         match self.mode {
             Mode::People => {
                 if let Some(sheet) = &sheet {
-                    let rename = Button::new("group-rename").ghost().small().icon(Icon::new(Lucide::Pencil)).label(tr(cx, "chat:groupRename"))
+                    let rename = Button::new("group-rename").ghost().small().icon(Icon::new(Lucide::Pencil)).label(tr(cx, "chat:groupRename")).disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| this.show(Mode::Renaming, window, cx)));
                     body.push(
                         div()
@@ -556,49 +629,41 @@ impl Render for GroupSheetView {
                             .child(rename)
                             .into_any_element(),
                     );
-                    let members: Vec<AnyElement> = sheet.members.iter().map(|member| Self::render_member(member, cx)).collect();
+                    let members: Vec<AnyElement> = sheet.members.iter().map(|member| Self::render_member(member, busy, cx)).collect();
                     body.push(div().id("group-members").max_h(px(LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().children(members).into_any_element());
                 } else if !self.loaded {
                     body.push(div().id("group-loading").flex().justify_center().py_4().child(Spinner::new().color(muted)).test_support().into_any_element());
                 }
-                body.extend(problem_line(self.problem.as_ref(), cx).map(IntoElement::into_any_element));
+                body.extend(problem_line(problem, cx).map(IntoElement::into_any_element));
                 if sheet.is_some() {
-                    let leave = action("group-leave", tr(cx, "chat:groupLeave")).outline().danger().disabled(self.busy)
-                        .on_click(cx.listener(|this, _, window, cx| this.ask(Asked::Leave, window, cx)));
-                    let add = action("group-add", tr(cx, "chat:groupAddPeople")).primary().disabled(self.busy)
+                    let leave = action("group-leave", tr(cx, "chat:groupLeave")).outline().danger().disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.ask(GroupChange::Leave, window, cx)));
+                    let add = action("group-add", tr(cx, "chat:groupAddPeople")).primary().disabled(busy)
                         .on_click(cx.listener(|this, _, window, cx| this.show(Mode::Adding, window, cx)));
-                    body.push(footer(cx, self.busy, vec![leave, add]).into_any_element());
+                    body.push(footer(cx, busy, vec![leave, add]).into_any_element());
                 }
             }
             Mode::Renaming => {
                 let cancel = action("group-cancel", tr(cx, "chat:cancel")).outline().on_click(cx.listener(|this, _, window, cx| this.back_to_people(window, cx)));
-                let save = action("group-rename-save", tr(cx, "common:action.save")).primary().disabled(self.busy)
+                let save = action("group-rename-save", tr(cx, "common:action.save")).primary().disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.save_name(window, cx)));
-                body.push(Input::new(&self.rename).id("group-rename-name").into_any_element());
-                body.extend(problem_line(self.problem.as_ref(), cx).map(IntoElement::into_any_element));
-                body.push(footer(cx, self.busy, vec![cancel, save]).into_any_element());
+                body.push(Input::new(&self.rename).id("group-rename-name").disabled(busy).into_any_element());
+                body.extend(problem_line(problem, cx).map(IntoElement::into_any_element));
+                body.push(footer(cx, busy, vec![cancel, save]).into_any_element());
             }
             Mode::Adding => {
                 let offered = self.candidates(cx);
-                body.push(self.picker.render(offered, self.loaded, Self::toggle, cx).into_any_element());
+                body.push(self.picker.render(offered, self.people, busy, cx).into_any_element());
                 if !self.picker.chosen.is_empty() {
                     body.push(note("group-audience", tr(cx, "chat:groupAddAudience"), cx).into_any_element());
                 }
-                body.extend(problem_line(self.problem.as_ref(), cx).map(IntoElement::into_any_element));
+                body.extend(problem_line(problem, cx).map(IntoElement::into_any_element));
                 let cancel = action("group-cancel", tr(cx, "chat:cancel")).outline().on_click(cx.listener(|this, _, window, cx| this.back_to_people(window, cx)));
-                let add = action("group-add-confirm", tr(cx, "chat:groupAddPeople")).primary().disabled(self.busy)
+                let add = action("group-add-confirm", tr(cx, "chat:groupAddPeople")).primary().disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-                body.push(footer(cx, self.busy, vec![cancel, add]).into_any_element());
+                body.push(footer(cx, busy, vec![cancel, add]).into_any_element());
             }
         }
-        let question = self.asking.as_ref().map(|(question, _)| {
-            let view = cx.entity().downgrade();
-            let answer = move |yes: bool, window: &mut Window, cx: &mut App| {
-                let _ = view.update(cx, |this, cx| this.answer(yes, window, cx));
-            };
-            question_dialog("group-ask", question.clone(), &self.question_focus, answer, window, cx).into_any_element()
-        });
-        body.extend(question);
         // Escape steps back from renaming or adding before it closes.
         dialog_shell("group-sheet", name, body, &self.focus, |this: &mut Self, window, cx| {
             if this.mode == Mode::People {
@@ -607,5 +672,6 @@ impl Render for GroupSheetView {
                 this.back_to_people(window, cx);
             }
         }, cx)
+        .into_any_element()
     }
 }

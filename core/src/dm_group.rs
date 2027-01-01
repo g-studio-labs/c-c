@@ -333,6 +333,18 @@ impl Comms {
 
     /// Creates a group in the current organization and puts it in front.
     pub async fn create_group(&self, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
+        let (org_id, id) = self.created_group(name, user_ids).await?;
+        self.remember(&org_id, Conversation::Direct { conversation_id: id.clone() });
+        Ok(id)
+    }
+
+    /// The same, leaving in front what there was: for whoever may have gone on
+    /// to something else meanwhile.
+    pub async fn make_group(&self, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
+        self.created_group(name, user_ids).await.map(|(_, id)| id)
+    }
+
+    async fn created_group(&self, name: &str, user_ids: Vec<String>) -> Result<(String, String), ApiError> {
         let name = group_name(name)?;
         some_people(&user_ids)?;
         let Some(org_id) = self.core.orgs().state().current_org_id else {
@@ -344,8 +356,7 @@ impl Comms {
         self.group_arrived(group);
         // The list first: without its row there is nothing to mark.
         self.core.counters().reload_directs().await;
-        self.remember(&org_id, Conversation::Direct { conversation_id: id.clone() });
-        Ok(id)
+        Ok((org_id, id))
     }
 
     /// Reads who is in a group, for [`Self::group_sheet`].

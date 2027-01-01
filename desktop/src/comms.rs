@@ -21,6 +21,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::group_work::{Front, GroupWork};
 use crate::groups::{GroupSheetView, NewGroup};
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
@@ -110,6 +111,9 @@ pub struct CommsView {
     /// sheet). Whoever has the whole window paints it on top of everything.
     pub(crate) dialog: Option<AnyView>,
     _on_dialog: Option<Subscription>,
+    /// What was asked of the groups: it outlives the dialog that asked.
+    pub(crate) group_work: Entity<GroupWork>,
+    _on_group_work: Subscription,
     /// Lo que salió mal al abrir la sala general.
     general_problem: Option<String>,
 }
@@ -117,7 +121,16 @@ pub struct CommsView {
 impl CommsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "nav:comms.filter");
-        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), dialog: None, _on_dialog: None, general_problem: None }
+        let group_work = cx.new(GroupWork::new);
+        let on_group_work = cx.observe(&group_work, |_, _, cx| cx.notify());
+        Self {
+            filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
+            dialog: None,
+            _on_dialog: None,
+            group_work,
+            _on_group_work: on_group_work,
+            general_problem: None,
+        }
     }
 
     fn open_general(&mut self, cx: &mut Context<Self>) {
@@ -139,23 +152,26 @@ impl CommsView {
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = cx.new(|cx| NewConversation::new(window, cx));
-        self.put_dialog(picker, cx);
+        self.put_dialog(picker, None, cx);
     }
 
     fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let dialog = cx.new(|cx| NewGroup::new(window, cx));
-        self.put_dialog(dialog, cx);
+        let Some(org_id) = Backend::snapshot(cx).read(cx).comms.org_id.clone() else { return };
+        let dialog = cx.new(|cx| NewGroup::new(org_id.clone(), self.group_work.clone(), window, cx));
+        self.put_dialog(dialog, Some(Front::NewGroup(org_id)), cx);
     }
 
     pub(crate) fn open_group_sheet(&mut self, conversation_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let sheet = cx.new(|cx| GroupSheetView::new(conversation_id, window, cx));
-        self.put_dialog(sheet, cx);
+        let sheet = cx.new(|cx| GroupSheetView::new(conversation_id.clone(), self.group_work.clone(), window, cx));
+        self.put_dialog(sheet, Some(Front::Sheet(conversation_id)), cx);
     }
 
-    fn put_dialog<D: Render + EventEmitter<DialogClosed>>(&mut self, dialog: Entity<D>, cx: &mut Context<Self>) {
+    fn put_dialog<D: Render + EventEmitter<DialogClosed>>(&mut self, dialog: Entity<D>, front: Option<Front>, cx: &mut Context<Self>) {
+        self.group_work.update(cx, |work, cx| work.set_front(front, cx));
         self._on_dialog = Some(cx.subscribe(&dialog, |this, _, _: &DialogClosed, cx| {
             this.dialog = None;
             this._on_dialog = None;
+            this.group_work.update(cx, |work, cx| work.set_front(None, cx));
             cx.notify();
         }));
         self.dialog = Some(dialog.into());
@@ -712,6 +728,48 @@ pub fn conversation(
     div().id("conversation").size_full().flex().flex_col().child(header).child(div().flex_1().min_h_0().flex().flex_col().child(body)).test_support().into_any_element()
 }
 
+/// The people a dialog offers: none is «there is nobody» only once loaded.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PeopleState {
+    Loading,
+    Loaded,
+    Failed,
+}
+
+impl PeopleState {
+    pub(crate) fn load<V: 'static>(cx: &mut Context<V>, put: fn(&mut V, PeopleState)) {
+        let people = Backend::ask(cx, |core| async move { core.comms().load_people().await });
+        cx.spawn(async move |this, cx| {
+            let state = if people.await.unwrap_or(false) { Self::Loaded } else { Self::Failed };
+            this.update(cx, |this, cx| {
+                put(this, state);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Instead of the list, when it could not be read.
+pub(crate) fn people_failed<V: 'static>(retry: fn(&mut V, &mut Context<V>), cx: &mut Context<V>) -> AnyElement {
+    let said = tr(cx, "chat:peopleFailed");
+    div()
+        .id("people-failed")
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .leading_xs()
+        .text_color(cx.theme().danger)
+        .aria_label(said.clone())
+        .child(div().min_w_0().child(said))
+        .child(Button::new("people-retry").ghost().xsmall().label(tr(cx, "chat:retry")).on_click(cx.listener(move |this, _, _, cx| retry(this, cx))))
+        .test_support()
+        .into_any_element()
+}
+
 /// A dialog of this module closed: whoever holds it drops it.
 pub struct DialogClosed;
 
@@ -801,8 +859,7 @@ pub struct NewConversation {
     busy: bool,
     /// Por qué no se abrió, dicho en el diálogo.
     problem: Option<String>,
-    /// La gente ya llegó: hasta entonces no se dice «no hay nadie más».
-    loaded: bool,
+    people: PeopleState,
     focus: FocusHandle,
 }
 
@@ -813,17 +870,13 @@ impl NewConversation {
         let placeholder = tr(cx, "common:last.findSomebody");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         search.update(cx, |search, cx| search.focus(window, cx));
-        let people = Backend::ask(cx, |core| async move { core.comms().load_people().await });
-        cx.spawn(async move |this, cx| {
-            let _ = people.await;
-            this.update(cx, |this, cx| {
-                this.loaded = true;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-        Self { search, busy: false, problem: None, loaded: false, focus: cx.focus_handle() }
+        let mut dialog = Self { search, busy: false, problem: None, people: PeopleState::Loading, focus: cx.focus_handle() };
+        dialog.load_people(cx);
+        dialog
+    }
+
+    fn load_people(&mut self, cx: &mut Context<Self>) {
+        PeopleState::load(cx, |this, state| this.people = state);
     }
 
     /// Abre la conversación con esa persona. Si se abrió, el diálogo se
@@ -896,7 +949,8 @@ impl Render for NewConversation {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
         let list: Vec<AnyElement> = people.iter().map(|person| Self::render_person(person, cx).into_any_element()).collect();
-        let nobody = self.loaded && list.is_empty();
+        let nobody = self.people == PeopleState::Loaded && list.is_empty();
+        let failed = (self.people == PeopleState::Failed && list.is_empty()).then(|| people_failed(Self::load_people, cx));
         let mut body: Vec<AnyElement> = vec![div()
             .w_full()
             .flex()
@@ -910,6 +964,7 @@ impl Render for NewConversation {
         if let Some(problem) = self.problem.clone() {
             body.push(div().id("new-conversation-problem").w_full().leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support().into_any_element());
         }
+        body.extend(failed);
         if nobody {
             body.push(div().id("new-conversation-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support().into_any_element());
         }

@@ -335,6 +335,10 @@ async fn run() {
         Mock::given(method("GET")).and(path_regex("^/api/v1/dm/(g9|g1/attachments|00000000-0000-0000-0000-000000000000)/")).respond_with(
             ResponseTemplate::new(404).set_body_json(json!({ "success": false, "message": "not found", "error": "not-found" })),
         ),
+        // Late enough for the sheet that asked to be closed.
+        Mock::given(method("PATCH")).and(path("/api/v1/dm/g1")).respond_with(
+            ResponseTemplate::new(500).set_body_json(json!({ "success": false, "message": "boom", "error": "internal" })).set_delay(Duration::from_secs(8)),
+        ),
         Mock::given(method("POST")).and(path_regex("^/api/v1/dm/[^/]+/read$")).respond_with(ok(json!({}))),
         get("/api/v1/users/search").respond_with(ok(json!(
             [("u1", "ana", "Ana Ruiz"), ("u2", "luis", "Luis Mora"), ("u3", "bea", "Bea Soto"), ("u4", "caro", "Carolina Paz"), ("u5", "dario", "Darío Núñez")]

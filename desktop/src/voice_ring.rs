@@ -92,7 +92,9 @@ impl Workspace {
         self.ring.invite_open = !self.ring.invite_open;
         if self.ring.invite_open {
             // La gente de la organización, por si no se había traído.
-            Backend::run(cx, |core| async move { core.comms().load_people().await });
+            Backend::run(cx, |core| async move {
+                core.comms().load_people().await;
+            });
         }
         cx.notify();
     }

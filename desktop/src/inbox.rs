@@ -782,7 +782,10 @@ impl Workspace {
                 div().child(img(image.clone()).w(px(width as f32)).h(px(height as f32)).object_fit(ObjectFit::Contain)).into_any_element()
             }
             other => {
-                let state = if matches!(other, Some(Thumb::Failed | Thumb::Unavailable)) { "missing" } else { "wait" };
+                // As in the conversation: uploaded before one joined the group.
+                let unavailable = matches!(other, Some(Thumb::Unavailable));
+                let state = if unavailable { "unavailable" } else if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                let caption = if unavailable { tr(cx, "errors:attachment-unavailable") } else { name.clone() };
                 div()
                     .id(SharedString::from(format!("inbox-quick-thumb-{state}-{}", picture.path)))
                     .w(px(160.))
@@ -794,7 +797,15 @@ impl Workspace {
                     .justify_center()
                     .gap_1()
                     .child(Icon::new(Lucide::Image).text_color(muted))
-                    .child(div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().leading_xs().text_color(muted).child(name.clone()))
+                    .child(
+                        div()
+                            .w_full()
+                            .leading_xs()
+                            .text_color(muted)
+                            .map(|this| if unavailable { this.text_center() } else { this.overflow_hidden().text_ellipsis().whitespace_nowrap() })
+                            .child(caption.clone()),
+                    )
+                    .aria_label(caption)
                     .test_support()
                     .into_any_element()
             }
@@ -835,7 +846,23 @@ impl Workspace {
                     .test_support()
                     .into_any_element()
             }
-            Some(Thumb::Failed | Thumb::Unavailable) => div().id("inbox-quick-viewer-missing").text_color(white.opacity(0.7)).child(Icon::new(Lucide::Image).size_8()).test_support().into_any_element(),
+            Some(Thumb::Unavailable) => {
+                let said = tr(cx, "errors:attachment-unavailable");
+                div()
+                    .id("inbox-quick-viewer-unavailable")
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .leading_sm()
+                    .text_color(white.opacity(0.7))
+                    .aria_label(said.clone())
+                    .child(Icon::new(Lucide::Image).size_8())
+                    .child(said)
+                    .test_support()
+                    .into_any_element()
+            }
+            Some(Thumb::Failed) => div().id("inbox-quick-viewer-missing").text_color(white.opacity(0.7)).child(Icon::new(Lucide::Image).size_8()).test_support().into_any_element(),
             _ => div().id("inbox-quick-viewer-loading").child(Spinner::new().color(white)).test_support().into_any_element(),
         };
         Some(

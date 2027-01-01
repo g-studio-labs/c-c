@@ -2913,6 +2913,7 @@ impl Render for Workspace {
                     // esquina, debajo de lo que se abre encima.
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
+                    .children(crate::groups::failure_notice(&self.comms.read(cx).group_work, cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))

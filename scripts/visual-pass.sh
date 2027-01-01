@@ -36,6 +36,7 @@ declare -A LINKS=(
   [group-leave]="cac://dm?c=g1"
   [group-new]="cac://dm?c=g1"
   [group-closed]="cac://dm?c=g9"
+  [group-notice]="cac://dm?c=g1"
 )
 # Screens no link reaches: what is clicked (x,y in the window) or typed once
 # the linked one is up.
@@ -43,6 +44,8 @@ declare -A STEPS=(
   [group-sheet]="click:481,71"
   [group-leave]="click:481,71;click:512,486"
   [group-new]="click:119,495;type:Launch crew;click:550,327;type:luis;key:Return;type:bea;key:Return"
+  # A change refused once its sheet was closed.
+  [group-notice]="click:481,71;click:645,305;key:Return;key:Escape;key:Escape;wait:6"
 )
 # Screens whose session is a superadmin's: the review's verdicts (sign, request
 # changes) are only offered to one (command-and-control-616).
@@ -164,6 +167,7 @@ capture() {
           ;;
         type:*) DISPLAY="$display" xdotool type --delay 60 "${step#type:}" ;;
         key:*) DISPLAY="$display" xdotool key "${step#key:}" ;;
+        wait:*) sleep "${step#wait:}" ;;
       esac
       sleep 2
     done

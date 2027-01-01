@@ -598,11 +598,15 @@ impl Comms {
     /// Una vez por organización y no por tecla: un equipo cabe en memoria, y
     /// la búsqueda de mientras se escribe es sobre lo traído. El servidor
     /// rechaza una organización a la que no se pertenece.
-    pub async fn load_people(&self) {
-        let Some(org_id) = self.core.orgs().state().current_org_id else { return };
+    ///
+    /// `false` if they could not be read: an empty [`Self::people`] is then
+    /// «it did not load» and not «there is nobody». Those read before stay.
+    pub async fn load_people(&self) -> bool {
+        let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
         let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
-        let Ok(people) = self.core.get_list::<Person>(&path).await else { return };
+        let Ok(people) = self.core.get_list::<Person>(&path).await else { return false };
         self.data().people.insert(org_id, people);
+        true
     }
 
     /// Si ya se trajo la gente de la organización que se mira.

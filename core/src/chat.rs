@@ -499,7 +499,9 @@ impl Chat {
                 // aquí en la cabecera de un canal: una vez por organización.
                 if !self.core.comms().has_people() {
                     let comms = self.core.comms();
-                    tokio::spawn(async move { comms.load_people().await });
+                    tokio::spawn(async move {
+                        comms.load_people().await;
+                    });
                 }
                 self.open(conversation).await;
             }
