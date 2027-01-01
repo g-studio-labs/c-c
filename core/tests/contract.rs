@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use cac_core::{
     Brief,
-    ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
+    ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person, PresenceChangedEvent,
     IncomingRing, MeetToken, VoiceToken,
     can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocCoverage, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
 };
@@ -535,6 +535,9 @@ fn what_the_conversation_list_paints_is_read_whole() {
 
     let read: DmReadEvent = reads_every_field(&fixture("dm_read_event.json"));
     assert_eq!((read.conversation_id.as_str(), read.user_id.as_str(), read.at.as_str()), ("c1", "u2", "2026-09-30T00:00:00Z"));
+
+    let arrived: PresenceChangedEvent = reads_every_field(&fixture("presence_changed_event.json"));
+    assert_eq!((arrived.user_id.as_str(), arrived.last_seen_at.as_str()), ("u2", "2026-09-30T00:00:00Z"));
 }
 
 /// Lo que contesta subir un fichero a un canal o a un directo se lee entero:

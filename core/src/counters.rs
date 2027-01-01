@@ -248,11 +248,7 @@ impl Counters {
     /// carries the new sighting without asking for the list again.
     pub(crate) fn apply_sighting(&self, user_id: &str, seen: &str) {
         self.update(|data| {
-            for direct in data.dms.iter_mut().flatten().filter(|direct| direct.user_id == user_id) {
-                if crate::comms::newer_sighting(direct.last_seen_at.as_deref(), seen) {
-                    direct.last_seen_at = Some(seen.to_string());
-                }
-            }
+            crate::comms::note_sighting(data.dms.iter_mut().flatten(), user_id, seen);
         });
     }
 
@@ -305,9 +301,7 @@ impl Counters {
     /// list, without waiting for `/dm/` to be asked again.
     pub(crate) fn merge_presence(&self, org_id: &str, people: &[crate::comms_wire::Person]) {
         self.update(|data| {
-            if let Some(dms) = data.dms.as_mut() {
-                crate::comms::fresher_presence(dms, org_id, people);
-            }
+            crate::comms::fresher_presence(data.dms.as_deref_mut().unwrap_or_default(), org_id, people);
         });
     }
 

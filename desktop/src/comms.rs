@@ -1162,6 +1162,81 @@ mod tests {
         stop(cx);
     }
 
+    /// Somebody without a direct conversation shows up: the channel header is
+    /// the only place that says so.
+    #[gpui_kit::test]
+    fn a_presence_event_reaches_the_channel_header(cx: &mut TestAppContext) {
+        let server = server();
+        server.mount(get("/api/v1/users/search").respond_with(ok(json!([
+            { "id": "u7", "username": "eva", "name": "Eva Ríos", "lastSeenAt": "2020-01-01T00:00:00Z" },
+        ]))));
+        let frame = format!("event: presence:changed\ndata: {{\"userId\":\"u7\",\"lastSeenAt\":\"{}\"}}\n\n", chrono::Utc::now().to_rfc3339());
+        let arrived = held_event(&server, &frame);
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the people list has arrived", |cx| cx.update(|cx| !Backend::core(cx).comms().people("").is_empty()));
+        assert!(!on_screen(window, "conversation-around", cx));
+        arrived.open();
+
+        wait_until(cx, "the header says who is around", |cx| label(window, "conversation-around", cx) == "Eva Ríos");
+        stop(cx);
+    }
+
+    /// The first `times` questions for the people get `answer`; the rest never
+    /// hear back, and the poll waits there. Every answer repaints the window:
+    /// a test whose poll answers faster than it paints never finds the queue
+    /// empty and hangs.
+    fn people_answer(server: &FakeServer, times: u64, answer: ResponseTemplate) {
+        server.mount(get(PEOPLE).respond_with(answer).up_to_n_times(times));
+        server.mount(get(PEOPLE).respond_with(Gate::default().hold(ok(json!([])))));
+    }
+
+    const PEOPLE: &str = "/api/v1/users/search";
+
+    /// Breakage it catches: the workspace holding on to the watch after
+    /// leaving Communication, which polls for as long as the app is open.
+    #[gpui_kit::test]
+    fn leaving_communication_stops_asking_for_presence(cx: &mut TestAppContext) {
+        let server = server();
+        let first = Gate::default();
+        people_answer(&server, 1, first.hold(ok(json!([]))));
+        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(20));
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "it asks while on screen", |_| first.held() == 1);
+
+        click(window, "rail-work", cx);
+        wait_until(cx, "the tree is back", |cx| on_screen(window, "tree-everything", cx));
+        first.open();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(server.hits(PEOPLE), 1, "it keeps asking from another module");
+
+        click(window, "rail-comms", cx);
+        wait_until(cx, "it asks again on coming back", |_| server.hits(PEOPLE) == 2);
+        stop(cx);
+    }
+
+    /// Breakage it catches: painting that asks for the people again, whose
+    /// answer repaints, and so on for as long as Communication is open.
+    #[gpui_kit::test]
+    fn painting_presence_does_not_ask_for_it_again(cx: &mut TestAppContext) {
+        let server = server();
+        // The poll and the chat may each ask once on entering.
+        people_answer(&server, 2, ok(json!([{ "id": "u7", "username": "eva", "name": "Eva Ríos" }])));
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the people list has arrived", |cx| cx.update(|cx| !Backend::core(cx).comms().people("").is_empty()));
+        for _ in 0..10 {
+            assert!(on_screen(window, "comms-panel", cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.hits(PEOPLE) <= 2, "painting asked for the people");
+        stop(cx);
+    }
+
     /// Un mensaje de un canal que se sigue sale como aviso del sistema, y
     /// pulsarlo lleva a su organización y a ese canal; un aviso que no es
     /// de esta app no mueve nada.
@@ -1453,20 +1528,16 @@ mod tests {
     #[gpui_kit::test]
     fn a_direct_lights_up_without_opening_new_conversation(cx: &mut TestAppContext) {
         let server = server();
-        server.mount(get("/api/v1/users/search").and(query_param("orgId", "o1")).respond_with(ok(json!([
-            { "id": "u2", "username": "luis", "name": "Luis Mora", "lastSeenAt": chrono::Utc::now().to_rfc3339() },
-        ]))));
-        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(100));
+        people_answer(&server, 2, ok(json!([{ "id": "u2", "username": "luis", "name": "Luis Mora", "lastSeenAt": chrono::Utc::now().to_rfc3339() }])));
+        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(20));
         let window = open(cx);
         enter(window, cx);
         wait_until(cx, "the direct lights up from the people list", |cx| label(window, "comms-direct-c1-presence", cx) == "activo hace poco");
-        // `/dm/` keeps answering with an old mark: re-reading it must not
-        // turn the dot off again.
-        for _ in 0..30 {
-            std::thread::sleep(Duration::from_millis(10));
-            cx.run_until_parked();
-            assert_eq!(label(window, "comms-direct-c1-presence", cx), "activo hace poco");
-        }
+        // `/dm/` keeps answering with an old mark. The third question for the
+        // people comes after re-reading it, and must find the dot still on.
+        wait_until(cx, "the directs were re-read", |_| server.hits(PEOPLE) == 3);
+        cx.run_until_parked();
+        assert_eq!(label(window, "comms-direct-c1-presence", cx), "activo hace poco");
         stop(cx);
     }
 }

@@ -122,9 +122,9 @@ pub struct CommsState {
     pub selected_followed: Option<bool>,
     pub channels_folded: bool,
     pub directs_folded: bool,
-    /// Bumps every time the organization's people are re-read, so the
-    /// channel header and the presence dots repaint even when nothing else
-    /// changed.
+    /// Bumps every time the organization's people are re-read or one of them
+    /// shows up, so the channel header and the presence dots repaint even when
+    /// nothing else changed.
     pub people_revision: u64,
 }
 
@@ -191,60 +191,112 @@ pub(crate) struct CommsData {
     /// Cuántas veces se ha cambiado a mano si se sigue un canal: la lista que
     /// se pidió antes de un cambio posterior ya no manda sobre él.
     follow_edits: u64,
-    /// How many times the people list was re-read (see `CommsState`).
+    /// See `CommsState`.
     people_revision: u64,
+    /// The last `presence:changed` of each person: a people list asked before
+    /// the event, the first one included, may arrive after it.
+    sightings: Vec<PresenceChangedEvent>,
+    /// The organizations whose people are being asked for right now.
+    people_asked: Vec<String>,
     /// How many presence watchers are alive.
     presence_watchers: usize,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: CommsState,
 }
 
-/// Copies a fresher `last_seen_at` from the people list into the direct
-/// rows of that organization: `/dm/` is only re-read on events, while the
-/// people list is re-read while Communication is on screen. Returns whether
-/// anything changed.
-pub(crate) fn fresher_presence(directs: &mut [DmSummary], org_id: &str, people: &[Person]) -> bool {
-    let mut changed = false;
-    for direct in directs.iter_mut().filter(|direct| direct.org_id == org_id) {
-        let Some(seen) = people.iter().find(|person| person.id == direct.user_id).and_then(|person| person.last_seen_at.as_deref()) else { continue };
-        let Some(seen_at) = instant(seen) else { continue };
-        let known = direct.last_seen_at.as_deref().and_then(instant);
-        if known.map_or(true, |known| seen_at > known) {
-            direct.last_seen_at = Some(seen.to_string());
-            changed = true;
-        }
-    }
-    changed
+/// Something that says when a person was last seen: a row of the people list,
+/// a direct conversation, or the event itself.
+pub(crate) trait Sighted {
+    fn user_id(&self) -> &str;
+    fn last_seen(&self) -> Option<&str>;
+    fn see(&mut self, at: &str);
 }
 
-/// Carries the sightings already known into a direct list that just arrived:
-/// it may have been read before a `presence:changed`, and replacing the rows
-/// as they come would turn off a dot that had just lit up.
-pub(crate) fn keep_sightings(fresh: &mut [DmSummary], known: &[DmSummary]) {
-    for row in fresh.iter_mut() {
-        let Some(seen) = known.iter().find(|old| old.user_id == row.user_id).and_then(|old| old.last_seen_at.as_deref()) else { continue };
-        if newer_sighting(row.last_seen_at.as_deref(), seen) {
-            row.last_seen_at = Some(seen.to_string());
+impl Sighted for Person {
+    fn user_id(&self) -> &str {
+        &self.id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for DmSummary {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for PresenceChangedEvent {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        Some(&self.last_seen_at)
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = at.to_string();
+    }
+}
+
+/// Carries the sightings already known into rows that just arrived: they may
+/// have been read before a `presence:changed`, and replacing them as they come
+/// would turn off a dot that had just lit up.
+pub(crate) fn keep_sightings<'a, Row: Sighted + 'a, Known: Sighted>(fresh: impl IntoIterator<Item = &'a mut Row>, known: &[Known]) {
+    for row in fresh {
+        let Some(seen) = known.iter().find(|old| old.user_id() == row.user_id()).and_then(Known::last_seen) else { continue };
+        if newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
         }
     }
+}
+
+/// Carries what the people list of an organization says into its direct rows:
+/// `/dm/` is not asked again when somebody shows up.
+pub(crate) fn fresher_presence(directs: &mut [DmSummary], org_id: &str, people: &[Person]) {
+    keep_sightings(directs.iter_mut().filter(|direct| direct.org_id == org_id), people);
 }
 
 /// Whether `seen` is a newer sighting than `known`.
-pub(crate) fn newer_sighting(known: Option<&str>, seen: &str) -> bool {
+fn newer_sighting(known: Option<&str>, seen: &str) -> bool {
     let Some(seen_at) = instant(seen) else { return false };
     known.and_then(instant).map_or(true, |known| seen_at > known)
 }
 
-/// Notes a sighting on every person with that id. Returns whether it moved.
-pub(crate) fn note_sighting(people: &mut [Person], user_id: &str, seen: &str) -> bool {
+/// Notes a sighting on every row of that person. Returns whether it moved.
+pub(crate) fn note_sighting<'a, Row: Sighted + 'a>(rows: impl IntoIterator<Item = &'a mut Row>, user_id: &str, seen: &str) -> bool {
     let mut changed = false;
-    for person in people.iter_mut().filter(|person| person.id == user_id) {
-        if newer_sighting(person.last_seen_at.as_deref(), seen) {
-            person.last_seen_at = Some(seen.to_string());
+    for row in rows {
+        if row.user_id() == user_id && newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
             changed = true;
         }
     }
     changed
+}
+
+/// A people list on its way, for as long as it lives.
+struct PeopleRequest {
+    comms: Comms,
+    org_id: String,
+}
+
+impl Drop for PeopleRequest {
+    fn drop(&mut self) {
+        let mut data = self.comms.data();
+        if let Some(at) = data.people_asked.iter().position(|org_id| org_id == &self.org_id) {
+            data.people_asked.swap_remove(at);
+        }
+    }
 }
 
 /// Keeps presence fresh while it is alive: see `Comms::watch_presence`.
@@ -334,7 +386,7 @@ impl Comms {
             let every = self.core.inner.config.comms_presence_every;
             tokio::spawn(async move {
                 while comms.core.inner.presence_turn.load(Ordering::SeqCst) == turn {
-                    comms.load_people().await;
+                    comms.load_people_unless_asked().await;
                     comms.core.counters().reload_directs().await;
                     tokio::time::sleep(every).await;
                 }
@@ -394,6 +446,7 @@ impl Comms {
             data.latest = None;
             data.following = None;
             data.people.clear();
+            data.sightings.clear();
         }
         self.publish();
     }
@@ -601,10 +654,16 @@ impl Comms {
                 let Ok(seen) = serde_json::from_str::<PresenceChangedEvent>(&event.data) else { return };
                 {
                     let mut data = self.data();
-                    for people in data.people.values_mut() {
-                        note_sighting(people, &seen.user_id, &seen.last_seen_at);
+                    if data.sightings.iter().any(|known| known.user_id == seen.user_id) {
+                        note_sighting(&mut data.sightings, &seen.user_id, &seen.last_seen_at);
+                    } else {
+                        data.sightings.push(seen.clone());
                     }
-                    data.people_revision += 1;
+                    // One event comes per shared organization: the repeated
+                    // ones move nothing and must not repaint.
+                    if note_sighting(data.people.values_mut().flatten(), &seen.user_id, &seen.last_seen_at) {
+                        data.people_revision += 1;
+                    }
                 }
                 self.core.counters().apply_sighting(&seen.user_id, &seen.last_seen_at);
                 self.publish();
@@ -685,11 +744,31 @@ impl Comms {
     /// la búsqueda de mientras se escribe es sobre lo traído. El servidor
     /// rechaza una organización a la que no se pertenece.
     pub async fn load_people(&self) {
+        self.ask_people(false).await;
+    }
+
+    /// The same, unless that list is already on its way: the poll and the
+    /// first chat that opens want it at the same time.
+    pub(crate) async fn load_people_unless_asked(&self) {
+        self.ask_people(true).await;
+    }
+
+    async fn ask_people(&self, unless_asked: bool) {
         let Some(org_id) = self.core.orgs().state().current_org_id else { return };
-        let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
-        let Ok(people) = self.core.get_list::<Person>(&path).await else { return };
         {
             let mut data = self.data();
+            if unless_asked && data.people_asked.contains(&org_id) {
+                return;
+            }
+            data.people_asked.push(org_id.clone());
+        }
+        let _asked = PeopleRequest { comms: self.core.comms(), org_id: org_id.clone() };
+        let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
+        let Ok(mut people) = self.core.get_list::<Person>(&path).await else { return };
+        {
+            let mut data = self.data();
+            keep_sightings(&mut people, data.people.get(&org_id).map(Vec::as_slice).unwrap_or_default());
+            keep_sightings(&mut people, &data.sightings);
             data.people.insert(org_id.clone(), people.clone());
             data.people_revision += 1;
         }
@@ -1327,10 +1406,9 @@ mod tests {
             person("u-nobody", Some("2026-10-15T15:55:00Z")),
         ];
 
-        assert!(fresher_presence(&mut directs, "o1", &people));
+        fresher_presence(&mut directs, "o1", &people);
         assert_eq!(directs[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
         assert_eq!(directs[1].last_seen_at.as_deref(), Some("2026-10-15T16:00:00Z"));
         assert_eq!(directs[2].last_seen_at, None);
-        assert!(!fresher_presence(&mut directs, "o1", &people));
     }
 }
