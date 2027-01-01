@@ -180,22 +180,32 @@ pub fn quote_text(body: &str) -> String {
     without_entities(&one_line)
 }
 
-/// Holds the place of text that is not markup while the markup is taken out.
-/// The server never sends it: Postgres does not store it.
-const LITERAL: char = '\0';
+/// Each text that is not markup holds its place, while the markup is taken out,
+/// with a character of its own: an address that goes away with one inside
+/// must not hand its text to the next. They are the private characters of
+/// plane 16; the icon fonts people paste from use the ones before.
+const LITERALS: std::ops::RangeInclusive<char> = '\u{100000}'..='\u{10FFFD}';
 
-/// Code and escaped marks, out of the way of what reads marks: each becomes a
-/// [`LITERAL`]. Code cut off before its end runs to the end.
+fn placeholder(index: usize) -> Option<char> {
+    u32::try_from(index).ok().and_then(|index| char::from_u32(*LITERALS.start() as u32 + index)).filter(|ch| LITERALS.contains(ch))
+}
+
+/// Code and escaped marks, out of the way of what reads marks: each becomes
+/// its [`placeholder`]. Code cut off before its end runs to the end.
 fn without_literals(body: &str, cut: bool) -> (String, Vec<String>) {
-    let chars: Vec<char> = body.chars().filter(|ch| *ch != LITERAL).collect();
+    let chars: Vec<char> = body.chars().filter(|ch| !LITERALS.contains(ch)).collect();
     let run = |at: usize| chars[at..].iter().take_while(|ch| **ch == '`').count();
     let mut out = String::with_capacity(body.len());
     let mut kept = Vec::new();
     let mut at = 0;
     while at < chars.len() {
+        let Some(place) = placeholder(kept.len()) else {
+            out.extend(&chars[at..]);
+            break;
+        };
         if chars[at] == '\\' && chars.get(at + 1).is_some_and(|next| "*_~`[]".contains(*next)) {
             kept.push(chars[at + 1].to_string());
-            out.push(LITERAL);
+            out.push(place);
             at += 2;
             continue;
         }
@@ -220,11 +230,11 @@ fn without_literals(body: &str, cut: bool) -> (String, Vec<String>) {
         // On one line there is no telling the language from the code: it stays.
         let opens_line = at == 0 || chars[at - 1] == '\n';
         let code = match code.split_once('\n') {
-            Some((language, rest)) if marks >= 3 && opens_line && !language.trim().contains(char::is_whitespace) => rest.to_string(),
+            Some((language, rest)) if marks >= 3 && opens_line && !language.trim().contains(|ch: char| ch.is_whitespace() || ch == '`') => rest.to_string(),
             _ => code,
         };
         kept.push(code);
-        out.push(LITERAL);
+        out.push(place);
         at = if closed { end + marks } else { end };
     }
     (out, kept)
@@ -235,9 +245,11 @@ fn without_literals(body: &str, cut: bool) -> (String, Vec<String>) {
 /// double mark goes too.
 fn without_pairs(chars: &[char], cut: bool) -> String {
     let run = |at: usize| chars[at..].iter().take_while(|ch| **ch == chars[at]).count();
+    // An emoji, as any other sign that is not ASCII, does not belong to a path or a name.
+    let starts_after = |ch: char| ch.is_whitespace() || "([\"':*~".contains(ch) || !(ch.is_ascii() || ch.is_alphanumeric());
     let opens = |at: usize, marks: usize| {
         (if chars[at] == '*' { marks <= 3 } else { marks == 2 })
-            && (at == 0 || chars[at - 1].is_whitespace() || "([\"'«“‘¿¡—–:*~".contains(chars[at - 1]))
+            && (at == 0 || starts_after(chars[at - 1]))
             && chars.get(at + marks).is_some_and(|next| !next.is_whitespace() && !"./\\,)".contains(*next))
     };
     let closes = |at: usize, marks: usize| {
@@ -309,12 +321,11 @@ pub fn notice_text(body: &str) -> String {
     let marked = without_links(&marked);
     let lines: Vec<&str> = marked.lines().map(|line| if numbered(line) { line } else { without_line_marker(line) }).collect();
     let plain = without_pairs(&lines.join("\n").chars().collect::<Vec<_>>(), cut);
-    let mut kept = kept.into_iter();
     let mut whole = String::with_capacity(body.len());
     for ch in plain.chars() {
-        match ch {
-            LITERAL => whole.push_str(&kept.next().unwrap_or_default()),
-            _ => whole.push(ch),
+        match (ch as u32).checked_sub(*LITERALS.start() as u32).and_then(|index| kept.get(index as usize)) {
+            Some(literal) => whole.push_str(literal),
+            None => whole.push(ch),
         }
     }
     without_entities(&whole.split_whitespace().collect::<Vec<_>>().join(" "))
@@ -489,6 +500,29 @@ mod tests {
         ] {
             assert_eq!(notice_text(body), said, "{body}");
         }
+    }
+
+    /// Breakage it catches: an address that goes away with an escape inside
+    /// handing its text to the next code, which moved all that came after one
+    /// place and lost the last; more literals than there are places; what a
+    /// private character of an icon font says.
+    #[test]
+    fn what_goes_away_with_an_address_moves_nothing_else() {
+        for (body, said) in [
+            (r"mira [guía](https://x.test/a\_b) y corre `cargo test` en `core`", "mira guía y corre cargo test en core"),
+            (r"![foto](https://x.test/a\_b.png) usa \*ya\* `cargo`", "🖼 foto usa *ya* cargo"),
+            ("mira [guía](https://x.test/`a`) y `core`", "mira guía y core"),
+            ("\u{F0000} `a` \u{E0A0}", "\u{F0000} a \u{E0A0}"),
+            // Against an emoji they are marks; inside a word or a path, not.
+            ("✅**Listo** y 🎉*ya*", "✅Listo y 🎉ya"),
+            ("2**3**4 y src/**/x**", "2**3**4 y src/**/x**"),
+            ("```q0q`\notra\n```", "q0q` otra"),
+        ] {
+            assert_eq!(notice_text(body), said, "{body}");
+        }
+        let many = "`a` ".repeat(70_000);
+        let said = notice_text(&many);
+        assert_eq!(said.matches('a').count(), 70_000);
     }
 
     /// Rotura que atrapa: no deshacer las entidades («&lt;3» en la lista de
