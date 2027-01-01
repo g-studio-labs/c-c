@@ -1297,3 +1297,22 @@ func TestAMentionReadsInlineInTheExcerpt(t *testing.T) {
 		t.Fatalf("excerpt %q, want %q", got, want)
 	}
 }
+
+// Breaks it catches: an excerpt that starts with the comma of a mention whose
+// name did not come, one that loses the comma of a mention that has it, and an
+// empty attachment that is not a mention taking the text after it along.
+func TestAMentionWithoutItsNameLeavesNoLooseComma(t *testing.T) {
+	nameless := `<bc-attachment sgid="s" content-type="application/vnd.basecamp.mention"></bc-attachment>`
+	file := `<bc-attachment sgid="f" content-type="image/png"></bc-attachment>`
+	for html, want := range map[string]string{
+		`<div>` + nameless + `, gracias</div>`:                    "gracias",
+		`<div>` + nameless + `&nbsp;, gracias</div>`:              "gracias",
+		`<div>Hola ` + nameless + ` gracias</div>`:                "Hola gracias",
+		`<div>` + mentionHTML("sgid-ana", "Ana") + `, hola</div>`: "Ana, hola",
+		`<div>` + file + `, hola</div>`:                           ", hola",
+	} {
+		if got := domain.BasecampPlainText(html, 0); got != want {
+			t.Errorf("%s gave %q, want %q", html, got, want)
+		}
+	}
+}

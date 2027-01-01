@@ -382,6 +382,9 @@ var (
 	// `<figure>` con el nombre en el `<figcaption>`, pero en la frase es una
 	// palabra, no un bloque.
 	reMentionElement = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)>(.*?)</bc-attachment>`)
+	// A mention that came without its name, and the comma after it: alone it
+	// says nothing, and the excerpt would start with «, thanks».
+	reNamelessMention = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)>\s*</bc-attachment>(?:\s|&nbsp;)*[,:;]?(?:\s|&nbsp;)*`)
 )
 
 // inlineMentions cambia cada mención por el nombre que enseña, para que el
@@ -400,6 +403,12 @@ func inlineMentions(content string) string {
 // a `max` runas. Lo que se copia a una tarea o a un aviso es un extracto, no el
 // documento.
 func BasecampPlainText(content string, max int) string {
+	content = reNamelessMention.ReplaceAllStringFunc(content, func(el string) string {
+		if m := reNamelessMention.FindStringSubmatch(el); !reAttrMention.MatchString(m[1]) {
+			return el
+		}
+		return ""
+	})
 	s := reBlocks.ReplaceAllString(inlineMentions(content), "\n")
 	s = reTags.ReplaceAllString(s, "")
 	s = html.UnescapeString(s)
