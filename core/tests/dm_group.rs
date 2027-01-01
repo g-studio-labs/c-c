@@ -1009,3 +1009,219 @@ async fn a_draft_of_a_group_one_was_taken_out_of_with_the_app_closed_is_dropped(
         core.stream().stop();
     }
 }
+
+// ── What arrives late ───────────────────────────────────────────────────
+
+impl Rig {
+    /// Taken out, and added again with what `change` leaves in the server.
+    async fn out_and_back(&self, change: impl FnOnce(&mut Group)) {
+        self.change(|group| group.inside = false);
+        self.core.counters().refresh().await;
+        self.assert_closed(Some("Ya no estás en este grupo."));
+        self.change(|group| {
+            group.inside = true;
+            change(group);
+        });
+        self.core.counters().refresh().await;
+    }
+
+    fn assert_in_front(&self) {
+        let state = self.core.comms().state();
+        assert_eq!((state.selected, state.closed_group), (Some(g1()), None));
+        assert!(listed(self));
+    }
+
+    async fn held_notifications(&self, limit: &str, answer: ResponseTemplate) -> Gate {
+        let gate = Gate::default();
+        Mock::given(method("GET")).and(path("/api/v1/notifications/")).and(wiremock::matchers::query_param("limit", limit)).respond_with(gate.hold(answer)).up_to_n_times(1).with_priority(1).mount(&self.server).await;
+        gate
+    }
+}
+
+/// Asked for, taken out, added again, opened, and only then «not found».
+///
+/// Breakages it catches: the group closed, with the phrase, while in it; its
+/// people never read; «you are not in it» for a new name.
+#[tokio::test]
+async fn a_404_from_an_earlier_stay_does_not_close_the_group() {
+    let rig = rig().await;
+    rig.open_group().await;
+    let read = rig.held("GET", "/api/v1/dm/g1/messages", refused(404, "not-found")).await;
+    let members = rig.held("GET", "/api/v1/dm/g1/members", refused(404, "not-found")).await;
+    let named = rig.held("PATCH", "/api/v1/dm/g1", refused(404, "not-found")).await;
+    let core = rig.core.clone();
+    let reading = tokio::spawn(async move { core.chat().refresh().await });
+    let core = rig.core.clone();
+    let loading = tokio::spawn(async move { core.comms().load_group("g1").await });
+    let core = rig.core.clone();
+    let naming = tokio::spawn(async move { core.comms().rename_group("g1", "Viaje").await });
+    until("the three are on their way", || read.held() == 1 && members.held() == 1 && named.held() == 1).await;
+
+    rig.out_and_back(|_| {}).await;
+    assert!(rig.core.comms().select(g1()));
+    rig.core.chat().follow().await;
+    read.open();
+    reading.await.unwrap();
+    rig.assert_in_front();
+    members.open();
+    loading.await.unwrap().unwrap();
+    rig.assert_in_front();
+    assert!(rig.core.comms().group_sheet("g1", Locale::Es).is_some());
+    named.open();
+    assert_eq!(code(naming.await.unwrap()), "not-found");
+    rig.assert_in_front();
+    assert!(!ids(&rig).is_empty());
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: a list from before leaving taking away, or painting
+/// over, the group one is back in; a read from then emptying what is unread
+/// now; the notices from then back in the tray and in the bell.
+#[tokio::test]
+async fn what_was_asked_in_an_earlier_stay_says_nothing_of_this_one() {
+    let rig = rig().await;
+    rig.instead("GET", "/api/v1/notifications/", ok(json!({ "items": [feed()["items"][1]], "unread": 1, "groups": [] }))).await;
+    let marked = rig.held("POST", "/api/v1/dm/g1/read", ok(json!({}))).await;
+    rig.core.open_workspace().await;
+    rig.core.comms().enter();
+    assert!(rig.core.comms().select(g1()));
+    let core = rig.core.clone();
+    let opening = tokio::spawn(async move { core.chat().follow().await });
+    until("it is being marked as read", || marked.held() == 1).await;
+    let list = rig.held("GET", "/api/v1/dm/", rig.now_listed()).await;
+    let bell = rig.held_notifications("1", ok(feed())).await;
+    let tray = rig.held_notifications("50", ok(feed())).await;
+    let core = rig.core.clone();
+    let listing = tokio::spawn(async move { core.counters().refresh().await });
+    let core = rig.core.clone();
+    let loading = tokio::spawn(async move { core.inbox().load().await });
+    until("the lists are on their way", || list.held() == 1 && bell.held() == 1 && tray.held() == 1).await;
+
+    rig.out_and_back(|group| {
+        group.name = "Viaje".into();
+        group.unread = 3;
+    })
+    .await;
+    let row = || rig.core.comms().state().directs.into_iter().find(|direct| direct.conversation_id == "g1").map(|direct| (direct.shown_name().to_string(), direct.unread));
+    marked.open();
+    opening.await.unwrap();
+    assert_eq!(row(), Some(("Viaje".into(), 3)), "what is unread now was marked as read");
+    list.open();
+    bell.open();
+    listing.await.unwrap();
+    assert_eq!(row(), Some(("Viaje".into(), 3)), "the list from before");
+    assert_eq!(rig.core.counters().state().notifications, Some(1), "the bell from before");
+    tray.open();
+    loading.await.unwrap();
+    assert_eq!(rig.core.inbox().state().feed.items.iter().map(|item| item.id.as_str()).collect::<Vec<_>>(), ["n2"]);
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: leaving, answered late, closing the group one was
+/// added to since; not closing it when it was this stay that it ended.
+#[tokio::test]
+async fn leaving_answered_late_asks_which_stay_it_ended() {
+    for still_in in [true, false] {
+        let rig = rig().await;
+        rig.open_group().await;
+        let left = rig.held("POST", "/api/v1/dm/g1/leave", ok(json!({}))).await;
+        let core = rig.core.clone();
+        let leaving = tokio::spawn(async move { core.comms().leave_group("g1").await });
+        until("it is on its way", || left.held() == 1).await;
+        rig.change(|group| group.inside = false);
+        rig.core.chat().refresh().await;
+        rig.assert_closed(None);
+        rig.change(|group| group.inside = true);
+        rig.core.counters().refresh().await;
+        assert!(rig.core.comms().select(g1()));
+        rig.core.chat().follow().await;
+
+        rig.change(|group| group.inside = still_in);
+        left.open();
+        leaving.await.unwrap().unwrap();
+        if still_in {
+            rig.assert_in_front();
+        } else {
+            rig.assert_closed(None);
+        }
+        rig.core.stream().stop();
+    }
+}
+
+/// Breakage it catches: a file from before, which cannot be read in this stay,
+/// given to be sent in it.
+#[tokio::test]
+async fn a_file_uploaded_in_an_earlier_stay_is_not_for_this_one() {
+    let rig = rig().await;
+    rig.open_group().await;
+    let file = json!({ "id": "a1", "conversationId": "g1", "url": "/api/v1/dm/g1/attachments/a1/raw", "fileName": "acta.pdf", "contentType": "application/pdf" });
+    let uploaded = rig.held("POST", "/api/v1/dm/g1/attachments", ok(file)).await;
+    let core = rig.core.clone();
+    let uploading = tokio::spawn(async move { core.chat().attach(g1(), "acta.pdf".into(), b"%PDF".to_vec()).await });
+    until("it is on its way", || uploaded.held() == 1).await;
+    rig.out_and_back(|_| {}).await;
+    uploaded.open();
+    assert_eq!(code(uploading.await.unwrap()), "not-in-group");
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: «you are no longer in this group» over the group one
+/// was just added to; a group one chose to leave opening by itself.
+#[tokio::test]
+async fn being_added_again_takes_the_phrase_away() {
+    let rig = rig().await;
+    rig.open_group().await;
+    rig.out_and_back(|_| {}).await;
+    rig.assert_in_front();
+
+    rig.core.comms().leave_group("g1").await.unwrap();
+    rig.change(|group| group.inside = true);
+    rig.core.counters().refresh().await;
+    assert!(listed(&rig));
+    assert_eq!(rig.core.comms().state().selected, None);
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: what is being written after coming back going away with
+/// a 404 from before; a file from before cited in it, or its end taking the one
+/// that is uploading now off; the end of a message from before emptying it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_written_after_coming_back_is_not_of_the_earlier_stay() {
+    let rig = rig().await;
+    rig.open_group().await;
+    let file = |id: &str| ok(json!({ "id": id, "conversationId": "g1", "url": format!("/api/v1/dm/g1/attachments/{id}/raw"), "fileName": "acta.pdf", "contentType": "application/pdf" }));
+    let attach = || {
+        let core = rig.core.clone();
+        tokio::spawn(async move { core.chat().attach_to_draft(g1(), "acta.pdf".into(), b"%PDF".to_vec()).await })
+    };
+    rig.core.chat().write_draft(g1(), "voy".into());
+    let sent = rig.held("POST", "/api/v1/dm/g1/messages", ok(json!({}))).await;
+    let core = rig.core.clone();
+    let sending = tokio::spawn(async move { core.chat().send_draft(g1()).await });
+    until("the message is on its way", || sent.held() == 1).await;
+    let before = rig.held("POST", "/api/v1/dm/g1/attachments", file("a1")).await;
+    let uploading = attach();
+    let read = rig.held("GET", "/api/v1/dm/g1/messages", refused(404, "not-found")).await;
+    let core = rig.core.clone();
+    let reading = tokio::spawn(async move { core.chat().refresh().await });
+    until("the three are on their way", || before.held() == 1 && read.held() == 1).await;
+
+    rig.out_and_back(|_| {}).await;
+    let now = rig.held("POST", "/api/v1/dm/g1/attachments", file("a2")).await;
+    let uploading_now = attach();
+    until("the new file is on its way", || now.held() == 1).await;
+    rig.core.chat().write_draft(g1(), "voy".into());
+    let draft = || rig.core.chat().draft(&g1());
+    read.open();
+    reading.await.unwrap();
+    before.open();
+    assert_eq!(code(uploading.await.unwrap()), "not-in-group");
+    assert_eq!((draft().text.as_str(), draft().uploading.len()), ("voy", 1));
+    sent.open();
+    let _ = sending.await.unwrap();
+    assert_eq!(draft().text, "voy");
+    now.open();
+    uploading_now.await.unwrap().unwrap();
+    assert!(draft().text.contains("/attachments/a2/") && !draft().text.contains("/attachments/a1/"));
+    rig.core.stream().stop();
+}

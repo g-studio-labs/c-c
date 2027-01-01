@@ -657,11 +657,14 @@ impl Comms {
             return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
         };
         let body = serde_json::json!({ "orgId": org_id, "userId": user_id });
+        let asked = self.core.asked();
         let opened: Opened = self.core.call("POST", "/api/v1/dm/open", Some(body)).await?;
         // La lista antes de elegirla: una conversación recién nacida no
         // está en ella, y sin fila no hay qué marcar.
         self.core.counters().reload_directs().await;
-        self.remember(&org_id, Conversation::Direct { conversation_id: opened.id.clone() });
+        let here = Conversation::Direct { conversation_id: opened.id.clone() };
+        self.core.counters().vouch(&here, asked)?;
+        self.remember(&org_id, here);
         Ok(opened.id)
     }
 }
