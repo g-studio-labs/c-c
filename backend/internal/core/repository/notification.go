@@ -22,7 +22,8 @@ func (r *NotificationRepository) Add(n *domain.Notification) error {
 	return r.db.Create(n).Error
 }
 
-// Feed is one person's inbox for one organization, newest first.
+// Feed is one person's inbox for one organization, newest first: the last
+// limit, and older unread ones until there are as many unread as that.
 //
 // Unread is counted separately rather than derived from the page, or the badge
 // would say "20" forever once there were more than a page of them.
@@ -40,6 +41,24 @@ func (r *NotificationRepository) Feed(userID, orgID string, limit int) (domain.N
 	if err := q.Session(&gorm.Session{}).
 		Order("created_at DESC").Limit(limit).Find(&out.Items).Error; err != nil {
 		return out, err
+	}
+	// What the badge counts has to be somewhere to be read: under a page of
+	// newer ones already read, the unread were counted and never shown.
+	shown, unread := make([]string, len(out.Items)), 0
+	for i, item := range out.Items {
+		shown[i] = item.ID
+		if item.ReadAt == nil {
+			unread++
+		}
+	}
+	if len(out.Items) == limit && unread < limit {
+		var older []domain.Notification
+		if err := q.Session(&gorm.Session{}).
+			Where("read_at IS NULL AND id NOT IN ?", shown).
+			Order("created_at DESC").Limit(limit - unread).Find(&older).Error; err != nil {
+			return out, err
+		}
+		out.Items = append(out.Items, older...)
 	}
 	if err := q.Session(&gorm.Session{}).
 		Where("read_at IS NULL").Count(&out.Unread).Error; err != nil {
