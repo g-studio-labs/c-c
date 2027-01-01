@@ -185,6 +185,14 @@ impl PrefsHandle {
         self.core.inner.prefs.lock().expect("prefs lock")
     }
 
+    /// Nothing if it is not for who is in now.
+    fn put(&self, asked: crate::asked::Asked, prefs: NotificationPrefs) {
+        let mut data = self.data();
+        if self.core.is_theirs(asked) {
+            data.prefs = Some(prefs);
+        }
+    }
+
     /// Lo último que se supo, si se supo algo.
     pub fn current(&self) -> Option<NotificationPrefs> {
         self.data().prefs.clone()
@@ -193,8 +201,9 @@ impl PrefsHandle {
     /// Trae las del servidor. Si falla se queda lo que hubiera: no saberlas es
     /// abrir con todo encendido, no algo por lo que interrumpir a nadie.
     pub async fn load(&self) -> Option<NotificationPrefs> {
+        let asked = self.core.asked();
         if let Ok(prefs) = self.core.get::<NotificationPrefs>(PATH).await {
-            self.data().prefs = Some(prefs);
+            self.put(asked, prefs);
         }
         self.current()
     }
@@ -210,17 +219,18 @@ impl PrefsHandle {
     /// cual, y la respuesta del servidor gana; si falla, se vuelve a lo de
     /// antes y se dice por qué.
     pub async fn toggle(&self, key: PrefKey) -> Result<NotificationPrefs, ApiError> {
+        let asked = self.core.asked();
         let before = self.current().unwrap_or_default();
         let wanted = key.toggled(&before);
-        self.data().prefs = Some(wanted.clone());
+        self.put(asked, wanted.clone());
         let body = serde_json::to_value(&wanted).map_err(|error| ApiError::Storage(error.to_string()))?;
         match self.core.call::<NotificationPrefs>("PATCH", PATH, Some(body)).await {
             Ok(saved) => {
-                self.data().prefs = Some(saved.clone());
+                self.put(asked, saved.clone());
                 Ok(saved)
             }
             Err(error) => {
-                self.data().prefs = Some(before);
+                self.put(asked, before);
                 Err(error)
             }
         }

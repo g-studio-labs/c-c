@@ -33,6 +33,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::app_link::plain_id;
+use crate::asked::Asked;
 use crate::comms::Conversation;
 use crate::counters::{count_badge, rings_bell};
 use crate::doc_links::{doc_link, DocLink};
@@ -554,14 +555,18 @@ impl Inbox {
         }
     }
 
-    fn change(&self, edit: impl FnOnce(&mut InboxState)) {
+    /// Nothing if it is not for who is in now.
+    fn change(&self, asked: Asked, edit: impl FnOnce(&mut InboxState)) {
         let state = {
             let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return;
+            }
             edit(&mut data.state);
             data.state.clone()
         };
         if let Some(org_id) = state.org_id.as_deref() {
-            self.core.counters().set_notifications(org_id, state.feed.unread);
+            self.core.counters().set_notifications(org_id, state.feed.unread, asked);
         }
         self.core.inner.listener.inbox_changed(self.state());
     }
@@ -574,7 +579,7 @@ impl Inbox {
         self.data().wanted = true;
         let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
         let path = format!("/api/v1/notifications/?orgId={org_id}&limit={PAGE}");
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let answer = self.core.get::<InboxFeed>(&path).await;
         // La respuesta de una organización que ya no es la que se mira no se
         // pone.
@@ -582,13 +587,14 @@ impl Inbox {
             return;
         }
         match answer {
-            Ok(mut feed) => {
-                for conversation_id in self.core.counters().let_go_since(asked) {
+            // With the lock held: what is let go of then leaves the tray after.
+            Ok(mut feed) => self.change(asked, |state| {
+                for conversation_id in self.core.counters().left_since(asked) {
                     without_group(&mut feed, &conversation_id);
                 }
-                self.change(|state| *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed });
-            }
-            Err(_) => self.change(|state| {
+                *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed };
+            }),
+            Err(_) => self.change(asked, |state| {
                 if state.org_id.as_deref() != Some(org_id.as_str()) {
                     *state = InboxState { org_id: Some(org_id), ..InboxState::default() };
                 }
@@ -603,7 +609,7 @@ impl Inbox {
         if ids.is_empty() {
             return Ok(());
         }
-        self.change(|state| {
+        self.change(self.core.asked(), |state| {
             let mut fresh = 0;
             for item in state.feed.items.iter_mut().filter(|item| ids.contains(&item.id) && item.read_at.is_none()) {
                 item.read_at = Some(Utc::now().to_rfc3339());
@@ -618,7 +624,7 @@ impl Inbox {
     /// sabe cuántos hay, aunque aquí sólo hayan llegado unos pocos.
     pub async fn mark_group_read(&self, key: String) -> Result<(), ApiError> {
         let mut org = String::new();
-        self.change(|state| {
+        self.change(self.core.asked(), |state| {
             org = state.org_id.clone().unwrap_or_default();
             let mut fresh = 0;
             for item in state.feed.items.iter_mut().filter(|item| group_key_of(item) == key && item.read_at.is_none()) {
@@ -637,7 +643,8 @@ impl Inbox {
     /// Todo leído, en la organización que se mira.
     pub async fn mark_all_read(&self) -> Result<(), ApiError> {
         let Some(org_id) = self.state().org_id else { return Ok(()) };
-        self.change(|state| {
+        let asked = self.core.asked();
+        self.change(asked, |state| {
             for item in state.feed.items.iter_mut().filter(|item| item.read_at.is_none()) {
                 item.read_at = Some(Utc::now().to_rfc3339());
             }
@@ -649,7 +656,7 @@ impl Inbox {
         let result = self.core.call_ok("POST", &format!("/api/v1/notifications/read-all?orgId={org_id}"), Some(serde_json::json!({}))).await;
         // El marcado ya se pintó: si el servidor no lo aceptó, el número y las
         // filas vuelven a lo que él dice.
-        if result.is_err() {
+        if result.is_err() && self.core.is_theirs(asked) {
             self.load().await;
         }
         result
@@ -688,7 +695,8 @@ impl Inbox {
         if let InboxTarget::Conversation { conversation } = target {
             return self.core.notices().open(NoticeTarget { conversation, org_id: Some(org_id.to_string()), message_id }).await;
         }
-        if self.core.orgs().state().current_org_id.as_deref() != Some(org_id) && !self.core.switch_org(org_id).await {
+        let asked = self.core.asked();
+        if self.core.orgs().state().current_org_id.as_deref() != Some(org_id) && !(self.core.switch_org(org_id).await && self.core.is_theirs(asked)) {
             return false;
         }
         // Una tarea o un documento es de «Trabajo»: el resumen y «Por atender»
@@ -738,7 +746,7 @@ impl Inbox {
             (data.wanted, data.state.loaded)
         };
         if loaded {
-            self.change(|state| without_group(&mut state.feed, conversation_id));
+            self.change(self.core.asked(), |state| without_group(&mut state.feed, conversation_id));
         }
         if wanted {
             self.reload_soon();

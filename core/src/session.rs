@@ -16,6 +16,8 @@
 //!   cierre masivo;
 //! - el par nuevo se guarda **antes** de usarse.
 
+use std::sync::atomic::Ordering;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -174,13 +176,41 @@ impl Core {
     fn keep(&self, held: Held) -> Result<(), ApiError> {
         let raw = serde_json::to_string(&held).map_err(|e| ApiError::Storage(e.to_string()))?;
         let stored = self.inner.storage.set(STORAGE_KEY, &raw).map_err(ApiError::Storage);
-        *self.inner.held.lock().expect("held lock") = Some(held);
+        self.hold(Some(held));
         stored
+    }
+
+    /// Who is in and the visit change together: nobody reads the token of one
+    /// with the visit of the other.
+    fn hold(&self, next: Option<Held>) {
+        let mut held = self.inner.held.lock().expect("held lock");
+        let person = |held: &Option<Held>| held.as_ref().map(|held| held.session.id.clone());
+        if held.is_some() && person(&held) != person(&next) {
+            self.inner.visit.fetch_add(1, Ordering::SeqCst);
+        }
+        *held = next;
+    }
+
+    /// The token to ask with, and the visit it is of.
+    fn token_of_now(&self) -> (Option<String>, u64) {
+        let held = self.inner.held.lock().expect("held lock");
+        (held.as_ref().map(|held| held.access_token.clone()), self.visit())
+    }
+
+    /// An answer is only for who asked for it.
+    fn same_visit(&self, visit: u64) -> Result<(), ApiError> {
+        if self.visit() == visit { Ok(()) } else { Err(ApiError::SessionExpired) }
+    }
+
+    /// [`Self::refresh`] for a request of that visit: the token of whoever came
+    /// in since is not for repeating it.
+    async fn refresh_for(&self, visit: u64, stale: Option<String>) -> Option<String> {
+        self.refresh(stale).await.filter(|_| self.same_visit(visit).is_ok())
     }
 
     fn forget(&self) {
         self.inner.storage.remove(STORAGE_KEY);
-        *self.inner.held.lock().expect("held lock") = None;
+        self.hold(None);
         // Sin sesión no hay stream: el que hubiera se retira en su próximo turno.
         self.stream().stop();
         self.counters().clear();
@@ -243,6 +273,7 @@ impl Core {
             self.comms().clear();
             self.notices().clear();
             self.inbox().clear();
+            self.notification_prefs().clear();
             self.chat().clear();
         }
         self.inner.listener.session_changed(Some(session));
@@ -325,15 +356,19 @@ impl Core {
         body: Option<String>,
         auth: bool,
     ) -> Result<Reply, ApiError> {
-        let token = if auth { self.access_token() } else { None };
-        let reply = self.send(method, path, body.clone(), token.as_deref()).await?;
+        if !auth {
+            return self.send(method, path, body, None).await;
+        }
+        let (token, visit) = self.token_of_now();
+        let mut reply = self.send(method, path, body.clone(), token.as_deref()).await?;
 
-        if auth && reply.status >= 400 && error_code(&reply.body) == "expired-token" {
-            let Some(fresh) = self.refresh(token).await else {
+        if reply.status >= 400 && error_code(&reply.body) == "expired-token" {
+            let Some(fresh) = self.refresh_for(visit, token).await else {
                 return Err(ApiError::SessionExpired);
             };
-            return self.send(method, path, body, Some(&fresh)).await;
+            reply = self.send(method, path, body, Some(&fresh)).await?;
         }
+        self.same_visit(visit)?;
         Ok(reply)
     }
 
@@ -518,15 +553,16 @@ impl Core {
     /// existe. Así que un 404 (o un 401) renueva la sesión una vez y vuelve a
     /// pedir; si sigue sin estar, es que no está.
     pub(crate) async fn download(&self, path: &str) -> Result<Vec<u8>, ApiError> {
-        let token = self.access_token();
+        let (token, visit) = self.token_of_now();
         let mut reply = self.send_file("GET", path, None, None, token.as_deref()).await?;
         if matches!(reply.status, 401 | 404) {
             // Si no se pudo renovar, se queda el «no está» que se recibió: la
             // red caída un momento no es una sesión caducada.
-            if let Some(fresh) = self.refresh(token).await {
+            if let Some(fresh) = self.refresh_for(visit, token).await {
                 reply = self.send_file("GET", path, None, None, Some(&fresh)).await?;
             }
         }
+        self.same_visit(visit)?;
         if reply.status >= 400 {
             return Err(Self::file_error(&reply));
         }
@@ -550,13 +586,14 @@ impl Core {
             };
             transport::receive_bounded(&self.inner.http, request, max_bytes)
         };
-        let token = self.access_token();
+        let (token, visit) = self.token_of_now();
         let mut reply = fetch(token.clone()).await?;
         if matches!(reply.status, 401 | 404) {
-            if let Some(fresh) = self.refresh(token).await {
+            if let Some(fresh) = self.refresh_for(visit, token).await {
                 reply = fetch(Some(fresh)).await?;
             }
         }
+        self.same_visit(visit)?;
         if reply.status >= 400 {
             return Err(Self::file_error(&reply));
         }
@@ -592,14 +629,15 @@ impl Core {
             let request = RawRequest { method: "GET".into(), url: format!("{}{}", self.inner.config.base_url, path), headers, body: None, timeout: DOWNLOAD_STALL };
             transport::receive_to_file(&self.inner.http, request, file)
         };
-        let token = self.access_token();
+        let (token, visit) = self.token_of_now();
         let mut reply = fetch(token.clone()).await?;
         // El mismo 404 que no dice «caducó» que en `download`.
         if matches!(reply.status, 401 | 404) {
-            if let Some(fresh) = self.refresh(token).await {
+            if let Some(fresh) = self.refresh_for(visit, token).await {
                 reply = fetch(Some(fresh)).await?;
             }
         }
+        self.same_visit(visit)?;
         if reply.status >= 400 {
             return Err(Self::file_error(&reply));
         }
@@ -611,17 +649,18 @@ impl Core {
     /// Devuelve lo que el servidor dice que guardó: quien sube un fichero
     /// para citarlo necesita saber con qué dirección quedó.
     pub(crate) async fn upload<T: for<'de> Deserialize<'de>>(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<T, ApiError> {
-        let token = self.access_token();
+        let (token, visit) = self.token_of_now();
         let reply = self.send_file("POST", path, Some(content_type), Some(body.clone()), token.as_deref()).await?;
         let expired = reply.status >= 400 && error_code(&String::from_utf8_lossy(&reply.body)) == "expired-token";
         let reply = if expired {
-            let Some(fresh) = self.refresh(token).await else {
+            let Some(fresh) = self.refresh_for(visit, token).await else {
                 return Err(ApiError::SessionExpired);
             };
             self.send_file("POST", path, Some(content_type), Some(body), Some(&fresh)).await?
         } else {
             reply
         };
+        self.same_visit(visit)?;
         if reply.status >= 400 {
             return Err(Self::file_error(&reply));
         }

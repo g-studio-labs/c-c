@@ -48,6 +48,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::asked::Asked;
 use crate::comms::Conversation;
 use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmMessageEvent, DmSummary};
 use crate::stream::ServerEvent;
@@ -362,9 +363,15 @@ impl Notices {
     }
 
     /// Llegaron las últimas líneas de los canales, pedidas en `asked_at`.
-    pub(crate) fn channels_loaded(&self, latest: &[ChatLatest], asked_at: Instant) {
+    pub(crate) fn channels_loaded(&self, latest: &[ChatLatest], asked_at: Instant, asked: Asked) {
         let now: HashMap<String, DateTime<Utc>> = latest.iter().filter_map(|line| Some((line.space_id.clone(), instant(&line.created_at)?))).collect();
-        self.data().channel_marks = Some(now.clone());
+        {
+            let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return;
+            }
+            data.channel_marks = Some(now.clone());
+        }
         self.settle(asked_at, |announcement, _, before| match &announcement.target.conversation {
             Conversation::Channel { space_id } => Some(advanced(before, now.get(space_id).copied())),
             Conversation::Direct { .. } => None,
@@ -374,12 +381,18 @@ impl Notices {
     /// Llegaron las conversaciones privadas, pedidas en `asked_at`. Además de
     /// avanzar, la última línea tiene que ser de quien avisó: si después
     /// contestó uno mismo, ya lo leyó.
-    pub(crate) fn directs_loaded(&self, directs: &[DmSummary], asked_at: Instant) {
+    pub(crate) fn directs_loaded(&self, directs: &[DmSummary], asked_at: Instant, asked: Asked) {
         let now: HashMap<String, DateTime<Utc>> = directs
             .iter()
             .filter_map(|direct| Some((direct.conversation_id.clone(), instant(direct.last_message_at.as_deref()?)?)))
             .collect();
-        self.data().direct_marks = Some(now.clone());
+        {
+            let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return;
+            }
+            data.direct_marks = Some(now.clone());
+        }
         let me = self.core.session().map(|session| session.id);
         self.settle(asked_at, |announcement, actor_id, before| match &announcement.target.conversation {
             Conversation::Direct { conversation_id } => {
@@ -444,6 +457,7 @@ impl Notices {
     /// nada. Una conversación que ya no está (se borró el canal) deja
     /// comunicación abierta con lo que hubiera.
     pub async fn open(&self, target: NoticeTarget) -> bool {
+        let asked = self.core.asked();
         let org_id = match (&target.org_id, &target.conversation) {
             (Some(org_id), _) => Some(org_id.clone()),
             (None, Conversation::Channel { space_id }) => self.core.comms().channel_org(space_id).await,
@@ -451,7 +465,7 @@ impl Notices {
             // organización (`directs_loaded`): sin ella no hay a dónde ir.
             (None, Conversation::Direct { .. }) => None,
         };
-        let Some(org_id) = org_id else { return false };
+        let Some(org_id) = org_id.filter(|_| self.core.is_theirs(asked)) else { return false };
         if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) && !self.core.switch_org(&org_id).await {
             return false;
         }
@@ -460,6 +474,10 @@ impl Notices {
         // no, el foco espera a la primera lectura posterior a este punto.
         // Quien pinta puede no haber dicho aún que se salió de comunicación.
         self.core.chat().follow().await;
+        // It was not pressed by who is in now.
+        if !self.core.is_theirs(asked) {
+            return false;
+        }
         let settled = self.core.chat().is_settled(&target.conversation);
         let after = self.core.inner.chat_reads.load(std::sync::atomic::Ordering::SeqCst);
         let focus = target.message_id.map(|id| Focus { conversation: target.conversation.clone(), id, after, ready: settled });

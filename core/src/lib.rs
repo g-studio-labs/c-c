@@ -11,6 +11,7 @@ uniffi::setup_scaffolding!();
 pub mod account;
 pub mod app_link;
 pub mod browser_sign_in;
+pub(crate) mod asked;
 pub mod ansi;
 pub mod image_zoom;
 pub mod call_card;
@@ -356,6 +357,8 @@ pub(crate) struct Inner {
     pub(crate) storage: Arc<dyn Storage>,
     pub(crate) listener: Arc<dyn Listener>,
     pub(crate) held: Mutex<Option<session::Held>>,
+    /// See `asked.rs`.
+    pub(crate) visit: std::sync::atomic::AtomicU64,
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
     pub(crate) my_work: Mutex<MyWorkState>,
@@ -451,6 +454,7 @@ impl Core {
                 storage,
                 listener,
                 held: Mutex::new(None),
+                visit: std::sync::atomic::AtomicU64::new(0),
                 refreshing: tokio::sync::Mutex::new(()),
                 my_work: Mutex::new(MyWorkState::default()),
                 brief_asked_on: Mutex::new(None),
