@@ -30,8 +30,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::comms_text::{list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
-use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person};
+use crate::comms_text::{instant, list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
+use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person, PresenceChangedEvent};
 use crate::counters::{count_badge, RAIL_CAP};
 use crate::dm_group::{ClosedGroup, GroupData, GroupInfo};
 use crate::error::ApiError;
@@ -133,6 +133,10 @@ pub struct CommsState {
     /// is selected until they choose, and this says why.
     #[serde(default)]
     pub closed_group: Option<ClosedGroup>,
+    /// Bumps every time the organization's people are re-read or one of them
+    /// shows up, so the channel header and the presence dots repaint even when
+    /// nothing else changed.
+    pub people_revision: u64,
 }
 
 /// La que toca tener delante (`resolveSpace` en `lib/comms.ts`): la
@@ -199,8 +203,124 @@ pub(crate) struct CommsData {
     /// Cuántas veces se ha cambiado a mano si se sigue un canal: la lista que
     /// se pidió antes de un cambio posterior ya no manda sobre él.
     follow_edits: u64,
+    /// See `CommsState`.
+    people_revision: u64,
+    /// The last `presence:changed` of each person: a people list asked before
+    /// the event, the first one included, may arrive after it.
+    sightings: Vec<PresenceChangedEvent>,
+    /// The organizations whose people are being asked for right now, each with
+    /// the visit that asks ([`Core::visit`]).
+    people_asked: Vec<(u64, String)>,
+    /// How many presence watchers are alive.
+    presence_watchers: usize,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: CommsState,
+}
+
+/// Something that says when a person was last seen: a row of the people list,
+/// a direct conversation, or the event itself.
+pub(crate) trait Sighted {
+    fn user_id(&self) -> &str;
+    fn last_seen(&self) -> Option<&str>;
+    fn see(&mut self, at: &str);
+}
+
+impl Sighted for Person {
+    fn user_id(&self) -> &str {
+        &self.id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for DmSummary {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for PresenceChangedEvent {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        Some(&self.last_seen_at)
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = at.to_string();
+    }
+}
+
+/// Carries the sightings already known into rows that just arrived: they may
+/// have been read before a `presence:changed`, and replacing them as they come
+/// would turn off a dot that had just lit up.
+pub(crate) fn keep_sightings<'a, Row: Sighted + 'a, Known: Sighted>(fresh: impl IntoIterator<Item = &'a mut Row>, known: &[Known]) {
+    for row in fresh {
+        let Some(seen) = known.iter().find(|old| old.user_id() == row.user_id()).and_then(Known::last_seen) else { continue };
+        if newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
+        }
+    }
+}
+
+/// Carries what the people list of an organization says into its direct rows:
+/// `/dm/` is not asked again when somebody shows up.
+pub(crate) fn fresher_presence(directs: &mut [DmSummary], org_id: &str, people: &[Person]) {
+    keep_sightings(directs.iter_mut().filter(|direct| direct.org_id == org_id), people);
+}
+
+/// Whether `seen` is a newer sighting than `known`.
+fn newer_sighting(known: Option<&str>, seen: &str) -> bool {
+    let Some(seen_at) = instant(seen) else { return false };
+    known.and_then(instant).map_or(true, |known| seen_at > known)
+}
+
+/// Notes a sighting on every row of that person. Returns whether it moved.
+pub(crate) fn note_sighting<'a, Row: Sighted + 'a>(rows: impl IntoIterator<Item = &'a mut Row>, user_id: &str, seen: &str) -> bool {
+    let mut changed = false;
+    for row in rows {
+        if row.user_id() == user_id && newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A people list on its way, for as long as it lives.
+struct PeopleRequest {
+    comms: Comms,
+    request: (u64, String),
+}
+
+impl Drop for PeopleRequest {
+    fn drop(&mut self) {
+        let mut data = self.comms.data();
+        if let Some(at) = data.people_asked.iter().position(|request| request == &self.request) {
+            data.people_asked.swap_remove(at);
+        }
+    }
+}
+
+/// Keeps presence fresh while it is alive: see `Comms::watch_presence`.
+pub struct PresenceWatch {
+    comms: Comms,
+}
+
+impl Drop for PresenceWatch {
+    fn drop(&mut self) {
+        self.comms.stop_watching_presence();
+    }
 }
 
 /// La comunicación de este core.
@@ -273,6 +393,42 @@ impl Comms {
             knows_groups,
             group,
             closed_group,
+            people_revision: data.people_revision,
+        }
+    }
+
+    /// Re-reads the people and the direct conversations on entering
+    /// Communication and then every `comms_presence_every`, until the
+    /// returned guard is dropped.
+    pub fn watch_presence(&self) -> PresenceWatch {
+        let first = {
+            let mut data = self.data();
+            data.presence_watchers += 1;
+            data.presence_watchers == 1
+        };
+        if first {
+            let turn = self.core.inner.presence_turn.fetch_add(1, Ordering::SeqCst) + 1;
+            let comms = self.core.comms();
+            let every = self.core.inner.config.comms_presence_every;
+            tokio::spawn(async move {
+                while comms.core.inner.presence_turn.load(Ordering::SeqCst) == turn {
+                    comms.load_people_unless_asked().await;
+                    comms.core.counters().reload_directs().await;
+                    tokio::time::sleep(every).await;
+                }
+            });
+        }
+        PresenceWatch { comms: self.core.comms() }
+    }
+
+    fn stop_watching_presence(&self) {
+        let last = {
+            let mut data = self.data();
+            data.presence_watchers = data.presence_watchers.saturating_sub(1);
+            data.presence_watchers == 0
+        };
+        if last {
+            self.core.inner.presence_turn.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -317,6 +473,7 @@ impl Comms {
             data.following = None;
             data.people.clear();
             data.groups = GroupData::default();
+            data.sightings.clear();
         }
         self.publish();
     }
@@ -550,6 +707,24 @@ impl Comms {
                 }
                 self.reload_soon();
             }
+            "presence:changed" => {
+                let Ok(seen) = serde_json::from_str::<PresenceChangedEvent>(&event.data) else { return };
+                {
+                    let mut data = self.data();
+                    if data.sightings.iter().any(|known| known.user_id == seen.user_id) {
+                        note_sighting(&mut data.sightings, &seen.user_id, &seen.last_seen_at);
+                    } else {
+                        data.sightings.push(seen.clone());
+                    }
+                    // One event comes per shared organization: the repeated
+                    // ones move nothing and must not repaint.
+                    if note_sighting(data.people.values_mut().flatten(), &seen.user_id, &seen.last_seen_at) {
+                        data.people_revision += 1;
+                    }
+                }
+                self.core.counters().apply_sighting(&seen.user_id, &seen.last_seen_at);
+                self.publish();
+            }
             "dm:read" => {
                 let Ok(read) = serde_json::from_str::<DmReadEvent>(&event.data) else { return };
                 self.core.counters().direct_read(&read.conversation_id, &read.at);
@@ -635,16 +810,43 @@ impl Comms {
     /// `false` if they could not be read: an empty [`Self::people`] is then
     /// «it did not load» and not «there is nobody». Those read before stay.
     pub async fn load_people(&self) -> bool {
+        self.ask_people(false).await
+    }
+
+    /// The same, unless that list is already on its way: the poll and the
+    /// first chat that opens want it at the same time.
+    pub(crate) async fn load_people_unless_asked(&self) {
+        self.ask_people(true).await;
+    }
+
+    async fn ask_people(&self, unless_asked: bool) -> bool {
         let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
-        let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
         let asked = self.core.asked();
-        let Ok(people) = self.core.get_list::<Person>(&path).await else { return false };
-        let mut data = self.data();
-        let theirs = self.core.is_theirs(asked);
-        if theirs {
-            data.people.insert(org_id, people);
+        // With the visit: the list of whoever was in before is not for this one.
+        let request = (self.core.visit(), org_id.clone());
+        {
+            let mut data = self.data();
+            if unless_asked && data.people_asked.contains(&request) {
+                return false;
+            }
+            data.people_asked.push(request.clone());
         }
-        theirs
+        let _asked = PeopleRequest { comms: self.core.comms(), request };
+        let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
+        let Ok(mut people) = self.core.get_list::<Person>(&path).await else { return false };
+        {
+            let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return false;
+            }
+            keep_sightings(&mut people, data.people.get(&org_id).map(Vec::as_slice).unwrap_or_default());
+            keep_sightings(&mut people, &data.sightings);
+            data.people.insert(org_id.clone(), people.clone());
+            data.people_revision += 1;
+        }
+        self.core.counters().merge_presence(&org_id, &people, asked);
+        self.publish();
+        true
     }
 
     /// Si ya se trajo la gente de la organización que se mira.
@@ -1252,5 +1454,56 @@ mod tests {
         assert_eq!(conversation_title(&state, at, Locale::Es), None);
         state.selected = None;
         assert_eq!(conversation_title(&state, at, Locale::Es), None);
+    }
+
+    #[test]
+    fn a_sighting_event_only_moves_a_mark_forward() {
+        let person = |id: &str, seen: Option<&str>| Person { id: id.into(), username: id.into(), name: None, last_seen_at: seen.map(str::to_string) };
+        let mut people = vec![person("u-ana", Some("2026-10-15T15:00:00Z")), person("u-bea", None), person("u-caro", Some("2026-10-15T16:00:00Z"))];
+
+        assert!(note_sighting(&mut people, "u-ana", "2026-10-15T15:55:00Z"));
+        assert!(note_sighting(&mut people, "u-bea", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-caro", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-nobody", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-ana", "not a date"));
+        assert_eq!(people[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(people[1].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(people[2].last_seen_at.as_deref(), Some("2026-10-15T16:00:00Z"));
+    }
+
+    /// Breakages it catches: a list read before the event turning the dot
+    /// off; an old mark holding back a newer one from the server.
+    #[test]
+    fn a_reloaded_direct_list_never_moves_a_sighting_back() {
+        let mut known = vec![direct("c1", "luis", 0), direct("c2", "bea", 0)];
+        known[0].last_seen_at = Some("2026-10-15T15:55:00Z".into());
+        known[1].last_seen_at = Some("2026-10-15T15:00:00Z".into());
+        let mut fresh = vec![direct("c1", "luis", 0), direct("c2", "bea", 0), direct("c3", "caro", 0)];
+        fresh[0].last_seen_at = Some("2026-10-15T15:00:00Z".into());
+        fresh[1].last_seen_at = Some("2026-10-15T15:55:00Z".into());
+
+        keep_sightings(&mut fresh, &known);
+        assert_eq!(fresh[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(fresh[1].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(fresh[2].last_seen_at, None);
+    }
+
+    #[test]
+    fn a_fresher_sighting_from_the_people_list_lights_the_direct_row() {
+        let person = |id: &str, seen: Option<&str>| Person { id: id.into(), username: id.into(), name: None, last_seen_at: seen.map(str::to_string) };
+        let mut directs = vec![direct("c1", "luis", 0), direct("c2", "bea", 0), direct("c3", "caro", 0)];
+        directs[1].last_seen_at = Some("2026-10-15T16:00:00Z".into());
+        directs[2].org_id = "other".into();
+        let people = [
+            person("u-luis", Some("2026-10-15T15:55:00Z")),
+            person("u-bea", Some("2026-10-15T15:00:00Z")),
+            person("u-caro", Some("2026-10-15T15:55:00Z")),
+            person("u-nobody", Some("2026-10-15T15:55:00Z")),
+        ];
+
+        fresher_presence(&mut directs, "o1", &people);
+        assert_eq!(directs[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(directs[1].last_seen_at.as_deref(), Some("2026-10-15T16:00:00Z"));
+        assert_eq!(directs[2].last_seen_at, None);
     }
 }

@@ -264,6 +264,8 @@ pub struct Workspace {
     /// Mientras se está en comunicación se pregunta quién anda por la voz
     /// de los canales; al irse, se deja de preguntar.
     occupancy: Option<cac_core::OccupancyWatch>,
+    /// While Communication is on screen its presence dots are re-read.
+    presence: Option<cac_core::PresenceWatch>,
     /// La sala estaba a la vista en el último pintado: abrirla pliega el
     /// panel y cerrarla lo devuelve (`useEncogerEnLlamada.ts`).
     stage_was_shown: bool,
@@ -399,6 +401,7 @@ impl Workspace {
             rearranging: false,
             inbox: Default::default(),
             occupancy: None,
+            presence: None,
             stage_was_shown: false,
             video: cx.new(crate::voice_video::VideoWall::new),
             folded_for_call: false,
@@ -2663,6 +2666,11 @@ impl Render for Workspace {
             self.occupancy = Some(Backend::within(cx, |core| core.voice().watch_occupancy()));
         } else if !on_comms {
             self.occupancy = None;
+        }
+        if on_comms && self.presence.is_none() {
+            self.presence = Some(Backend::within(cx, |core| core.comms().watch_presence()));
+        } else if !on_comms {
+            self.presence = None;
         }
         // Abrir la sala pliega el panel, que roba el ancho que se viene a
         // mirar; cerrarla lo devuelve como estaba. Sin guardarlo: es de esta

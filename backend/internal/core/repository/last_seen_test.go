@@ -103,3 +103,19 @@ func lastSeenDB(t *testing.T) (*gorm.DB, func()) {
 		adminSQL.Close()
 	}
 }
+
+func TestTouchLastSeenWroteSaysWhetherTheMarkMoved(t *testing.T) {
+	db, cleanup := lastSeenDB(t)
+	defer cleanup()
+	repo := NewAuthRepository(db)
+
+	if !repo.TouchLastSeenWrote("u-ana") {
+		t.Fatal("the first touch writes")
+	}
+	if repo.TouchLastSeenWrote("u-ana") {
+		t.Fatal("a second touch inside the throttle window must not report a write")
+	}
+	if repo.TouchLastSeenWrote("") {
+		t.Fatal("an empty user never writes")
+	}
+}

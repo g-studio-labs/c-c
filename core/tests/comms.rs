@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cac_core::{CommsSection, CommsState, Config, Conversation, Core, Listener, Locale, NodeKind, Session, Storage};
+use cac_core::{CommsSection, CommsState, Config, Conversation, Core, Listener, Locale, NodeKind, ServerEvent, Session, Storage};
 use serde_json::{json, Value};
 use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -66,6 +66,7 @@ struct Rig {
 fn core_for(uri: &str, storage: Arc<MemoryStorage>, recorder: Arc<Recorder>) -> Core {
     let mut config = Config::new(uri);
     config.stream_backoff = Duration::from_millis(40);
+    config.comms_presence_every = Duration::from_millis(20);
     let core = Core::new(config, storage, recorder).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
@@ -724,4 +725,147 @@ async fn entering_folding_and_signing_out() {
     assert!(!state.on_screen && state.channels.is_empty() && state.directs.is_empty());
     assert!(comms.people("").is_empty());
     assert_eq!(rig.recorder.last(), Some(state));
+}
+
+// ── Presence ────────────────────────────────────────────────────────────
+
+const PEOPLE: &str = "/api/v1/users/search";
+
+fn person(id: &str, username: &str, seen: &str) -> Value {
+    json!({ "id": id, "username": username, "lastSeenAt": seen })
+}
+
+fn arrival(user_id: &str, at: &str) -> ServerEvent {
+    ServerEvent { event: "presence:changed".into(), data: json!({ "userId": user_id, "lastSeenAt": at }).to_string() }
+}
+
+/// Inside `o1`, without directs: what moves here is only the people list.
+async fn presence_rig() -> Rig {
+    let rig = rig().await;
+    mount_two_orgs(&rig.server).await;
+    mount_latest(&rig.server, json!([])).await;
+    mount_dms(&rig.server, json!([])).await;
+    rig.core.open_workspace().await;
+    rig
+}
+
+async fn mount_people_once(server: &MockServer, answer: ResponseTemplate) {
+    get(PEOPLE).respond_with(answer).up_to_n_times(1).mount(server).await;
+}
+
+fn asking_people(core: &Core) -> tokio::task::JoinHandle<()> {
+    let core = core.clone();
+    tokio::spawn(async move { core.comms().load_people().await })
+}
+
+const LONG_AGO: &str = "2020-01-01T00:00:00Z";
+
+/// Breakages it catches: a list asked before the arrival taking the person
+/// out of the channel header, be it the first list or a later one; an older
+/// list that arrives last undoing what a newer one said.
+#[tokio::test]
+async fn a_late_people_list_keeps_who_showed_up_meanwhile() {
+    let rig = presence_rig().await;
+    let comms = rig.core.comms();
+    let now = chrono::Utc::now();
+    let just_now = now.to_rfc3339();
+    let (first, second) = (Gate::default(), Gate::default());
+    let everyone_away = || ok(json!([person("u2", "luis", LONG_AGO), person("u3", "bea", LONG_AGO)]));
+    mount_people_once(&rig.server, first.hold(everyone_away())).await;
+    mount_people_once(&rig.server, second.hold(everyone_away())).await;
+    mount_people_once(&rig.server, ok(json!([person("u2", "luis", LONG_AGO), person("u3", "bea", &just_now)]))).await;
+
+    let asking = asking_people(&rig.core);
+    until("the first list is on its way", || first.held() == 1).await;
+    rig.core.stream().deliver(arrival("u2", &just_now));
+    first.open();
+    asking.await.unwrap();
+    assert_eq!(comms.around(now), ["luis"]);
+
+    let asking = asking_people(&rig.core);
+    until("the second list is on its way", || second.held() == 1).await;
+    comms.load_people().await;
+    assert_eq!(comms.around(now), ["luis", "bea"]);
+    second.open();
+    asking.await.unwrap();
+    assert_eq!(comms.around(now), ["luis", "bea"]);
+    rig.core.stream().stop();
+}
+
+/// The channel header has no row of its own in the state: the revision is
+/// what tells the screen to repaint it.
+///
+/// Breakages it catches: an arrival that does not reach the people, or that
+/// reaches them without telling the screen; a re-read list that does not tell
+/// it; repainting for an arrival that moved nothing.
+#[tokio::test]
+async fn the_screen_hears_about_people_only_when_something_moved() {
+    let rig = presence_rig().await;
+    let comms = rig.core.comms();
+    let now = chrono::Utc::now();
+    let just_now = now.to_rfc3339();
+    get(PEOPLE).respond_with(ok(json!([person("u2", "luis", LONG_AGO)]))).mount(&rig.server).await;
+    let told = || rig.recorder.last().map(|state| state.people_revision);
+
+    let before = comms.state().people_revision;
+    comms.load_people().await;
+    assert_eq!(told(), Some(before + 1));
+    assert!(comms.around(now).is_empty());
+
+    rig.core.stream().deliver(arrival("u2", &just_now));
+    assert_eq!(comms.around(now), ["luis"]);
+    assert_eq!(told(), Some(before + 2));
+
+    for repeated in [arrival("u2", &just_now), arrival("u2", LONG_AGO), arrival("u-nobody", &just_now)] {
+        rig.core.stream().deliver(repeated);
+    }
+    assert_eq!(comms.state().people_revision, before + 2);
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: asking with nobody watching; not stopping when the
+/// last one leaves; stopping while somebody else still watches.
+#[tokio::test]
+async fn presence_is_asked_only_while_watched() {
+    let rig = presence_rig().await;
+    get(PEOPLE).respond_with(ok(json!([]))).mount(&rig.server).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(hits(&rig.server, PEOPLE).await, 0, "nobody is watching");
+
+    let first = rig.core.comms().watch_presence();
+    let second = rig.core.comms().watch_presence();
+    until_hits(&rig.server, PEOPLE, 3).await;
+    drop(first);
+    let one_left = hits(&rig.server, PEOPLE).await;
+    until_hits(&rig.server, PEOPLE, one_left + 3).await;
+    drop(second);
+    let stopped = hits(&rig.server, PEOPLE).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The round already under way may still ask once.
+    assert!(hits(&rig.server, PEOPLE).await <= stopped + 1, "nobody watches any more");
+    rig.core.stream().stop();
+}
+
+/// Breakages it catches: the poll, or the first chat that opens, asking for a
+/// list that is already on its way; never asking again after that one.
+#[tokio::test]
+async fn a_people_list_on_its_way_is_not_asked_twice() {
+    let rig = presence_rig().await;
+    let held = Gate::default();
+    get(PEOPLE).respond_with(held.hold(ok(json!([])))).mount(&rig.server).await;
+    let asking = asking_people(&rig.core);
+    until("the list is on its way", || held.held() == 1).await;
+
+    rig.core.comms().enter();
+    rig.core.chat().follow().await;
+    let rounds = hits(&rig.server, "/api/v1/dm/").await;
+    let watch = rig.core.comms().watch_presence();
+    until_hits(&rig.server, "/api/v1/dm/", rounds + 3).await;
+    assert_eq!(hits(&rig.server, PEOPLE).await, 1);
+
+    held.open();
+    asking.await.unwrap();
+    until_hits(&rig.server, PEOPLE, 3).await;
+    drop(watch);
+    rig.core.stream().stop();
 }

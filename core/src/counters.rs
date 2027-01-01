@@ -335,6 +335,7 @@ impl Counters {
                     put.insert(0, group.clone());
                 }
             }
+            crate::comms::keep_sightings(&mut put, data.dms.as_deref().unwrap_or_default());
             data.groups = put.iter().filter(|direct| direct.is_group()).cloned().collect();
             for group in data.groups.iter().filter(|group| !has(&held, group)) {
                 data.stays.entered(&group.conversation_id);
@@ -342,6 +343,14 @@ impl Counters {
             data.dms = Some(put.clone());
         });
         theirs.then_some(put)
+    }
+
+    /// Somebody showed up (`presence:changed`): their direct row, if any,
+    /// carries the new sighting without asking for the list again.
+    pub(crate) fn apply_sighting(&self, user_id: &str, seen: &str) {
+        self.update(|data| {
+            crate::comms::note_sighting(data.dms.iter_mut().flatten(), user_id, seen);
+        });
     }
 
     /// Esa conversación se acaba de marcar leída: su contador se quita ya,
@@ -389,6 +398,14 @@ impl Counters {
     /// silenciar uno, que el servidor cuenta distinto.
     pub(crate) async fn reload_channels(&self) {
         self.load_one(Source::Channels).await;
+    }
+
+    /// Lights up direct rows with a fresher `last_seen_at` from the people
+    /// list, without waiting for `/dm/` to be asked again.
+    pub(crate) fn merge_presence(&self, org_id: &str, people: &[crate::comms_wire::Person], asked: Asked) {
+        self.update_for(asked, |data| {
+            crate::comms::fresher_presence(data.dms.as_deref_mut().unwrap_or_default(), org_id, people);
+        });
     }
 
     /// Vuelve a pedir las conversaciones privadas ya, sin respiro: tras

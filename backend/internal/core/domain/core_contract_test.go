@@ -370,8 +370,9 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			Body:         "Grabación lista",
 			CreatedAt:    day,
 		},
-		"user_summary.json":  UserSummary{ID: "u2", Username: "luis", Name: "Luis Mora", LastSeenAt: &day},
-		"dm_read_event.json": DMReadEvent{ConversationID: "c1", UserID: "u2", At: day},
+		"user_summary.json":           UserSummary{ID: "u2", Username: "luis", Name: "Luis Mora", LastSeenAt: &day},
+		"dm_read_event.json":          DMReadEvent{ConversationID: "c1", UserID: "u2", At: day},
+		"presence_changed_event.json": PresenceChangedData{UserID: "u2", LastSeenAt: day},
 		"server_response.json": ServerResponse{
 			ID:                "s1",
 			OrgID:             "35d32154-922f-47dc-a6d9-051d4e78ae8a",
