@@ -221,11 +221,18 @@ func (r *AuthRepository) SearchByUsername(query, excludeID string, limit int) ([
 // together would both read a stale timestamp and both decide to write, and the
 // point of this is that it is cheap. Written by the database or not at all.
 func (r *AuthRepository) TouchLastSeen(userID string) {
+	r.TouchLastSeenWrote(userID)
+}
+
+// TouchLastSeenWrote is TouchLastSeen that also says whether the mark moved,
+// so callers can announce a person showing up without a second query.
+func (r *AuthRepository) TouchLastSeenWrote(userID string) bool {
 	if userID == "" {
-		return
+		return false
 	}
-	r.db.Exec(`
+	res := r.db.Exec(`
 		UPDATE users SET last_seen_at = NOW()
 		WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < NOW() - INTERVAL '5 minutes')
 	`, userID)
+	return res.Error == nil && res.RowsAffected > 0
 }

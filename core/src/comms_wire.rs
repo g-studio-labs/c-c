@@ -283,6 +283,14 @@ pub struct DmReadEvent {
     pub at: String,
 }
 
+/// `presence:changed`: somebody showed up, and when.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresenceChangedEvent {
+    pub user_id: String,
+    pub last_seen_at: String,
+}
+
 // ── Sin fijar por el contrato ───────────────────────────────────────────
 //
 // Los dos de abajo **no los ata `tests/contract.rs`**. El servidor los

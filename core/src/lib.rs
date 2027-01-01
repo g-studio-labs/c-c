@@ -120,12 +120,12 @@ pub use channel_tabs::{
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
 };
 pub use comms::{
-    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
+    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, PresenceWatch, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
 pub use comms_wire::{
-    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, ReactionSummary,
+    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, PresenceChangedEvent, ReactionSummary,
     REACTION_EMOJIS, SYSTEM_KIND,
 };
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
@@ -306,6 +306,9 @@ pub struct Config {
     /// Cada cuánto se pregunta quién anda por la voz de los canales, mientras
     /// alguien lo mira.
     pub voice_presence_every: Duration,
+    /// How often the people list and the direct conversations are re-read
+    /// while Communication is on screen, so presence dots stay current.
+    pub comms_presence_every: Duration,
     /// Cuánto suena un timbre que sale antes de rendirse. **Tiene que
     /// coincidir con `service.TimbreTTL` del backend**, que pone el
     /// `expiresAt` del que entra.
@@ -333,6 +336,7 @@ impl Config {
             stream_backoff: Duration::from_secs(1),
             stream_grace: Duration::from_secs(45),
             voice_presence_every: Duration::from_secs(15),
+            comms_presence_every: Duration::from_secs(60),
             ring_for: Duration::from_secs(20),
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),
@@ -421,6 +425,8 @@ pub(crate) struct Inner {
     pub(crate) voice_turn: std::sync::atomic::AtomicU64,
     /// Qué ronda de preguntas por la ocupación es la vigente.
     pub(crate) occupancy_turn: std::sync::atomic::AtomicU64,
+    /// Which round of Communication presence polling is the current one.
+    pub(crate) presence_turn: std::sync::atomic::AtomicU64,
     /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
     pub(crate) ring_turn: std::sync::atomic::AtomicU64,
     /// Qué carga del chat de la llamada es la vigente: una respuesta que
@@ -488,6 +494,7 @@ impl Core {
                 voice: Mutex::new(voice::VoiceData::default()),
                 voice_turn: std::sync::atomic::AtomicU64::new(0),
                 occupancy_turn: std::sync::atomic::AtomicU64::new(0),
+                presence_turn: std::sync::atomic::AtomicU64::new(0),
                 ring_turn: std::sync::atomic::AtomicU64::new(0),
                 call_chat_turn: std::sync::atomic::AtomicU64::new(0),
                 platform: Mutex::new(platform::PlatformData::default()),
