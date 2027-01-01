@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cac_core::{inbox_panel, link_target, web_url, AppLink, Conversation, InboxPanel, InboxTab, InboxTarget, Locale};
+use cac_core::{inbox_panel, leads_nowhere, link_target, web_url, AppLink, Conversation, InboxPanel, InboxTab, InboxTarget, Locale};
 
 use crate::{CacCore, CacError};
 
@@ -26,6 +26,8 @@ pub enum InboxDestination {
     Call,
     /// Not of this app: a Basecamp thread, or a page only the web has.
     Browser { url: String },
+    /// The notice came without a link: reading it is all there is to do.
+    NoLink,
     Nowhere,
 }
 
@@ -63,11 +65,21 @@ impl CacCore {
     /// Goes where a notice says, changing organization if it is of another one.
     pub async fn open_notice(&self, link: String, org_id: String) -> InboxDestination {
         self.run(|core| async move {
+            if leads_nowhere(&link, core.base_url()) {
+                return InboxDestination::NoLink;
+            }
             let target = link_target(&link);
             if matches!(target, InboxTarget::Post { .. } | InboxTarget::NotHere) {
                 return match core.app_link(&link) {
                     AppLink::Browser { url } => InboxDestination::Browser { url },
                     AppLink::Unopenable => InboxDestination::Nowhere,
+                    AppLink::Requests { code } => {
+                        if !core.requests().show(code) {
+                            return InboxDestination::Nowhere;
+                        }
+                        core.requests().load().await;
+                        InboxDestination::Requests
+                    }
                     _ => core.app_route(&link).map_or(InboxDestination::Nowhere, |route| InboxDestination::Browser { url: web_url(&route, core.base_url()) }),
                 };
             }

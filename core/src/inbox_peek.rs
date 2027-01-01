@@ -26,7 +26,7 @@ use chrono::{DateTime, TimeZone};
 
 use crate::chat::{message_body, read_path, thread_lines, BodyFile, ThreadMessage, ThreadState};
 use crate::comms::Conversation;
-use crate::comms_text::{instant, quote_text};
+use crate::comms_text::{instant, notice_text, quote_text};
 use crate::comms_wire::{ChatMessage, DmMessage};
 use crate::error::ApiError;
 use crate::inbox::{link_target, Inbox, InboxPanel, InboxTarget};
@@ -106,7 +106,7 @@ pub fn row_preview(notice_at: &str, messages: &[ThreadMessage], me: Option<&str>
             (0..=MATCH_WINDOW_MS).contains(&behind)
         })
         .max_by_key(|(written, _)| *written)
-        .map(|(_, message)| quote_text(&message.body))
+        .map(|(_, message)| notice_text(&message.body))
         .filter(|text| !text.is_empty())
 }
 
@@ -307,6 +307,8 @@ mod tests {
         assert_eq!(row_preview("2026-11-26T11:05:00Z", &messages, me), None, "a cinco minutos ya no es suyo");
         assert_eq!(row_preview("2026-11-26T10:00:00Z", &messages, None).as_deref(), Some("de hace rato"), "dos minutos por detrás todavía sí");
         assert_eq!(row_preview("no es una fecha", &messages, me), None);
+        let code = [message("m9", "bea", "2026-11-26T11:00:03Z", "mira **esto**: __init__\n1. uno")];
+        assert_eq!(row_preview("2026-11-26T11:00:05Z", &code, me).as_deref(), Some("mira esto: __init__ 1. uno"), "a notice, not a quote");
     }
 
     /// Las filas de un directo enseñan su inicio, salvo con el ajuste; las de

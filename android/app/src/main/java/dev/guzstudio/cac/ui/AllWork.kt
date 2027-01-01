@@ -266,7 +266,10 @@ private fun LazyListScope.sections(sections: List<WorkSection>, byDate: Boolean,
             item(key = "more-${section.id}") {
                 val texts = LocalTexts.current
                 val label = if (section.open) texts["common:deploy.showLess"] else texts["common:deploy.showMore"].replace("{{count}}", "${section.hidden}")
-                TextButton({ more(section.id) }, Modifier.heightIn(min = 48.dp)) { Text(label) }
+                TextButton({ more(section.id) }, Modifier.heightIn(min = 48.dp)) {
+                    // Heard out of its place, it has to say whose tasks they are.
+                    Text(label, Modifier.semantics { contentDescription = "$label, ${section.name}" })
+                }
             }
         }
     }
