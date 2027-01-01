@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // La integración con Basecamp (command-and-control-516, fase 1 en 553).
@@ -381,10 +383,9 @@ var (
 	// Una mención entera, con lo que lleva dentro: Basecamp la pinta como un
 	// `<figure>` con el nombre en el `<figcaption>`, pero en la frase es una
 	// palabra, no un bloque.
-	reMentionElement = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)>(.*?)</bc-attachment>`)
-	// A mention that came without its name, and the comma after it: alone it
-	// says nothing, and the excerpt would start with «, thanks».
-	reNamelessMention = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)>\s*</bc-attachment>(?:\s|&nbsp;)*[,:;]?(?:\s|&nbsp;)*`)
+	reMentionElement       = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)>(.*?)</bc-attachment>`)
+	reSelfClosedAttachment = regexp.MustCompile(`(?is)<bc-attachment\b([^>]*)/>`)
+	reLoosePunctuation     = regexp.MustCompile(`^[ \t\x{00A0}]*[,:;]?[ \t\x{00A0}]*`)
 )
 
 // inlineMentions cambia cada mención por el nombre que enseña, para que el
@@ -395,23 +396,58 @@ func inlineMentions(content string) string {
 		if !reAttrMention.MatchString(m[1]) {
 			return el
 		}
-		return strings.Join(strings.Fields(html.UnescapeString(reTags.ReplaceAllString(m[2], " "))), " ")
+		name := strings.Join(strings.Fields(html.UnescapeString(reTags.ReplaceAllString(m[2], " "))), " ")
+		if name == "" {
+			return namelessMention
+		}
+		return name
 	})
+}
+
+// namelessMention holds the place of a mention that came without its name
+// until the text around it can be read.
+const namelessMention = "\x00"
+
+// withoutNamelessMentions takes them out with the comma that followed, which
+// alone would start the excerpt. Glued to a word, that comma is the word's.
+func withoutNamelessMentions(s string) string {
+	var out strings.Builder
+	prev := ' '
+	for {
+		before, after, found := strings.Cut(s, namelessMention)
+		out.WriteString(before)
+		if !found {
+			return out.String()
+		}
+		if before != "" {
+			prev, _ = utf8.DecodeLastRuneInString(before)
+		}
+		next, _ := utf8.DecodeRuneInString(after)
+		switch {
+		case unicode.IsSpace(prev):
+			after = after[len(reLoosePunctuation.FindString(after)):]
+		case (unicode.IsLetter(next) || unicode.IsNumber(next)) && !strings.ContainsRune(`([{¿¡«"'`, prev):
+			out.WriteByte(' ')
+			prev = ' '
+		}
+		s = after
+	}
 }
 
 // BasecampPlainText: el texto de un HTML de Basecamp, sin etiquetas y cortado
 // a `max` runas. Lo que se copia a una tarea o a un aviso es un extracto, no el
 // documento.
 func BasecampPlainText(content string, max int) string {
-	content = reNamelessMention.ReplaceAllStringFunc(content, func(el string) string {
-		if m := reNamelessMention.FindStringSubmatch(el); !reAttrMention.MatchString(m[1]) {
-			return el
+	content = strings.ReplaceAll(content, namelessMention, "")
+	content = reSelfClosedAttachment.ReplaceAllStringFunc(content, func(el string) string {
+		if reAttrMention.MatchString(el) {
+			return namelessMention
 		}
 		return ""
 	})
 	s := reBlocks.ReplaceAllString(inlineMentions(content), "\n")
 	s = reTags.ReplaceAllString(s, "")
-	s = html.UnescapeString(s)
+	s = withoutNamelessMentions(html.UnescapeString(s))
 	s = reSpaces.ReplaceAllString(s, " ")
 	lines := strings.Split(s, "\n")
 	for i := range lines {

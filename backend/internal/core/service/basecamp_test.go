@@ -1316,3 +1316,37 @@ func TestAMentionWithoutItsNameLeavesNoLooseComma(t *testing.T) {
 		}
 	}
 }
+
+// Breaks it catches: a mention without its name that takes the space or the
+// comma of the word it is glued to, and one that arrives as an empty figure, as
+// a tag closed on itself or with a hard space and still leaves its comma.
+func TestAMentionWithoutItsNameNeverJoinsWords(t *testing.T) {
+	const attrs = `sgid="s" content-type="application/vnd.basecamp.mention"`
+	empty := `<bc-attachment ` + attrs + `></bc-attachment>`
+	figure := `<bc-attachment ` + attrs + `><figure><img src="a.png"><figcaption>&nbsp;</figcaption></figure></bc-attachment>`
+	closed := `<bc-attachment ` + attrs + ` />`
+	for _, nameless := range []string{empty, figure, closed} {
+		for content, want := range map[string]string{
+			"Hola" + nameless + " gracias":                                      "Hola gracias",
+			"Listo" + nameless + ", gracias":                                    "Listo, gracias",
+			"Hola" + nameless + "gracias":                                       "Hola gracias",
+			"Hola" + nameless + nameless + "gracias":                            "Hola gracias",
+			"Hola " + nameless + ", gracias":                                    "Hola gracias",
+			nameless + "\u00a0, gracias":                                        "gracias",
+			nameless + ",\u00a0gracias":                                         "gracias",
+			"Hola " + nameless + ",\u00a0gracias":                               "Hola gracias",
+			nameless + ", " + nameless + ", gracias":                            "gracias",
+			"<strong>" + nameless + "</strong>, gracias":                        "gracias",
+			"<p>Va</p><p>" + nameless + ", gracias</p>":                         "Va\n\ngracias",
+			nameless + " mira esto, " + mentionHTML("sgid-ana", "Ana") + ", ok": "mira esto, Ana, ok",
+		} {
+			if got := domain.BasecampPlainText(content, 0); got != want {
+				t.Errorf("%s gave %q, want %q", content, got, want)
+			}
+		}
+	}
+	file := `<bc-attachment sgid="f" content-type="image/png"/>`
+	if got := domain.BasecampPlainText(file+", hola "+mentionHTML("sgid-ana", "Ana"), 0); got != ", hola Ana" {
+		t.Errorf("a file closed on itself gave %q", got)
+	}
+}
