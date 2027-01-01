@@ -256,7 +256,7 @@ fn a_group_is_opened_read_and_left() {
     let refused = block_on(core.remove_from_group("g1".into(), "u2".into())).unwrap_err();
     assert_eq!(cac_mobile::error_phrase(Locale::En, refused, None), "Only the owner of the group can remove somebody else.");
 
-    block_on(core.load_people());
+    assert!(block_on(core.load_people()));
     assert_eq!(core.group_candidates("g1".into(), String::new()).into_iter().map(|person| person.id).collect::<Vec<_>>(), ["u3"]);
     block_on(core.add_to_group("g1".into(), vec!["u3".into()])).unwrap();
     block_on(core.rename_group("g1".into(), "Beach".into())).unwrap();
@@ -266,4 +266,16 @@ fn a_group_is_opened_read_and_left() {
     block_on(core.leave_group("g1".into())).unwrap();
     let closed = core.thread_view(Locale::En);
     assert_eq!((closed.closed, closed.conversation), (None, None));
+}
+
+/// Breakage it catches: an empty list read as «there is nobody» when it did not
+/// load.
+#[test]
+fn loading_the_people_says_whether_it_failed() {
+    let rig = Rig::start();
+    let core = rig.signed_in();
+    assert!(!block_on(core.load_people()));
+    assert!(core.people(String::new()).is_empty());
+    rig.runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/users/search")).respond_with(ok(json!([]))).mount(&rig.server));
+    assert!(block_on(core.load_people()));
 }

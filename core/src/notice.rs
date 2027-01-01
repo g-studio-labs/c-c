@@ -505,6 +505,15 @@ impl Notices {
         }
     }
 
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation: &Conversation) {
+        let mut data = self.data();
+        data.waiting.retain(|one| &one.announcement.target.conversation != conversation);
+        if data.focus.as_ref().is_some_and(|focus| &focus.conversation == conversation) {
+            data.focus = None;
+        }
+    }
+
     pub fn clear_focus(&self) {
         self.data().focus = None;
         self.core.chat().publish();
