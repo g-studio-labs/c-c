@@ -78,7 +78,16 @@ internal fun InboxScreen(repository: CoreRepository, stage: Stage.Ready) {
                 InboxDestination.Docs -> navigator.open(Route.Docs)
                 InboxDestination.Call -> navigator.open(Route.Call)
                 is InboxDestination.Browser -> if (!openInBrowser(context, destination.url)) notHere(context, texts)
-                InboxDestination.Nowhere -> notHere(context, texts)
+                InboxDestination.Nowhere -> {
+                    // A conversation not in the list may be a group one was taken out of.
+                    val direct = directOf(link)
+                    when (direct?.let { askForMissing(repository.core(), it) }) {
+                        Missing.CLOSED -> toast(context, texts["chat:groupClosed"])
+                        Missing.UNREACHED -> toast(context, texts["chat:couldNotLoad"])
+                        Missing.THERE -> navigator.open(Route.Conversation("dm", direct))
+                        Missing.ELSEWHERE, null -> notHere(context, texts)
+                    }
+                }
             }
         }
     }

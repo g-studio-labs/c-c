@@ -245,9 +245,12 @@ private fun Thumbnail(repository: CoreRepository, file: BodyFile, cache: Mutable
     }
     val said = unavailable
     when {
-        said != null -> Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        said != null -> Row(Modifier.padding(vertical = 4.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_doc_image_off), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(said, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                Text(said, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(file.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
         }
         failed -> FileCard(file, onHold, onClick)
         image == null -> Box(Modifier.size(200.dp, 140.dp).background(MaterialTheme.colorScheme.surfaceVariant, ControlShape), Alignment.Center) {

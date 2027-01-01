@@ -138,6 +138,8 @@ class CoreRepository(context: Context) {
         }
     }
 
+    val groups = GroupActions(this)
+
     /** With the app in view and someone in, the workspace is open; in the background the stream stops. */
     private suspend fun followTheApp(core: CacCore) {
         val visible = ProcessLifecycleOwner.get().lifecycle.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }

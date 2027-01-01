@@ -103,6 +103,18 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     }
     LaunchedEffect(stage.orgs.currentOrgId) { repository.core().reloadComms() }
 
+    val groups by repository.groups.work.collectAsStateWithLifecycle()
+    val made = groups.of(stage.visit).creating?.made
+    LaunchedEffect(made) {
+        if (made == null) return@LaunchedEffect
+        repository.groups.forgetNew()
+        // With the form closed the group is only one more in the list.
+        if (creating) {
+            creating = false
+            navigator.open(routeTo(made))
+        }
+    }
+
     // One of another visit, or of the organization left behind, is not painted.
     val panel = view?.takeIf { it.visit == stage.visit && it.orgId == stage.orgs.currentOrgId }?.panel
 
@@ -175,10 +187,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
         }
     }
     if (creating) {
-        NewGroupSheet(repository, onDismiss = { creating = false }) { conversation ->
-            creating = false
-            navigator.open(routeTo(conversation))
-        }
+        NewGroupSheet(repository, stage.visit) { creating = false }
     }
 }
 

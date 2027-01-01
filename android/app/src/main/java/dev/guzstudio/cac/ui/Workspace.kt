@@ -83,6 +83,15 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
         if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
     }
 
+    // Here and not in the conversation, which may have been left or drawn again meanwhile.
+    val groups by repository.groups.work.collectAsStateWithLifecycle()
+    LaunchedEffect(groups) {
+        for (id in groups.of(stage.visit).left) {
+            navigator.close(Route.Conversation("dm", id))
+            repository.groups.closed(id)
+        }
+    }
+
     val call = rememberCall(repository)
     val inCall = call != null && call.state.phase != VoicePhase.OUT
     // Joining, from wherever, opens the call. It stays when the call ends with something to say.
@@ -104,6 +113,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = null)
+                        GroupNotice(repository, stage.visit, reading = null)
                         Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
@@ -114,6 +124,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = route)
+                        GroupNotice(repository, stage.visit, reading = route)
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)

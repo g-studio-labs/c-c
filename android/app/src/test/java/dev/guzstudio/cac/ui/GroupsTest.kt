@@ -1,6 +1,7 @@
 package dev.guzstudio.cac.ui
 
 import dev.guzstudio.cac.core.CacException
+import dev.guzstudio.cac.data.GroupChange
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -23,6 +24,9 @@ class GroupsTest {
     fun onlyTheServerSaysThatOneIsNotInAGroup() {
         assertEquals(true, saysNotInGroup(CacException.Server(404.toUShort(), "not-found", "")))
         assertEquals(true, saysNotInGroup(CacException.Server(0.toUShort(), "not-in-group", "")))
+        // A server from before the groups, or a proxy.
+        assertEquals(false, saysNotInGroup(CacException.Server(404.toUShort(), "", "")))
+        assertEquals(false, saysNotInGroup(CacException.Server(404.toUShort(), "member-not-found", "")))
         assertEquals(false, saysNotInGroup(CacException.Server(500.toUShort(), "internal", "")))
         assertEquals(false, saysNotInGroup(CacException.Network("down")))
     }
@@ -34,5 +38,51 @@ class GroupsTest {
         assertEquals(false, isUnavailable(CacException.Server(404.toUShort(), "not-found", "")))
         assertEquals(false, isUnavailable(CacException.Network("down")))
         assertEquals(false, isUnavailable(null))
+    }
+
+    /** Catches: a group one was taken out of told as «open it on the web», and anything else told as having been taken out. */
+    @Test
+    fun whatBecameOfAConversationThatIsNotInTheList() {
+        fun server(status: Int, code: String) = missing(CacException.Server(status.toUShort(), code, ""))
+        assertEquals(Missing.CLOSED, server(404, "not-found"))
+        assertEquals(Missing.CLOSED, server(0, "not-in-group"))
+        assertEquals(Missing.ELSEWHERE, server(400, "not-a-group"))
+        assertEquals(Missing.ELSEWHERE, server(404, ""))
+        assertEquals(Missing.UNREACHED, server(500, "internal"))
+        assertEquals(Missing.UNREACHED, missing(CacException.Network("down")))
+        assertEquals(Missing.THERE, missing(null))
+    }
+
+    /** Catches: a notice of a group not recognised, or one of something else asked about as if it were. */
+    @Test
+    fun onlyTheLinkOfADirectNamesOne() {
+        assertEquals("5f0c-1", directOf("/dm?c=5f0c-1"))
+        assertEquals("g1", directOf("/dm?m=3&c=g1&x=2"))
+        assertEquals(null, directOf("/chat?space=s1&c=g1"))
+        assertEquals(null, directOf("/dm?abc=g1"))
+        assertEquals(null, directOf("/dm?c="))
+        assertEquals(null, directOf("/tasks?next=/dm?c=g1"))
+    }
+
+    /** Catches: the same failure said twice, or one that nobody says. */
+    @Test
+    fun thePeopleOfAGroupSayEachFailureOnce() {
+        assertEquals(PeopleProblems(null, "load"), peopleProblems("load", null, hasPeople = false, renaming = false))
+        assertEquals(PeopleProblems("load", null), peopleProblems("load", null, hasPeople = true, renaming = false))
+        assertEquals(PeopleProblems("change", null), peopleProblems(null, "change", hasPeople = true, renaming = false))
+        assertEquals(PeopleProblems(null, null), peopleProblems(null, "change", hasPeople = true, renaming = true))
+        assertEquals(PeopleProblems("change", "load"), peopleProblems("load", "change", hasPeople = false, renaming = false))
+    }
+
+    /** Catches: a failed removal told as another change. */
+    @Test
+    fun aFailureSaysWhatWasBeingDone() {
+        val said = mapOf(
+            GroupChange.ADD to "chat:groupAddPeople",
+            GroupChange.REMOVE to "chat:groupRemove",
+            GroupChange.RENAME to "chat:groupRename",
+            GroupChange.LEAVE to "chat:groupLeave",
+        )
+        assertEquals(said, GroupChange.entries.associateWith(::changeKey))
     }
 }

@@ -91,8 +91,8 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     var people by rememberSaveable { mutableStateOf(false) }
     // A group can stop being one's own while its screen is here, or covered.
     var wasGroup by rememberSaveable { mutableStateOf(false) }
-    var leaving by remember { mutableStateOf(false) }
-    var leaveProblem by remember { mutableStateOf<String?>(null) }
+    val groups by repository.groups.work.collectAsStateWithLifecycle()
+    val groupWork = groups.of(stage.visit)
     var gone by rememberSaveable { mutableStateOf<String?>(null) }
     // Of this visit: the screen is composed under `key(visit)`.
     val pictures = remember { mutableStateMapOf<String, ImageBitmap>() }
@@ -123,31 +123,12 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     LaunchedEffect(shown?.group) { if (shown?.group == true) wasGroup = true }
     val closed = view?.takeIf { it.visit == stage.visit }?.closed
     LaunchedEffect(closed, wasGroup) { if (wasGroup && closed != null) gone = closed }
-    // Taken out while another screen covered this one: nothing kept the phrase, the server says it.
-    LaunchedEffect(missing, wasGroup) {
-        if (!missing || !wasGroup || leaving || conversation !is Conversation.Direct) return@LaunchedEffect
-        try {
-            repository.core().loadGroup(conversation.conversationId)
-        } catch (error: CacException) {
-            if (saysNotInGroup(error)) gone = texts["chat:groupClosed"]
-        }
-    }
-
-    fun leaveGroup(id: String) {
-        leaving = true
-        leaveProblem = null
-        repository.act { core ->
-            try {
-                core.leaveGroup(id)
-                withContext(Dispatchers.Main) {
-                    people = false
-                    navigator.close(route)
-                }
-            } catch (error: CacException) {
-                leaving = false
-                leaveProblem = errorPhrase(texts.locale, error, "chat:groupActionFailed")
-            }
-        }
+    // Not in the list, with nothing that says why: the server tells a group one is no longer in.
+    // Once left, this is still drawn while it goes away.
+    val leaving = groupWork.leaving(route.id) || route !in navigator.stack
+    LaunchedEffect(missing, leaving) {
+        if (!missing || leaving || conversation !is Conversation.Direct) return@LaunchedEffect
+        if (askForMissing(repository.core(), conversation.conversationId) == Missing.CLOSED) gone = texts["chat:groupClosed"]
     }
 
     DisposableEffect(conversation) {
@@ -193,13 +174,14 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
         }
     }
 
+    val peopleShown = people && shown?.group == true
     Column(Modifier.fillMaxSize()) {
-        Header(repository, shown, onPeople = { leaveProblem = null; people = true }) { navigator.back() }
+        Header(repository, shown, onPeople = { people = true }) { navigator.back() }
         SeatedAgents(repository, stage, conversation)
         HorizontalDivider()
         Box(Modifier.weight(1f)) {
             when {
-                shown == null && missing -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+                shown == null && missing && !leaving -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                     message(texts["chat:couldNotLoad"], texts["chat:retry"]) {
                         missing = false
                         attempt++
@@ -230,16 +212,18 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
                 )
             }
         }
+        if (!peopleShown && gone == null) {
+            changeProblem(texts, groupWork.changes[route.id])?.let { Notice(it, texts["work:board.filter.clear"], Modifier.announced()) { repository.groups.forget(route.id) } }
+        }
         problem?.let { Notice(it, texts["work:board.filter.clear"]) { problem = null } }
         if (shown != null && shown.canWrite) Composer(repository, stage, conversation, shown, ::run) { problem = it }
     }
 
-    if (people && shown?.group == true && conversation is Conversation.Direct) {
-        GroupPeopleSheet(repository, conversation.conversationId, { leaveGroup(conversation.conversationId) }, leaveProblem) { people = false }
-    }
+    if (peopleShown) GroupPeopleSheet(repository, stage.visit, route.id) { people = false }
     gone?.let { said ->
         fun back() {
             gone = null
+            repository.groups.forget(route.id)
             repository.act { it.leaveConversation() }
             navigator.close(route)
         }
@@ -335,9 +319,9 @@ private fun SeatedAgents(repository: CoreRepository, stage: Stage.Ready, convers
 }
 
 @Composable
-internal fun Notice(text: String, dismiss: String, action: String? = null, onAction: () -> Unit = {}, onDismiss: () -> Unit) {
+internal fun Notice(text: String, dismiss: String, modifier: Modifier = Modifier, action: String? = null, onAction: () -> Unit = {}, onDismiss: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 16.dp).heightIn(min = 48.dp),
+        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.errorContainer).padding(start = 16.dp).heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, Modifier.weight(1f).padding(vertical = 6.dp), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -461,4 +445,6 @@ private fun start(context: Context, intent: Intent, texts: Texts) {
     }
 }
 
-internal fun notHere(context: Context, texts: Texts) = Toast.makeText(context, texts.resource(R.string.link_not_here), Toast.LENGTH_LONG).show()
+internal fun notHere(context: Context, texts: Texts) = toast(context, texts.resource(R.string.link_not_here))
+
+internal fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
