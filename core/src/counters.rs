@@ -147,6 +147,14 @@ pub(crate) struct CountersData {
     state: CountersState,
     chat: Option<Vec<ChatUnread>>,
     dms: Option<Vec<DmSummary>>,
+    /// The private groups one is in, as last seen. Unlike `dms`, it outlives a
+    /// change of organization: it is how one that is missing is noticed.
+    groups: Vec<DmSummary>,
+    /// How many groups were let go: the clock of `gone`. What was asked for
+    /// under a lower number may still say that one is in.
+    closures: u64,
+    /// The groups one is no longer in, and the closure that took each away.
+    gone: HashMap<String, u64>,
     servers: Option<Vec<ServerStatus>>,
     /// Los espacios de cada organización cuyo árbol ha llegado: un canal es
     /// un espacio, y sólo cuentan los de la que se mira. Por organización, y
@@ -158,6 +166,12 @@ pub(crate) struct CountersData {
 }
 
 impl CountersData {
+    /// Whether an answer asked for at `asked` can still be believed about that
+    /// group: nobody left it since.
+    fn holds(&self, conversation_id: &str, asked: u64) -> bool {
+        self.gone.get(conversation_id).is_none_or(|at| *at <= asked)
+    }
+
     /// Vuelve a contar lo que sale de las listas.
     fn recount(&mut self) {
         let org_id = self.state.org_id.as_deref();
@@ -246,24 +260,59 @@ impl Counters {
         });
     }
 
-    pub(crate) fn forget_direct(&self, conversation_id: &str) {
+    /// A part of `Comms::let_go_of_group`, which is what has to be called. The
+    /// server takes the rows of the group out of the bell, so it is counted again.
+    pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
         self.update(|data| {
+            data.closures += 1;
+            data.gone.insert(conversation_id.to_string(), data.closures);
+            data.groups.retain(|group| group.conversation_id != conversation_id);
             if let Some(rows) = data.dms.as_mut() {
                 rows.retain(|direct| direct.conversation_id != conversation_id);
             }
         });
+        self.reload_soon(Source::Notifications);
     }
 
-    /// A list without the group in front: either whoever looks was taken out of
-    /// it, and it is closed, or the list was asked for before it existed, and
-    /// its row stays.
-    async fn with_open_group(&self, mut rows: Vec<DmSummary>) -> Vec<DmSummary> {
-        let comms = self.core.comms().state();
-        let Some(crate::comms::Conversation::Direct { conversation_id }) = comms.selected else { return rows };
-        let Some(held) = comms.directs.into_iter().find(|direct| direct.conversation_id == conversation_id && direct.is_group()) else { return rows };
-        if !rows.iter().any(|direct| direct.conversation_id == conversation_id) && self.core.comms().still_in_group(&conversation_id).await {
-            rows.insert(0, held);
-        }
+    fn read<T>(&self, read: impl FnOnce(&CountersData) -> T) -> T {
+        read(&self.core.own().counters.lock().expect("counters lock"))
+    }
+
+    /// Read it before asking for something that can speak of a group; then
+    /// [`Self::holds`] or [`Self::let_go_since`] say whether to believe it.
+    pub(crate) fn closures(&self) -> u64 {
+        self.read(|data| data.closures)
+    }
+
+    pub(crate) fn holds(&self, conversation_id: &str, asked: u64) -> bool {
+        self.read(|data| data.holds(conversation_id, asked))
+    }
+
+    pub(crate) fn let_go_since(&self, asked: u64) -> Vec<String> {
+        self.read(|data| data.gone.iter().filter(|(_, at)| **at > asked).map(|(id, _)| id.clone()).collect())
+    }
+
+    /// One was in that group, and is not any more.
+    pub(crate) fn was_let_go(&self, conversation_id: &str) -> bool {
+        self.read(|data| data.gone.contains_key(conversation_id))
+    }
+
+    /// The groups one is in, of every organization.
+    pub(crate) fn groups(&self) -> Vec<DmSummary> {
+        self.read(|data| data.groups.clone())
+    }
+
+    /// Puts a list asked for at `asked`, without the groups left since: they
+    /// would come back. Returns what was put.
+    fn directs_arrived(&self, mut rows: Vec<DmSummary>, asked: u64) -> Vec<DmSummary> {
+        self.update(|data| {
+            rows.retain(|direct| data.holds(&direct.conversation_id, asked));
+            for direct in &rows {
+                data.gone.remove(&direct.conversation_id);
+            }
+            data.groups = rows.iter().filter(|direct| direct.is_group()).cloned().collect();
+            data.dms = Some(rows.clone());
+        });
         rows
     }
 
@@ -385,11 +434,11 @@ impl Counters {
                 self.update(|data| data.chat = Some(rows));
             }
             Source::Dms => {
-                let asked_at = Instant::now();
+                let (asked_at, asked) = (Instant::now(), self.closures());
                 // A server that does not know the groups ignores it.
                 let Ok(rows) = self.core.get_list::<DmSummary>("/api/v1/dm/?groups=1").await else { return };
-                let rows = self.with_open_group(rows).await;
-                self.update(|data| data.dms = Some(rows.clone()));
+                let rows = self.core.comms().with_missing_groups(rows).await;
+                let rows = self.directs_arrived(rows, asked);
                 // Con ellas, los avisos saben qué mensaje privado era nuevo.
                 self.core.notices().directs_loaded(&rows, asked_at);
             }

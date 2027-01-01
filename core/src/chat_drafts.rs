@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::{compare_at, file_token, message_to_send, Chat};
 use crate::comms::Conversation;
+use crate::dm_group::not_in_group;
 use crate::error::ApiError;
 
 /// Lo que hay en la caja de una conversación.
@@ -93,8 +94,23 @@ impl Chat {
             .collect()
     }
 
+    /// Every conversation with something written.
+    pub(crate) fn drafted(&self) -> Vec<Conversation> {
+        self.data().drafts.keys().cloned().collect()
+    }
+
+    /// A group one is no longer in: nothing is written there.
+    fn is_closed(&self, conversation: &Conversation) -> bool {
+        matches!(conversation, Conversation::Direct { conversation_id } if self.core.counters().was_let_go(conversation_id))
+    }
+
     fn change_draft(&self, conversation: Conversation, change: impl FnOnce(&mut DraftData)) {
         let mut data = self.data();
+        // With the lock held: letting go of a group comes either before, and is
+        // seen here, or after, and takes this with it.
+        if self.is_closed(&conversation) {
+            return;
+        }
         let draft = data.drafts.entry(conversation.clone()).or_default();
         change(draft);
         if draft.is_empty() {
@@ -139,6 +155,9 @@ impl Chat {
     /// Manda lo que hay en la caja, o guarda la corrección. Si falla, lo
     /// escrito se queda.
     pub async fn send_draft(&self, conversation: Conversation) -> Result<(), ApiError> {
+        if self.is_closed(&conversation) {
+            return Err(not_in_group());
+        }
         let (draft, sending) = {
             let data = self.data();
             (data.drafts.get(&conversation).cloned().unwrap_or_default(), data.sending.contains(&conversation))
@@ -224,6 +243,9 @@ impl Chat {
                 return Err(error);
             }
         };
+        if self.is_closed(&conversation) {
+            return Err(not_in_group());
+        }
         let Some(token) = file_token(&file) else {
             return Err(ApiError::Server { status: 0, code: "not-an-attachment".into(), message: "That file does not live in this server".into() });
         };
