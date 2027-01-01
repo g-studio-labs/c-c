@@ -22,6 +22,7 @@ import struct
 import time
 import zlib
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs
 
 STATE = {"tasks": "ok", "writes": "ok", "people": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
 
@@ -43,6 +44,14 @@ PEOPLE = [
     {"id": "u6", "username": "marco", "name": "Marco Díaz"},
     {"id": "u10", "username": "jorge"},
 ]
+# `o2`: Ana and Bea are in both organizations, the others only in this one.
+HARBOR_PEOPLE = [PEOPLE[0], PEOPLE[3], {"id": "u11", "username": "nora", "name": "Nora Vidal"}, {"id": "u12", "username": "hugo", "name": "Hugo Prieto"}]
+
+
+def people_of(org):
+    return HARBOR_PEOPLE if org == "o2" else PEOPLE
+
+
 TAGS = [
     {"id": "g1", "orgId": "o1", "name": "mobile", "color": "#8B5CF6"},
     {"id": "g2", "orgId": "o1", "name": "onboarding", "color": "#20D9E8"},
@@ -245,7 +254,7 @@ def serve(handler, method, url, user, rows):
         if STATE["people"] == "failing":
             handler.refuse(500, "internal", "The fake is failing")
         else:
-            handler.ok([] if STATE["people"] == "empty" else PEOPLE)
+            handler.ok([] if STATE["people"] == "empty" else people_of(parse_qs(url.query).get("orgId", ["o1"])[0]))
         return True
     if method == "GET" and path == "/api/v1/task-tags/":
         handler.ok(TAGS)

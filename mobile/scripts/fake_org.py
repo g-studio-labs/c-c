@@ -30,6 +30,9 @@ PROJECTS = [
 HARBOR = [
     {"userId": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test", "role": "member"},
     {"userId": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test", "role": "admin"},
+    {"userId": "u5", "username": "bea", "name": "Bea Santos", "email": "bea@example.test", "role": "member"},
+    {"userId": "u11", "username": "nora", "name": "Nora Vidal", "email": "nora@example.test", "role": "member"},
+    {"userId": "u12", "username": "hugo", "name": "Hugo Prieto", "email": "hugo@example.test", "role": "member"},
 ]
 
 
