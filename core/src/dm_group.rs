@@ -379,23 +379,24 @@ impl Comms {
 
     /// Creates a group in the current organization and puts it in front.
     pub async fn create_group(&self, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
-        let (org_id, id) = self.created_group(name, user_ids).await?;
+        let Some(org_id) = self.core.orgs().state().current_org_id else {
+            return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
+        };
+        let id = self.created_group(&org_id, name, user_ids).await?;
         self.remember(&org_id, Conversation::Direct { conversation_id: id.clone() });
         Ok(id)
     }
 
-    /// The same, leaving in front what there was: for whoever may have gone on
-    /// to something else meanwhile.
-    pub async fn make_group(&self, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
-        self.created_group(name, user_ids).await.map(|(_, id)| id)
+    /// The same in the organization the people were picked from, leaving in
+    /// front what there was: for whoever may have gone on to something else
+    /// meanwhile.
+    pub async fn make_group(&self, org_id: &str, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
+        self.created_group(org_id, name, user_ids).await
     }
 
-    async fn created_group(&self, name: &str, user_ids: Vec<String>) -> Result<(String, String), ApiError> {
+    async fn created_group(&self, org_id: &str, name: &str, user_ids: Vec<String>) -> Result<String, ApiError> {
         let name = group_name(name)?;
         some_people(&user_ids)?;
-        let Some(org_id) = self.core.orgs().state().current_org_id else {
-            return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
-        };
         let body = serde_json::json!({ "orgId": org_id, "name": name, "userIds": user_ids });
         let asked = self.core.counters().closures();
         let group: GroupInfo = self.core.call("POST", "/api/v1/dm/groups", Some(body)).await.map_err(about_a_group)?;
@@ -405,7 +406,7 @@ impl Comms {
         }
         // The list first: without its row there is nothing to mark.
         self.core.counters().reload_directs().await;
-        Ok((org_id, id))
+        Ok(id)
     }
 
     /// Reads who is in a group, for [`Self::group_sheet`].

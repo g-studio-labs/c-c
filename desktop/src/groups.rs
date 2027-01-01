@@ -234,7 +234,7 @@ pub struct NewGroup {
 impl EventEmitter<DialogClosed> for NewGroup {}
 
 impl NewGroup {
-    /// With what was written in the one still being created, or that failed.
+    /// With what was last written in the one still being created, or that failed.
     pub(crate) fn new(org_id: String, work: Entity<GroupWork>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (written, chosen) = work.read(cx).new_group(&org_id).map(|task| (task.name.clone(), task.people.clone())).unwrap_or_default();
         let busy = work.read(cx).is_creating(&org_id);
@@ -248,14 +248,18 @@ impl NewGroup {
             name.update(cx, |name, cx| name.focus(window, cx));
         }
         let on_name = cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
-                this.create(window, cx);
+            match event {
+                InputEvent::PressEnter { .. } => this.create(window, cx),
+                InputEvent::Change => this.keep_written(cx),
+                _ => {}
             }
         });
         let on_search = cx.subscribe_in(&picker.search, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
                 let offered = Backend::core(cx).comms().people(&this.picker.query(cx));
-                if !this.picker.take_first(offered, window, cx) {
+                if this.picker.take_first(offered, window, cx) {
+                    this.keep_written(cx);
+                } else {
                     this.create(window, cx);
                 }
                 cx.notify();
@@ -293,6 +297,11 @@ impl NewGroup {
         self.focus.focus(window, cx);
     }
 
+    fn keep_written(&mut self, cx: &mut Context<Self>) {
+        let (name, people) = (self.name.read(cx).value().to_string(), self.picker.chosen.clone());
+        self.work.update(cx, |work, _| work.rewrite_new(&self.org_id, name, people));
+    }
+
     fn give_up(&mut self, cx: &mut Context<Self>) {
         let org_id = self.org_id.clone();
         self.work.update(cx, |work, cx| work.discard_new(&org_id, cx));
@@ -303,6 +312,7 @@ impl NewGroup {
 impl PicksPeople for NewGroup {
     fn toggle(&mut self, person: &Person, cx: &mut Context<Self>) {
         self.picker.toggle(person);
+        self.keep_written(cx);
         let org_id = self.org_id.clone();
         self.work.update(cx, |work, cx| work.read_new(&org_id, cx));
         cx.notify();

@@ -155,7 +155,8 @@ fn server(change: impl FnOnce(&mut Group)) -> (FakeServer, Fake) {
     let fake = Fake(Arc::new(Mutex::new(group)));
     server.mount(Mock::given(path_regex("^/api/v1/dm/.*")).respond_with(fake.clone()));
     let get = |route: &str, data: Value| Mock::given(method("GET")).and(path(route.to_string())).respond_with(ok(data));
-    server.mount(get("/api/v1/organizations/", json!([{ "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 4, "createdAt": "2026-06-09T12:00:00Z", "timezone": "" }])));
+    server.mount(get("/api/v1/organizations/", json!([{ "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 4, "createdAt": "2026-06-09T12:00:00Z", "timezone": "" },
+        { "id": "o2", "name": "Other", "slug": "o2", "role": "member", "memberCount": 4, "createdAt": "2026-06-10T12:00:00Z", "timezone": "" }])));
     server.mount(get("/api/v1/task-spaces/", json!([{ "id": "gen", "orgId": "o1", "name": "General", "color": "#888", "kind": "general", "folders": [], "lists": [], "people": [] },
         { "id": "a", "orgId": "o1", "name": "Product", "color": "#888", "folders": [], "lists": [], "people": [] }])));
     server.mount(get("/api/v1/task-spaces/gen/chat", json!([])));
@@ -268,6 +269,19 @@ fn open_sheet(window: AnyWindowHandle, cx: &mut TestAppContext) {
     open_group(window, cx);
     click(window, "conversation-members", cx);
     wait_until(cx, "the members arrive", |cx| on_screen(window, "group-member-u2", cx));
+}
+
+/// Into that organization, with its conversations already here.
+fn switch_org(org_id: &'static str, window: AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update(|cx| Backend::run(cx, move |core| async move { core.switch_org(org_id).await; }));
+    wait_until(cx, "in the other organization", |cx| {
+        cx.update(|cx| Backend::snapshot(cx).read(cx).comms.org_id.as_deref() == Some(org_id)) && on_screen(window, "comms-direct-c1", cx) == (org_id == "o1")
+    });
+}
+
+/// Ana finds out from the server which groups she is in.
+fn reread_list(cx: &mut TestAppContext) {
+    cx.update(|cx| Backend::run(cx, |core| async move { core.counters().refresh().await }));
 }
 
 fn stop(cx: &mut TestAppContext) {
@@ -653,5 +667,173 @@ fn the_quick_view_says_that_a_file_is_not_available(cx: &mut TestAppContext) {
     wait_until(cx, "the file says why", |cx| label(window, &thumb, cx) == "Este archivo no está disponible.");
     click(window, &format!("inbox-quick-picture-{file}"), cx);
     assert_eq!(label(window, "inbox-quick-viewer-unavailable", cx), "Este archivo no está disponible.");
+    stop(cx);
+}
+
+/// Breakages: the failure of one organization, with the names of its group and
+/// its people, said in another; the same one never said on coming back; being
+/// taken out while in another told twice on coming back.
+#[gpui_kit::test]
+fn a_failure_waits_for_its_organization(cx: &mut TestAppContext) {
+    let (server, fake) = server(|group| group.refuse = Some((403, "not-the-group-owner")));
+    let (window, workspace) = open_with_workspace(&server, cx);
+    let work = cx.update(|cx| workspace.read(cx).comms.read(cx).group_work.clone());
+    let answered = |cx: &mut TestAppContext| !cx.update(|cx| work.read(cx).is_changing("g1"));
+    open_sheet(window, cx);
+    let gate = fake.hold();
+    click(window, "group-remove-u2", cx);
+    click(window, "group-ask-yes", cx);
+    wait_until(cx, "it is on its way", |_| gate.held() == 1);
+    press(window, "escape", cx);
+    switch_org("o2", window, cx);
+    gate.open();
+    wait_until(cx, "it failed", answered);
+    assert!(!on_screen(window, "group-notice", cx), "said in another organization");
+    switch_org("o1", window, cx);
+    let said = "Plan · Quitar: Luis. Sólo quien administra el grupo puede quitar a otra persona.";
+    wait_until(cx, "said in its own", |cx| label(window, "group-notice", cx) == said);
+    switch_org("o2", window, cx);
+    assert!(!on_screen(window, "group-notice", cx), "it followed to the other one");
+    switch_org("o1", window, cx);
+    wait_until(cx, "still unread", |cx| on_screen(window, "group-notice", cx));
+    click(window, "group-notice-close", cx);
+
+    open_sheet(window, cx);
+    let gate = fake.hold();
+    fake.set(|group| group.refuse = Some((404, "not-found")));
+    click(window, "group-rename", cx);
+    press(window, "enter", cx);
+    wait_until(cx, "the name is on its way", |_| gate.held() == 1);
+    press(window, "escape", cx);
+    press(window, "escape", cx);
+    switch_org("o2", window, cx);
+    fake.set(|group| group.inside = false);
+    gate.open();
+    wait_until(cx, "taken out", answered);
+    assert!(!on_screen(window, "group-notice", cx), "taken out of a group of another organization");
+    switch_org("o1", window, cx);
+    wait_until(cx, "told", |cx| on_screen(window, "conversation-closed", cx));
+    assert!(!on_screen(window, "group-notice", cx), "said twice");
+    stop(cx);
+}
+
+/// Breakages: a group that failed to be created in one organization said in
+/// another, offered there, or created in the one in front.
+#[gpui_kit::test]
+fn a_group_is_created_in_the_organization_it_was_written_in(cx: &mut TestAppContext) {
+    let (server, fake) = server(|group| {
+        group.exists = false;
+        group.refuse = Some((500, "internal"));
+    });
+    let (window, workspace) = open_with_workspace(&server, cx);
+    let work = cx.update(|cx| workspace.read(cx).comms.read(cx).group_work.clone());
+    let answered = |cx: &mut TestAppContext| !cx.update(|cx| work.read(cx).is_creating("o1"));
+    wait_until(cx, "the server knows groups", |cx| on_screen(window, "comms-new-group", cx));
+    let gate = fake.hold();
+    click(window, "comms-new-group", cx);
+    wait_until(cx, "the people arrive", |cx| on_screen(window, "group-person-u3", cx));
+    type_in(window, "group-name", "Viaje", cx);
+    click(window, "group-person-u3", cx);
+    click(window, "group-create", cx);
+    wait_until(cx, "it is on its way", |_| gate.held() == 1);
+    press(window, "escape", cx);
+    switch_org("o2", window, cx);
+    gate.open();
+    wait_until(cx, "it failed", answered);
+    assert!(!on_screen(window, "group-notice", cx), "said in another organization");
+    wait_until(cx, "groups here too", |cx| on_screen(window, "comms-new-group", cx));
+    click(window, "comms-new-group", cx);
+    assert!(on_screen(window, "new-group", cx) && !on_screen(window, "group-chosen-u3", cx), "offered in another organization");
+    press(window, "escape", cx);
+    switch_org("o1", window, cx);
+    wait_until(cx, "said in its own", |cx| label(window, "group-notice", cx).starts_with("Nuevo grupo: Viaje. "));
+
+    // As if «Crear» were pressed just as the organization changes.
+    switch_org("o2", window, cx);
+    let bea = cx.update(|cx| work.read(cx).new_group("o1").unwrap().people.clone());
+    cx.update(|cx| work.update(cx, |work, cx| work.create("o1".into(), "Viaje".into(), bea, cx)));
+    wait_until(cx, "created", answered);
+    let wanted = json!({ "orgId": "o1", "name": "Viaje", "userIds": ["u3"] });
+    assert_eq!(sent(&server, "POST", "/api/v1/dm/groups"), [wanted.clone(), wanted]);
+    stop(cx);
+}
+
+/// Breakages: a failure with the name of a group one is no longer in, kept
+/// until it is closed by hand or said again on being back in it; a change lost
+/// without a word because one was taken out while reading something else.
+#[gpui_kit::test]
+fn a_failure_goes_with_the_group(cx: &mut TestAppContext) {
+    let (server, fake) = server(|group| group.refuse = Some((500, "internal")));
+    let (window, workspace) = open_with_workspace(&server, cx);
+    let work = cx.update(|cx| workspace.read(cx).comms.read(cx).group_work.clone());
+    let rename_and_read_luis = |cx: &mut TestAppContext| {
+        let gate = fake.hold();
+        click(window, "group-rename", cx);
+        press(window, "enter", cx);
+        wait_until(cx, "it is on its way", |_| gate.held() == 1);
+        press(window, "escape", cx);
+        press(window, "escape", cx);
+        click(window, "comms-direct-c1", cx);
+        wait_until(cx, "reading Luis", |cx| label(window, "conversation-title", cx) == "Luis");
+        gate
+    };
+    open_sheet(window, cx);
+    rename_and_read_luis(cx).open();
+    wait_until(cx, "the notice", |cx| label(window, "group-notice", cx).starts_with("Plan · Cambiar el nombre: Plan. "));
+    fake.set(|group| group.inside = false);
+    reread_list(cx);
+    wait_until(cx, "out of the list", |cx| !on_screen(window, "comms-direct-g1", cx));
+    assert!(!on_screen(window, "group-notice", cx), "it outlives the group");
+
+    fake.set(|group| group.inside = true);
+    reread_list(cx);
+    wait_until(cx, "back in the list", |cx| on_screen(window, "comms-direct-g1", cx));
+    open_sheet(window, cx);
+    assert!(!on_screen(window, "group-problem", cx), "an old failure on being back");
+
+    fake.set(|group| group.refuse = Some((404, "not-found")));
+    let gate = rename_and_read_luis(cx);
+    fake.set(|group| group.inside = false);
+    gate.open();
+    wait_until(cx, "answered", |cx| !cx.update(|cx| work.read(cx).is_changing("g1")));
+    wait_until(cx, "why it was not done", |cx| label(window, "group-notice", cx) == "Plan · Cambiar el nombre: Plan. Ya no estás en ese grupo.");
+    stop(cx);
+}
+
+/// Breakages: on opening again a group that failed, what was sent instead of
+/// what was last written: the name, who was clicked or who was picked with Enter.
+#[gpui_kit::test]
+fn a_failed_group_comes_back_as_last_written(cx: &mut TestAppContext) {
+    let (server, _) = server(|group| {
+        group.exists = false;
+        group.refuse = Some((500, "internal"));
+    });
+    let window = open(&server, cx);
+    wait_until(cx, "the server knows groups", |cx| on_screen(window, "comms-new-group", cx));
+    let reopen = |cx: &mut TestAppContext| {
+        press(window, "escape", cx);
+        assert!(!on_screen(window, "new-group", cx));
+        click(window, "comms-new-group", cx);
+    };
+    click(window, "comms-new-group", cx);
+    wait_until(cx, "the people arrive", |cx| on_screen(window, "group-person-u2", cx));
+    type_in(window, "group-name", "Viaje", cx);
+    click(window, "group-person-u3", cx);
+    click(window, "group-create", cx);
+    wait_until(cx, "it failed", |cx| on_screen(window, "group-problem", cx));
+
+    click(window, "group-person-u2", cx);
+    reopen(cx);
+    assert!(on_screen(window, "group-chosen-u2", cx), "who was clicked is lost");
+    type_in(window, "group-search", "eva", cx);
+    press(window, "enter", cx);
+    reopen(cx);
+    assert!(on_screen(window, "group-chosen-u4", cx), "who was picked with Enter is lost");
+    type_in(window, "group-name", " 2", cx);
+    reopen(cx);
+    click(window, "group-create", cx);
+    wait_until(cx, "created", |cx| !on_screen(window, "new-group", cx));
+    let posts = sent(&server, "POST", "/api/v1/dm/groups");
+    assert_eq!(posts.last().unwrap(), &json!({ "orgId": "o1", "name": "Viaje 2", "userIds": ["u3", "u2", "u4"] }));
     stop(cx);
 }

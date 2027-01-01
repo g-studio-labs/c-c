@@ -3,15 +3,16 @@
 //! It is kept here and not in a dialog: the core finishes what it was asked
 //! although the dialog that asked is gone. Each group changes one thing at a
 //! time, each answer belongs to its own request, and a failure that no dialog
-//! is saying is said in a notice ([`GroupWork::unsaid`]).
+//! is saying is said in a notice ([`GroupWork::unsaid`]), in the organization
+//! it is of.
 
 use std::collections::HashMap;
 
-use cac_core::{ApiError, Conversation, Core, Person};
+use cac_core::{ApiError, CommsState, Conversation, Core, Person};
 use gpui_kit::{App, Context, EventEmitter};
 
 use crate::backend::Backend;
-use crate::lang::{error_text, tr};
+use crate::lang::{error_text, locale, tr};
 
 #[derive(Clone)]
 pub(crate) enum GroupChange {
@@ -57,6 +58,7 @@ pub(crate) fn names(people: &[Person]) -> Vec<String> {
 
 struct ChangeTask {
     id: u64,
+    org_id: String,
     group: String,
     change: GroupChange,
     /// `None` while it is on its way: one that went well is not kept.
@@ -103,7 +105,8 @@ pub(crate) struct GroupWork {
 impl EventEmitter<Ended> for GroupWork {}
 
 impl GroupWork {
-    pub(crate) fn new(_: &mut Context<Self>) -> Self {
+    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        cx.observe(&Backend::snapshot(cx), |this, _, cx| this.drop_settled(cx)).detach();
         Self::default()
     }
 
@@ -143,8 +146,8 @@ impl GroupWork {
             return None;
         }
         let id = self.next_id();
-        let (sent, user_ids) = (name.clone(), ids(&people));
-        let answer = Backend::ask(cx, move |core| async move { core.comms().make_group(&sent, user_ids).await });
+        let (place, sent, user_ids) = (org_id.clone(), name.clone(), ids(&people));
+        let answer = Backend::ask(cx, move |core| async move { core.comms().make_group(&place, &sent, user_ids).await });
         self.creating.insert(org_id.clone(), NewGroupTask { id, name, people, error: None, said: false });
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -172,6 +175,13 @@ impl GroupWork {
         }
         cx.emit(Ended { id, org_id: Some(org_id), ok });
         cx.notify();
+    }
+
+    /// What is written after a failure takes the place of what was sent.
+    pub(crate) fn rewrite_new(&mut self, org_id: &str, name: String, people: Vec<Person>) {
+        if let Some(task) = self.creating.get_mut(org_id).filter(|task| task.error.is_some()) {
+            (task.name, task.people) = (name, people);
+        }
     }
 
     /// Its failure was read; what was written stays.
@@ -210,11 +220,13 @@ impl GroupWork {
             return None;
         }
         let id = self.next_id();
-        let directs = &Backend::snapshot(cx).read(cx).comms.directs;
-        let group = directs.iter().find(|direct| direct.conversation_id == conversation_id).map(|direct| direct.shown_name().to_string()).unwrap_or_default();
+        let comms = &Backend::snapshot(cx).read(cx).comms;
+        let direct = comms.directs.iter().find(|direct| direct.conversation_id == conversation_id);
+        let group = direct.map(|direct| direct.shown_name().to_string()).unwrap_or_default();
+        let org_id = direct.map(|direct| direct.org_id.clone()).or_else(|| comms.org_id.clone()).unwrap_or_default();
         let (place, asked) = (conversation_id.clone(), change.clone());
         let answer = Backend::ask(cx, move |core| async move { asked.send(core, &place).await });
-        self.changes.insert(conversation_id.clone(), ChangeTask { id, group, change, error: None });
+        self.changes.insert(conversation_id.clone(), ChangeTask { id, org_id, group, change, error: None });
         cx.notify();
         cx.spawn(async move |this, cx| {
             let answer = answer.await.unwrap_or_else(|_| Err(no_answer()));
@@ -229,7 +241,7 @@ impl GroupWork {
         let id = task.id;
         let ok = answer.is_ok();
         match answer {
-            Err(error) if !already_told(&error, &conversation_id, cx) => task.error = Some(error),
+            Err(error) if !settled(&error, &conversation_id, &Backend::core(cx).comms().state(), cx) => task.error = Some(error),
             _ => {
                 self.changes.remove(&conversation_id);
             }
@@ -246,19 +258,34 @@ impl GroupWork {
         }
     }
 
+    /// Drops the failures that say nothing any more ([`settled`]).
+    fn drop_settled(&mut self, cx: &mut Context<Self>) {
+        if self.changes.values().all(|task| task.error.is_none()) {
+            return;
+        }
+        let comms = Backend::core(cx).comms().state();
+        let before = self.changes.len();
+        self.changes.retain(|conversation_id, task| !task.error.as_ref().is_some_and(|error| settled(error, conversation_id, &comms, cx)));
+        if self.changes.len() != before {
+            cx.notify();
+        }
+    }
+
     // ── The notice ──────────────────────────────────────────────────────
 
-    /// The oldest failure that no dialog in front is saying, and its request.
+    /// The oldest failure of the organization in front that no dialog is
+    /// saying, and its request. Those of another wait until one is back in it.
     pub(crate) fn unsaid(&self, cx: &App) -> Option<(u64, String)> {
+        let here = Backend::snapshot(cx).read(cx).comms.org_id.as_deref()?;
         let creating = self
             .creating
             .iter()
-            .filter(|(org_id, _)| self.front != Some(Front::NewGroup(org_id.to_string())))
+            .filter(|(org_id, _)| *org_id == here && self.front != Some(Front::NewGroup(org_id.to_string())))
             .filter_map(|(org_id, task)| Some((task.id, format!("{}. {}", named(tr(cx, "chat:groupNew"), task.name.trim()), self.new_group_problem(org_id, cx)?))));
         let changes = self
             .changes
             .iter()
-            .filter(|(conversation_id, _)| self.front != Some(Front::Sheet(conversation_id.to_string())))
+            .filter(|(conversation_id, task)| task.org_id == here && self.front != Some(Front::Sheet(conversation_id.to_string())))
             .filter_map(|(conversation_id, task)| Some((task.id, format!("{} · {}", task.group, self.change_problem(conversation_id, None, cx)?))));
         creating.chain(changes).min_by_key(|(id, _)| *id)
     }
@@ -273,10 +300,14 @@ impl GroupWork {
     }
 }
 
-/// The conversation itself is saying that one is not in the group any more.
-fn already_told(error: &ApiError, conversation_id: &str, cx: &App) -> bool {
-    matches!(error, ApiError::Server { code, .. } if code == "not-in-group")
-        && Backend::core(cx).comms().state().closed_group.is_some_and(|closed| closed.conversation_id == conversation_id)
+/// Whether a failure is not worth saying: one is not in that group any more.
+/// Unless that is what it says, and the conversation is not saying it itself.
+fn settled(error: &ApiError, conversation_id: &str, comms: &CommsState, cx: &App) -> bool {
+    let told = comms.closed_group.as_ref().is_some_and(|closed| closed.conversation_id == conversation_id);
+    let says_so = matches!(error, ApiError::Server { code, .. } if code == "not-in-group");
+    // By its people and not by the list, which is empty while an organization
+    // loads: a change is asked for with them read, and leaving drops them.
+    told || !says_so && Backend::core(cx).comms().group_sheet(conversation_id, locale(cx)).is_none()
 }
 
 fn no_answer() -> ApiError {
