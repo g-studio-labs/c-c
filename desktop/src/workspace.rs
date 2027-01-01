@@ -2762,7 +2762,7 @@ impl Render for Workspace {
         } else if snapshot.comms.on_screen && snapshot.comms.on_wall {
             self.wall.clone().into_any_element()
         } else if snapshot.comms.on_screen {
-            crate::comms::conversation(&self.chat, &self.channel_tabs, cx)
+            crate::comms::conversation(&self.comms, &self.chat, &self.channel_tabs, cx)
         } else if snapshot.platform.on_screen {
             self.servers.clone().into_any_element()
         } else if snapshot.docs.repo_target.is_some() {
@@ -2780,8 +2780,8 @@ impl Render for Workspace {
         } else {
             self.my_work.clone().into_any_element()
         };
-        // «Nueva conversación», abierta desde la lista de comunicación.
-        let picker = self.comms.read(cx).picker.clone();
+        // «Nueva conversación», «Nuevo grupo» or a group's sheet.
+        let dialog = self.comms.read(cx).dialog.clone();
         let guest = snapshot.comms.on_screen.then(|| self.channel_tabs.read(cx).guest.clone()).flatten();
         // La tarea abierta, sobre lo que se estuviera mirando.
         let task = snapshot.task.task_id.is_some().then(|| self.task.clone());
@@ -2918,7 +2918,7 @@ impl Render for Workspace {
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(channel_dialog.map(|dialog| div().id("channel-dialog-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
-                    .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
+                    .children(dialog.map(|dialog| div().id("new-conversation-over").absolute().inset_0().child(dialog)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
                     // Quien espera para entrar a una reunión que te toca,
                     // fuera de la sala: en la esquina, sin tapar nada más.

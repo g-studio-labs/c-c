@@ -757,7 +757,7 @@ impl TaskView {
             // Mientras llega, o si no se pudo pintar: su hueco con su
             // nombre, que la abre igual.
             other => {
-                let state = if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                let state = if matches!(other, Some(Thumb::Failed | Thumb::Unavailable)) { "missing" } else { "wait" };
                 div()
                     .id(SharedString::from(format!("task-thumb-{state}-{}", file.id)))
                     .test_support()

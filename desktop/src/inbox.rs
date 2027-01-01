@@ -782,7 +782,7 @@ impl Workspace {
                 div().child(img(image.clone()).w(px(width as f32)).h(px(height as f32)).object_fit(ObjectFit::Contain)).into_any_element()
             }
             other => {
-                let state = if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                let state = if matches!(other, Some(Thumb::Failed | Thumb::Unavailable)) { "missing" } else { "wait" };
                 div()
                     .id(SharedString::from(format!("inbox-quick-thumb-{state}-{}", picture.path)))
                     .w(px(160.))
@@ -835,7 +835,7 @@ impl Workspace {
                     .test_support()
                     .into_any_element()
             }
-            Some(Thumb::Failed) => div().id("inbox-quick-viewer-missing").text_color(white.opacity(0.7)).child(Icon::new(Lucide::Image).size_8()).test_support().into_any_element(),
+            Some(Thumb::Failed | Thumb::Unavailable) => div().id("inbox-quick-viewer-missing").text_color(white.opacity(0.7)).child(Icon::new(Lucide::Image).size_8()).test_support().into_any_element(),
             _ => div().id("inbox-quick-viewer-loading").child(Spinner::new().color(white)).test_support().into_any_element(),
         };
         Some(
@@ -1470,7 +1470,7 @@ mod tests {
         wait_until(cx, "enseña los últimos", |cx| {
             label(window, "inbox-quick-line-m1", cx) == "Diego: ¿Has visto el deploy?" && label(window, "inbox-quick-line-m2", cx) == "Diego: Ya está, avísame"
         });
-        assert_eq!(server.queries("/api/v1/dm/c1/messages").last().map(String::as_str), Some("limit=12"));
+        assert_eq!(server.queries("/api/v1/dm/c1/messages").last().map(String::as_str), Some("limit=12&groups=1"));
         wait_until(cx, "la conversación, leída", |_| !posted(&server, "/api/v1/dm/c1/read").is_empty());
         assert!(cx.update(|cx| !Backend::snapshot(cx).read(cx).comms.on_screen), "la página de debajo no cambia");
 

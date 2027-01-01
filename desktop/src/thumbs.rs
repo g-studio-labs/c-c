@@ -22,6 +22,9 @@ pub(crate) enum Thumb {
     /// No llegó, o no es algo que se pueda pintar: se queda con su nombre,
     /// que sigue abriéndola.
     Failed,
+    /// The server says this one is not for whoever looks: uploaded before they
+    /// joined the group.
+    Unavailable,
 }
 
 /// La imagen ya decodificada, o `None` si esta app no sabe pintarla (un
@@ -83,16 +86,17 @@ impl Thumbs {
         let answer = Backend::ask(cx, fetch);
         let svg = cx.svg_renderer();
         cx.spawn_in(window, async move |this, cx| {
-            let image = match answer.await {
+            let landed_as = match answer.await {
                 // Decodificar una captura grande tarda: fuera del hilo
                 // que pinta.
-                Ok(Ok(picture)) => cx.background_spawn(async move { decoded(picture, svg) }).await,
-                _ => None,
+                Ok(Ok(picture)) => cx.background_spawn(async move { decoded(picture, svg) }).await.map_or(Thumb::Failed, Thumb::Ready),
+                Ok(Err(ApiError::Server { code, .. })) if code == "attachment-unavailable" => Thumb::Unavailable,
+                _ => Thumb::Failed,
             };
             this.update(cx, |this, cx| {
                 // Si ya no está es que se dejó de mirar: no se pone.
                 if let Some(thumb) = at(this).held.get_mut(&key) {
-                    *thumb = image.map_or(Thumb::Failed, Thumb::Ready);
+                    *thumb = landed_as;
                     landed(this, &key, cx);
                     cx.notify();
                 }

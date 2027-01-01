@@ -21,6 +21,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::groups::{GroupSheetView, NewGroup};
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 
@@ -105,10 +106,10 @@ pub struct CommsView {
     /// Lo escrito para recortar la lista. Es de esta pantalla: qué casa con
     /// ello lo dice el core.
     filter: Entity<InputState>,
-    /// «Nueva conversación», abierta. La pinta quien tiene la ventana
-    /// entera, encima de todo.
-    pub(crate) picker: Option<Entity<NewConversation>>,
-    _on_picker: Option<Subscription>,
+    /// The dialog open («Nueva conversación», «Nuevo grupo» or a group's
+    /// sheet). Whoever has the whole window paints it on top of everything.
+    pub(crate) dialog: Option<AnyView>,
+    _on_dialog: Option<Subscription>,
     /// Lo que salió mal al abrir la sala general.
     general_problem: Option<String>,
 }
@@ -116,7 +117,7 @@ pub struct CommsView {
 impl CommsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "nav:comms.filter");
-        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), picker: None, _on_picker: None, general_problem: None }
+        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), dialog: None, _on_dialog: None, general_problem: None }
     }
 
     fn open_general(&mut self, cx: &mut Context<Self>) {
@@ -138,12 +139,26 @@ impl CommsView {
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = cx.new(|cx| NewConversation::new(window, cx));
-        self._on_picker = Some(cx.subscribe(&picker, |this, _, _: &NewConversationClosed, cx| {
-            this.picker = None;
-            this._on_picker = None;
+        self.put_dialog(picker, cx);
+    }
+
+    fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dialog = cx.new(|cx| NewGroup::new(window, cx));
+        self.put_dialog(dialog, cx);
+    }
+
+    pub(crate) fn open_group_sheet(&mut self, conversation_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| GroupSheetView::new(conversation_id, window, cx));
+        self.put_dialog(sheet, cx);
+    }
+
+    fn put_dialog<D: Render + EventEmitter<DialogClosed>>(&mut self, dialog: Entity<D>, cx: &mut Context<Self>) {
+        self._on_dialog = Some(cx.subscribe(&dialog, |this, _, _: &DialogClosed, cx| {
+            this.dialog = None;
+            this._on_dialog = None;
             cx.notify();
         }));
-        self.picker = Some(picker);
+        self.dialog = Some(dialog.into());
         cx.notify();
     }
 
@@ -163,6 +178,7 @@ impl CommsView {
         );
         let id = row_id(&row.conversation);
         let icon = match row.present {
+            None if row.members.is_some() => Icon::new(Lucide::Users).size_4().flex_none().into_any_element(),
             // Dice lo que `PresenceDot.tsx`: nunca «en línea», que el dato no lo sostiene.
             Some(present) => presence_dot(format!("{id}-presence"), present, row.seen_title.clone(), cx)
                 .aria_label(tr(cx, if present { "common:presence.activeRecently" } else { "common:presence.notActiveRecently" }))
@@ -189,7 +205,20 @@ impl CommsView {
                 Icon::new(if read { Lucide::CheckCheck } else { Lucide::Check }).size_3p5().text_color(if read { primary } else { muted }),
             )
         });
-        let name = div().min_w_0().flex_1().truncate().child(row.name.clone());
+        // A group says how many they are next to its name.
+        let members = row.members.map(|count| {
+            let label = cac_core::text_count(locale(cx), "common:count.members", count);
+            div()
+                .id(SharedString::from(format!("{id}-members")))
+                .flex_none()
+                .leading_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(muted)
+                .aria_label(label)
+                .child(format!("· {count}"))
+                .test_support()
+        });
+        let name = div().min_w_0().flex_1().flex().items_baseline().gap_1().child(div().min_w_0().truncate().child(row.name.clone())).children(members);
         let text = if two_lines {
             let preview = row.preview.clone().unwrap_or_default();
             div()
@@ -405,6 +434,15 @@ impl Render for CommsView {
                     .into_any_element(),
             );
         }
+        if panel.offers_new_group {
+            direct_extras.push(
+                plain_row("comms-new-group", Lucide::Users, tr(cx, "chat:groupNew"), true, cx)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_group(window, cx)))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
 
         div()
             .id("comms-panel")
@@ -521,7 +559,12 @@ fn guest_button(tabs: Entity<crate::channel_tabs::ChannelTabsView>, cx: &App) ->
 /// La conversación que se tiene delante: su cabecera —el nombre del canal
 /// con quién anda por aquí, o el de la persona— y, debajo, sus mensajes
 /// (`chat.rs`).
-pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate::channel_tabs::ChannelTabsView>, cx: &App) -> AnyElement {
+pub fn conversation(
+    panel: &Entity<CommsView>,
+    thread: &Entity<crate::chat::ChatView>,
+    tabs: &Entity<crate::channel_tabs::ChannelTabsView>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (border, muted, success) = (theme.border, theme.muted_foreground, theme.success);
     let now = chrono::Utc::now();
@@ -529,7 +572,14 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
     // Sin conversación —una organización sin espacios— no hay cabecera, y se
     // dice lo que dice `Channels.tsx`.
     let Some(title) = title else {
-        let said = tr(cx, "nav:comms.nothingToRead");
+        // A group one is no longer in says so; whoever left it from here is
+        // only sent back to the list.
+        let closed = Backend::snapshot(cx).read(cx).comms.closed_group.clone();
+        let (id, said) = match closed.map(|closed| closed.phrase(locale(cx))) {
+            Some(Some(phrase)) => ("conversation-closed", phrase),
+            Some(None) => ("conversation-pick", tr(cx, "chat:pickConversation")),
+            None => ("conversation-not-yet", tr(cx, "nav:comms.nothingToRead")),
+        };
         return div()
             .id("conversation")
             .size_full()
@@ -537,7 +587,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
             .flex_col()
             .child(
                 div()
-                    .id("conversation-not-yet")
+                    .id(id)
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -556,6 +606,11 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
             .into_any_element();
     };
     let direct = title.direct;
+    let group = title.members.clone().and_then(|members| match &Backend::snapshot(cx).read(cx).comms.selected {
+        Some(Conversation::Direct { conversation_id }) => Some((conversation_id.clone(), members)),
+        _ => None,
+    });
+    let channel = !direct && group.is_none();
     let follow = {
         let comms = &Backend::snapshot(cx).read(cx).comms;
         match (&comms.selected, comms.selected_followed) {
@@ -566,7 +621,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
     };
     // Quién de la organización anda por aquí (`QuienAnda`): tres nombres y
     // cuántos más, con todos al pasar el ratón. Sólo en un canal.
-    let around = (!direct).then(|| Backend::core(cx).comms().around(now)).filter(|names| !names.is_empty());
+    let around = channel.then(|| Backend::core(cx).comms().around(now)).filter(|names| !names.is_empty());
     let around = around.and_then(|names| {
         let label = cac_core::around_label(&names)?;
         let everyone = cac_core::text_with(locale(cx), "chat:aroundTitle", &[("names", &names.join(", "))]);
@@ -586,7 +641,33 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
                 .test_support(),
         )
     });
-    let guest = (!direct && Backend::snapshot(cx).read(cx).comms.org_id.is_some()).then(|| guest_button(tabs.clone(), cx));
+    let guest = (channel && Backend::snapshot(cx).read(cx).comms.org_id.is_some()).then(|| guest_button(tabs.clone(), cx));
+    let is_group = group.is_some();
+    let members = group.map(|(conversation_id, members)| {
+        let panel = panel.clone();
+        let hint = tr(cx, "chat:groupPeople");
+        let (hover, ink) = (theme.accent, theme.foreground);
+        div()
+            .id("conversation-members")
+            .h_8()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .px(px(10.))
+            .leading_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(ink))
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .aria_label(members.clone())
+            .on_click(move |_, window, cx| panel.update(cx, |panel, cx| panel.open_group_sheet(conversation_id.clone(), window, cx)))
+            .child(members)
+            .test_support()
+    });
     let header = div()
         .id("conversation-header")
         .h(px(HEADER_HEIGHT))
@@ -598,6 +679,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
         .border_b_1()
         .border_color(border)
         .when(direct, |this| this.child(presence_dot("conversation-presence".into(), title.present, title.seen_title.clone(), cx)))
+        .when(is_group, |this| this.child(Icon::new(Lucide::Users).size_4().flex_none().text_color(muted)))
         .child(
             div()
                 .id("conversation-title")
@@ -609,6 +691,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
                 .child(title.title)
                 .test_support(),
         )
+        .children(members)
         .children(around)
         // La puerta de la voz, al lado del nombre como en `ChannelView.tsx`:
         // la conversación hablada es del canal, no otra pantalla.
@@ -621,16 +704,94 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
         .children(guest)
         .children(follow)
         // `ml-auto text-xs text-muted-foreground` (`DMThread.tsx`).
-        .when(direct, |this| this.child(div().id("conversation-private").ml_auto().flex_none().leading_xs().text_color(muted).child(tr(cx, "chat:private")).test_support()))
+        .when(!channel, |this| this.child(div().id("conversation-private").ml_auto().flex_none().leading_xs().text_color(muted).child(tr(cx, "chat:private")).test_support()))
         .test_support();
     // Un canal lleva sus pestañas, con la conversación dentro; un directo,
     // sólo la conversación.
-    let body: AnyElement = if direct { thread.clone().into_any_element() } else { tabs.clone().into_any_element() };
+    let body: AnyElement = if !channel { thread.clone().into_any_element() } else { tabs.clone().into_any_element() };
     div().id("conversation").size_full().flex().flex_col().child(header).child(div().flex_1().min_h_0().flex().flex_col().child(body)).test_support().into_any_element()
 }
 
-/// «Nueva conversación» se cerró: quien la tiene la quita.
-pub struct NewConversationClosed;
+/// A dialog of this module closed: whoever holds it drops it.
+pub struct DialogClosed;
+
+/// The frame shared by the dialogs of communication: the veil, the card, its
+/// title and its cross. Clicking outside closes; `escape` says what Escape does.
+pub(crate) fn dialog_shell<V: 'static + EventEmitter<DialogClosed>>(
+    prefix: &'static str,
+    title: String,
+    body: Vec<AnyElement>,
+    focus: &FocusHandle,
+    escape: fn(&mut V, &mut Window, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let (background, foreground) = (theme.background, theme.foreground);
+    let id = |piece: &str| SharedString::from(format!("{prefix}{piece}"));
+    let card = div()
+        .id(id(""))
+        .test_support()
+        .relative()
+        .w(px(PICKER_WIDTH))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_4()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(foreground.opacity(0.1))
+        .bg(background)
+        .text_color(foreground)
+        .shadow_lg()
+        // Un clic dentro no es un clic fuera.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .id(id("-title"))
+                .w_full()
+                .pr_6()
+                .truncate()
+                .text_size(px(16.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .aria_label(title.clone())
+                .child(title)
+                .test_support(),
+        )
+        .child(
+            div().absolute().top_2().right_2().child(
+                Button::new(id("-close"))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(Lucide::X))
+                    .tooltip(tr(cx, "common:action.close"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogClosed))),
+            ),
+        )
+        .children(body);
+    div()
+        .id(id("-backdrop"))
+        .size_full()
+        .track_focus(focus)
+        // Tapa lo de debajo: mientras está abierto no se pulsa nada más.
+        .occlude()
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
+                escape(this, window, cx);
+                cx.stop_propagation();
+            }
+        }))
+        // Fuera del diálogo se cierra, como el de la app de siempre.
+        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(DialogClosed)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .bg(black().opacity(0.35))
+        .child(card)
+        .test_support()
+}
 
 /// Escribirle a alguien de la organización: un buscador y la gente
 /// (`NewConversation.tsx`). A quién se ofrece lo dice el core.
@@ -645,7 +806,7 @@ pub struct NewConversation {
     focus: FocusHandle,
 }
 
-impl EventEmitter<NewConversationClosed> for NewConversation {}
+impl EventEmitter<DialogClosed> for NewConversation {}
 
 impl NewConversation {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -680,7 +841,7 @@ impl NewConversation {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match opened {
-                    Ok(_) => cx.emit(NewConversationClosed),
+                    Ok(_) => cx.emit(DialogClosed),
                     Err(error) => this.problem = Some(error_text(cx, &error, "chat:couldNotOpenConversation")),
                 }
                 cx.notify();
@@ -733,78 +894,29 @@ impl Render for NewConversation {
         let query = self.search.read(cx).value().to_string();
         let people = Backend::core(cx).comms().people(&query);
         let theme = cx.theme();
-        let (background, foreground, muted, danger) = (theme.background, theme.foreground, theme.muted_foreground, theme.danger);
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
         let list: Vec<AnyElement> = people.iter().map(|person| Self::render_person(person, cx).into_any_element()).collect();
         let nobody = self.loaded && list.is_empty();
-        let dialog = div()
-            .id("new-conversation")
-            .test_support()
-            .relative()
-            .w(px(PICKER_WIDTH))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_4()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(foreground.opacity(0.1))
-            .bg(background)
-            .text_color(foreground)
-            .shadow_lg()
-            // Un clic dentro no es un clic fuera.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().w_full().text_size(px(16.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).child(tr(cx, "nav:comms.newConversation")))
-            .child(
-                div().absolute().top_2().right_2().child(
-                    Button::new("new-conversation-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(Lucide::X))
-                        .tooltip(tr(cx, "common:action.close"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(NewConversationClosed))),
-                ),
-            )
-            .child(
-                div().w_full().flex().items_center().gap_1p5().child(
-                    div().min_w_0().flex_1().child(
-                        Input::new(&self.search)
-                            .id("new-conversation-search")
-                            .prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)),
-                    ),
-                )
-                .when(self.busy, |this| this.child(div().id("new-conversation-busy").flex_none().child(Spinner::new().color(muted)).test_support())),
-            )
-            .children(self.problem.clone().map(|problem| {
-                div().id("new-conversation-problem").w_full().leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support()
-            }))
-            .when(nobody, |this| {
-                this.child(div().id("new-conversation-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support())
-            })
-            .when(!list.is_empty(), |this| {
-                this.child(div().id("new-conversation-people").max_h(px(PICKER_LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().gap_0p5().children(list))
-            });
-        div()
-            .id("new-conversation-backdrop")
-            .size_full()
-            .track_focus(&self.focus)
-            // Tapa lo de debajo: mientras está abierto no se pulsa nada más.
-            .occlude()
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(NewConversationClosed);
-                    cx.stop_propagation();
-                }
-            }))
-            // Fuera del diálogo se cierra, como el de la app de siempre.
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(NewConversationClosed)))
+        let mut body: Vec<AnyElement> = vec![div()
+            .w_full()
             .flex()
             .items_center()
-            .justify_center()
-            .p_4()
-            .bg(black().opacity(0.35))
-            .child(dialog)
-            .test_support()
+            .gap_1p5()
+            .child(div().min_w_0().flex_1().child(
+                Input::new(&self.search).id("new-conversation-search").prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)),
+            ))
+            .when(self.busy, |this| this.child(div().id("new-conversation-busy").flex_none().child(Spinner::new().color(muted)).test_support()))
+            .into_any_element()];
+        if let Some(problem) = self.problem.clone() {
+            body.push(div().id("new-conversation-problem").w_full().leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support().into_any_element());
+        }
+        if nobody {
+            body.push(div().id("new-conversation-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support().into_any_element());
+        }
+        if !list.is_empty() {
+            body.push(div().id("new-conversation-people").max_h(px(PICKER_LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().gap_0p5().children(list).into_any_element());
+        }
+        dialog_shell("new-conversation", tr(cx, "nav:comms.newConversation"), body, &self.focus, |_, _, cx| cx.emit(DialogClosed), cx)
     }
 }
 
