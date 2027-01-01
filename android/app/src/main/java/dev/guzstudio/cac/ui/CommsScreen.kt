@@ -318,8 +318,9 @@ private fun PeopleSheet(repository: CoreRepository, onDismiss: () -> Unit, onOpe
     var query by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { repository.act { it.loadPeople() } }
-    val people = remember(query, changes) { repository.coreNow().people(query) }
+    val load = rememberPeopleLoad(repository)
+    val people = remember(query, changes, load.loaded) { repository.coreNow().people(query) }
+    val anybody = remember(changes, load.loaded) { repository.coreNow().people("").isNotEmpty() }
 
     Sheet(onDismiss) {
         Column(Modifier.fillMaxHeight(0.8f)) {
@@ -347,6 +348,7 @@ private fun PeopleSheet(repository: CoreRepository, onDismiss: () -> Unit, onOpe
                         Text("@${person.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                noPeople(texts, noPeople(people.isNotEmpty(), load.loaded, anybody), texts["common:misc.nobodyElse"], load.retry)
             }
         }
     }

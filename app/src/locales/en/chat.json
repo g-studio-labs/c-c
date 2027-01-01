@@ -115,6 +115,7 @@
   "groupRemoveBody": "They stop seeing the group and what is written in it.",
   "groupRemove": "Remove",
   "withdrawGroupBody": "It stops showing in the group for everyone.",
+  "peopleFailed": "Couldn't read who is in the organization.",
   "groupNew": "New group",
   "groupCreate": "Create group",
   "groupName": "Group name",

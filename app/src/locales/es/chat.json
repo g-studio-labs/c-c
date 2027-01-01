@@ -115,6 +115,7 @@
   "groupRemoveBody": "Deja de ver el grupo y lo que se escriba en él.",
   "groupRemove": "Quitar",
   "withdrawGroupBody": "Deja de salir en el grupo para todo el mundo.",
+  "peopleFailed": "No se pudo leer quién está en la organización.",
   "groupNew": "Nuevo grupo",
   "groupCreate": "Crear grupo",
   "groupName": "Nombre del grupo",

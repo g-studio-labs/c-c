@@ -38,6 +38,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -47,6 +49,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
@@ -161,6 +164,46 @@ private fun Problem(text: String) {
     Text(text, Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).announced(), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
 }
 
+/** What the list of who to choose says when it shows nobody. */
+internal enum class NoPeople { LOADING, NO_MATCH, FAILED, NOBODY }
+
+/**
+ * [loaded] is `null` until the core answers. [anybody] is whether there would
+ * be somebody without what is being searched: then it is the search that hides
+ * them, even if this last reading failed.
+ */
+internal fun noPeople(shown: Boolean, loaded: Boolean?, anybody: Boolean) = when {
+    shown -> null
+    loaded == null -> NoPeople.LOADING
+    anybody -> NoPeople.NO_MATCH
+    !loaded -> NoPeople.FAILED
+    else -> NoPeople.NOBODY
+}
+
+internal class PeopleLoad(val loaded: Boolean?, val retry: () -> Unit)
+
+/** Reads who is in the organization when it appears, and again with [PeopleLoad.retry]. */
+@Composable
+internal fun rememberPeopleLoad(repository: CoreRepository): PeopleLoad {
+    var attempt by remember { mutableIntStateOf(0) }
+    var loaded by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(attempt) {
+        loaded = null
+        loaded = repository.core().loadPeople()
+    }
+    return PeopleLoad(loaded) { attempt++ }
+}
+
+internal fun LazyListScope.noPeople(texts: Texts, why: NoPeople?, nobody: String, retry: () -> Unit) {
+    when (why) {
+        null -> Unit
+        NoPeople.LOADING -> skeleton(texts)
+        NoPeople.NO_MATCH -> message(texts["work:board.filter.noMatch"])
+        NoPeople.FAILED -> nobodyToShow(texts["chat:peopleFailed"], texts["chat:retry"], retry)
+        NoPeople.NOBODY -> message(nobody)
+    }
+}
+
 /** `message`, for a failure: in red and said by TalkBack. */
 private fun LazyListScope.nobodyToShow(problem: String, retry: String, onRetry: () -> Unit) = item(key = "message") {
     Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
@@ -225,14 +268,9 @@ internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, onDismiss: 
     var query by remember { mutableStateOf("") }
     var picked by rememberSaveable { mutableStateOf(sent?.people.orEmpty()) }
     var asking by remember { mutableStateOf(false) }
-    var attempt by remember { mutableIntStateOf(0) }
-    var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
-        loaded = false
-        repository.core().loadPeople()
-        loaded = true
-    }
-    val people = remember(query, changes, loaded) { repository.coreNow().people(query) }
+    val load = rememberPeopleLoad(repository)
+    val people = remember(query, changes, load.loaded) { repository.coreNow().people(query) }
+    val anybody = remember(changes, load.loaded) { repository.coreNow().people("").isNotEmpty() }
 
     val problem = sent?.error?.let { errorPhrase(texts.locale, it, "chat:groupActionFailed") }
 
@@ -257,12 +295,7 @@ internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, onDismiss: 
                 item(key = "search") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(query, { query = it }, Modifier.testTag("people-search"), placeholder = texts["nav:comms.filter"], icon = R.drawable.ic_search) } }
                 item(key = "chosen") { Chosen(picked) }
                 choices(people, picked, !creating) { person, on -> repository.groups.forgetNew(); picked = if (on) picked + (person.id to person.shown()) else picked - person.id }
-                when {
-                    !loaded -> skeleton(texts)
-                    people.isNotEmpty() -> Unit
-                    query.isNotBlank() -> message(texts["work:board.filter.noMatch"])
-                    else -> message(texts["common:misc.nobodyElse"], texts["chat:retry"]) { attempt++ }
-                }
+                noPeople(texts, noPeople(people.isNotEmpty(), load.loaded, anybody), texts["common:misc.nobodyElse"], load.retry)
             }
             problem?.let { Problem(it) }
             PrimaryButton(texts["chat:groupCreate"], Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = !creating) {
@@ -345,7 +378,7 @@ internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, conversa
     var adding by rememberSaveable { mutableStateOf(false) }
     var picked by rememberSaveable { mutableStateOf(emptyMap<String, String>()) }
     var renaming by rememberSaveable { mutableStateOf(false) }
-    var newName by rememberSaveable { mutableStateOf("") }
+    var newName by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var question by remember { mutableStateOf<Pair<Question, () -> Unit>?>(null) }
 
     fun forget() = repository.groups.forget(conversationId)
@@ -419,7 +452,7 @@ internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, conversa
                             }
                         }
                         item(key = "add") { Action(R.drawable.ic_user_plus, texts["chat:groupAddPeople"], enabled = !busy) { forget(); adding = true } }
-                        item(key = "rename") { Action(R.drawable.ic_pencil, texts["chat:groupRename"], enabled = !busy) { forget(); newName = now.name; renaming = true } }
+                        item(key = "rename") { Action(R.drawable.ic_pencil, texts["chat:groupRename"], enabled = !busy) { forget(); newName = atEnd(now.name); renaming = true } }
                         item(key = "leave") {
                             Action(R.drawable.ic_log_out, texts["chat:groupLeave"], danger = true, enabled = !busy) {
                                 question = repository.coreNow().leaveGroupQuestion(conversationId, texts.locale) to
@@ -445,12 +478,15 @@ internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, conversa
             cancel = texts["chat:cancel"],
             onDismiss = ::stopRenaming,
             onConfirm = {
-                val name = newName
+                val name = newName.text
                 change(GroupChange.RENAME) { it.renameGroup(conversationId, name) }
             },
             busy = busy,
         ) {
-            Field(newName, { newName = it; forget() }, Modifier.testTag("group-rename"), placeholder = texts["chat:groupName"], enabled = !busy)
+            val focus = remember { FocusRequester() }
+            LaunchedEffect(Unit) { focus.requestFocus() }
+            // Moving the cursor is not writing: what failed is still said.
+            Field(newName, { if (it.text != newName.text) forget(); newName = it }, Modifier.focusRequester(focus).testTag("group-rename"), placeholder = texts["chat:groupName"], enabled = !busy)
             problem?.let { Text(it, Modifier.announced(), MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         }
     }
@@ -470,14 +506,9 @@ private fun ColumnScope.AddPeople(
     val texts = LocalTexts.current
     val changes by repository.changes.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
-    var attempt by remember { mutableIntStateOf(0) }
-    var loaded by remember { mutableStateOf(false) }
-    LaunchedEffect(attempt) {
-        loaded = false
-        repository.core().loadPeople()
-        loaded = true
-    }
-    val people = remember(query, changes, loaded) { repository.coreNow().groupCandidates(conversationId, query) }
+    val load = rememberPeopleLoad(repository)
+    val people = remember(query, changes, load.loaded) { repository.coreNow().groupCandidates(conversationId, query) }
+    val anybody = remember(changes, load.loaded) { repository.coreNow().groupCandidates(conversationId, "").isNotEmpty() }
 
     LazyColumn(Modifier.weight(1f).testTag("group-add")) {
         item(key = "title") {
@@ -489,12 +520,7 @@ private fun ColumnScope.AddPeople(
         item(key = "search") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(query, { query = it }, Modifier.testTag("people-search"), placeholder = texts["nav:comms.filter"], icon = R.drawable.ic_search) } }
         item(key = "chosen") { Chosen(picked) }
         choices(people, picked, !busy) { person, on -> onPicked(if (on) picked + (person.id to person.shown()) else picked - person.id) }
-        when {
-            !loaded -> skeleton(texts)
-            people.isNotEmpty() -> Unit
-            query.isNotBlank() -> message(texts["work:board.filter.noMatch"])
-            else -> message(texts["common:misc.everyoneHere"], texts["chat:retry"]) { attempt++ }
-        }
+        noPeople(texts, noPeople(people.isNotEmpty(), load.loaded, anybody), texts["common:misc.everyoneHere"], load.retry)
     }
     problem?.let { Problem(it) }
     // With nobody ticked the core says what is missing.

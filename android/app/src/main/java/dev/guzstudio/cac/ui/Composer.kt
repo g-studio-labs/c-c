@@ -78,8 +78,7 @@ internal fun Composer(
     val colours = MaterialTheme.colorScheme
     val core = remember { repository.coreNow() }
     val changes by repository.changes.collectAsStateWithLifecycle()
-    fun at(text: String) = TextFieldValue(text, TextRange(text.length))
-    var field by remember(conversation) { mutableStateOf(at(core.draft(conversation).text)) }
+    var field by remember(conversation) { mutableStateOf(atEnd(core.draft(conversation).text)) }
     val focus = remember { FocusRequester() }
     // The core knows of a file once it has been read, which for one that lives
     // in the cloud takes a while.
@@ -92,7 +91,7 @@ internal fun Composer(
     // editing or attaching, and gives it back after the session expired.
     LaunchedEffect(changes, view.draft) {
         val kept = core.draft(conversation).text
-        if (kept != field.text) field = at(kept)
+        if (kept != field.text) field = atEnd(kept)
     }
     LaunchedEffect(view.draft.replyTo, view.draft.editing) {
         if (view.draft.replyTo != null || view.draft.editing != null) focus.requestFocus()

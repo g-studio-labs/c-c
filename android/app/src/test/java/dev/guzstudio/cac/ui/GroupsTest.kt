@@ -1,5 +1,6 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.ui.text.TextRange
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.data.GroupChange
 import org.junit.Assert.assertEquals
@@ -72,6 +73,32 @@ class GroupsTest {
         assertEquals(PeopleProblems("change", null), peopleProblems(null, "change", hasPeople = true, renaming = false))
         assertEquals(PeopleProblems(null, null), peopleProblems(null, "change", hasPeople = true, renaming = true))
         assertEquals(PeopleProblems("change", "load"), peopleProblems("load", "change", hasPeople = false, renaming = false))
+    }
+
+    /** Catches: «there is nobody else» said of a list that did not load, or while it loads. */
+    @Test
+    fun peopleThatDidNotLoadAreNotNobody() {
+        assertEquals(NoPeople.FAILED, noPeople(shown = false, loaded = false, anybody = false))
+        assertEquals(NoPeople.NOBODY, noPeople(shown = false, loaded = true, anybody = false))
+        assertEquals(NoPeople.LOADING, noPeople(shown = false, loaded = null, anybody = false))
+    }
+
+    /** Catches: the people read before hidden by a failure, or a search without matches told as one. */
+    @Test
+    fun peopleReadBeforeStayAlthoughReadingThemAgainFails() {
+        for (loaded in listOf(null, true, false)) assertEquals(null, noPeople(shown = true, loaded = loaded, anybody = true))
+        assertEquals(NoPeople.NO_MATCH, noPeople(shown = false, loaded = false, anybody = true))
+        assertEquals(NoPeople.NO_MATCH, noPeople(shown = false, loaded = true, anybody = true))
+        assertEquals(NoPeople.LOADING, noPeople(shown = false, loaded = null, anybody = true))
+    }
+
+    /** Catches: a name to change that is written from its beginning. */
+    @Test
+    fun aNameToChangeIsGoneOnWritingFromItsEnd() {
+        assertEquals(TextRange(5), atEnd("Viaje").selection)
+        assertEquals("Viaje", atEnd("Viaje").text)
+        // Counted as the field does: an emoji is two.
+        assertEquals(TextRange(4), atEnd("🎉 a").selection)
     }
 
     /** Catches: a failed removal told as another change. */
