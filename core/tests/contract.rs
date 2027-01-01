@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 
 use cac_core::{
     Brief,
-    ChatLatest, ChatMessage, ChatUnread, DmMessage, DmReadEvent, DmSummary, InboxFeed, Person,
+    ChatLatest, ChatMessage, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, GroupInfo, InboxFeed, Person,
     IncomingRing, MeetToken, VoiceToken,
     can_transition, canonical_priority, clean_verdict_block, flow_for, open_subtasks_block, DocCoverage, DocDecision, DocInfo, DocMark, DocPageView, DocTab, Flow, Goal, GoalDetail, OpenTask, Organization, Session, SpaceTree, TaskDetail,
 };
@@ -535,6 +535,51 @@ fn what_the_conversation_list_paints_is_read_whole() {
 
     let read: DmReadEvent = reads_every_field(&fixture("dm_read_event.json"));
     assert_eq!((read.conversation_id.as_str(), read.user_id.as_str(), read.at.as_str()), ("c1", "u2", "2026-09-30T00:00:00Z"));
+}
+
+/// A private group: its row, a line of cac and who is in it.
+///
+/// Breakages it catches: `kind`, `memberCount` or `lastAuthorName` renamed in
+/// Go (the row would be read as a pair, or without who spoke); `event` or its
+/// parts (a line of cac without words); `owner` (nobody could remove anybody).
+#[test]
+fn a_group_is_read_whole() {
+    let row: DmSummary = reads_every_field(&fixture("dm_group_summary.json"));
+    assert!(row.is_group());
+    assert_eq!((row.shown_name(), row.member_count, row.last_author_name.as_deref()), ("Mudanza", 3, Some("Luis Mora")));
+
+    let line: DmMessage = reads_every_field(&fixture("dm_group_line.json"));
+    assert_eq!(line.kind, cac_core::SYSTEM_KIND);
+    let event = line.event.unwrap();
+    assert_eq!((event.action.as_str(), event.name.as_str(), event.previous_name.as_str()), ("renamed", "Mudanza", "Plan"));
+    assert_eq!((event.people[0].id.as_str(), event.people[0].name.as_str()), ("u1", "Ana Pérez"));
+
+    let group: GroupInfo = reads_every_field(&fixture("dm_group_info.json"));
+    assert_eq!((group.conversation_id.as_str(), group.name.as_str(), group.kind.as_str()), ("g1", "Mudanza", "group"));
+    let member = &group.members[0];
+    assert_eq!((member.user_id.as_str(), member.name.as_str(), member.added_by_id.as_str(), member.owner), ("u2", "Luis Mora", "u2", true));
+    assert_eq!((member.joined_at.as_str(), member.last_read_at.as_deref()), ("2026-09-30T00:00:00Z", Some("2026-09-30T00:00:00Z")));
+}
+
+/// What the server published of a group, event by event. `agentName` and, of a
+/// change, what it was are not read: the list is asked for again.
+///
+/// Breakages it catches: `conversationId` renamed in any of them (the event
+/// would move nothing); `groupName` in a message (a notice without the group);
+/// an event the core does not know.
+#[test]
+fn the_events_of_a_group_are_read_whole() {
+    let written = fixture("dm_group_events.json");
+    assert_eq!(keys(&written), ["changed", "message", "reaction", "read", "removed"].map(|what| format!("dm-group:{what}")).into());
+
+    let message: DmMessageEvent = reads_every_field_but(&written["dm-group:message"], &["agentName"]);
+    assert_eq!((message.conversation_id.as_str(), message.message_id.as_str(), message.actor_id.as_str()), ("g1", "m1", "u-ana"));
+    assert_eq!((message.author_name.as_str(), message.group_name.as_str(), message.edited), ("ana", "Mudanza", false));
+    let read: DmReadEvent = reads_every_field(&written["dm-group:read"]);
+    assert_eq!((read.conversation_id.as_str(), read.user_id.as_str(), read.at.as_str()), ("g1", "u-ana", "2026-09-30T00:00:00Z"));
+    for what in ["changed", "reaction", "removed"] {
+        assert_eq!(written[format!("dm-group:{what}")]["conversationId"], "g1", "{what}");
+    }
 }
 
 /// Lo que contesta subir un fichero a un canal o a un directo se lee entero:

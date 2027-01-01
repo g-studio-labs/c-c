@@ -109,7 +109,7 @@
   "groupClosed": "You are no longer in this group.",
   "groupLeaveTitle": "Leave “{{name}}”?",
   "groupLeaveBody": "You stop seeing the group and what is written in it. To come back, somebody still inside has to add you, and you won't see what was written before.",
-  "groupLeaveOwner": "Whoever has been in the group the longest will be able to remove other people.",
+  "groupLeaveOwner": "Whoever has been in the group the longest becomes its owner.",
   "groupLeave": "Leave the group",
   "groupRemoveTitle": "Remove {{who}} from “{{name}}”?",
   "groupRemoveBody": "They stop seeing the group and what is written in it.",
@@ -126,7 +126,7 @@
   "groupRename": "Change the name",
   "groupPeople": "People in the group",
   "groupAddPeople": "Add people",
-  "groupOwner": "Can remove other people",
+  "groupOwner": "Owner",
   "groupActionFailed": "Couldn't make that change in the group.",
   "groupPeopleFailed": "Couldn't read who is in the group."
 }

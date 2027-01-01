@@ -1,0 +1,18 @@
+{
+  "conversationId": "g1",
+  "orgId": "35d32154-922f-47dc-a6d9-051d4e78ae8a",
+  "kind": "group",
+  "name": "Mudanza",
+  "createdAt": "2026-09-30T00:00:00Z",
+  "members": [
+    {
+      "userId": "u2",
+      "username": "luis",
+      "name": "Luis Mora",
+      "addedById": "u2",
+      "joinedAt": "2026-09-30T00:00:00Z",
+      "owner": true,
+      "lastReadAt": "2026-09-30T00:00:00Z"
+    }
+  ]
+}

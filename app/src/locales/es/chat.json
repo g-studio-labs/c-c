@@ -109,7 +109,7 @@
   "groupClosed": "Ya no estás en este grupo.",
   "groupLeaveTitle": "¿Salir de «{{name}}»?",
   "groupLeaveBody": "Dejas de ver el grupo y lo que se escriba en él. Para volver te tiene que agregar alguien que siga dentro, y no verás lo que se escribió antes.",
-  "groupLeaveOwner": "Quien lleve más tiempo en el grupo pasa a poder quitar a otras personas.",
+  "groupLeaveOwner": "Quien lleve más tiempo en el grupo pasa a administrarlo.",
   "groupLeave": "Salir del grupo",
   "groupRemoveTitle": "¿Quitar a {{who}} de «{{name}}»?",
   "groupRemoveBody": "Deja de ver el grupo y lo que se escriba en él.",
@@ -126,7 +126,7 @@
   "groupRename": "Cambiar el nombre",
   "groupPeople": "Personas del grupo",
   "groupAddPeople": "Agregar personas",
-  "groupOwner": "Puede quitar a otras personas",
+  "groupOwner": "Administra",
   "groupActionFailed": "No se pudo hacer ese cambio en el grupo.",
   "groupPeopleFailed": "No se pudo leer quién está en el grupo."
 }

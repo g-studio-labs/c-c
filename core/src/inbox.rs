@@ -506,6 +506,18 @@ pub fn inbox_panel<Viewer: TimeZone>(state: &InboxState, tab: InboxTab, expanded
     }
 }
 
+/// The tray without what was written in that group.
+fn without_group(feed: &mut InboxFeed, conversation_id: &str) {
+    let key = format!("dm:{conversation_id}");
+    let (gone, kept): (Vec<InboxItem>, Vec<InboxItem>) = std::mem::take(&mut feed.items).into_iter().partition(|item| group_key_of(item) == key);
+    feed.items = kept;
+    // The server counts the ones that did not fit in the page too.
+    let loaded = gone.iter().filter(|item| item.read_at.is_none()).count() as i64;
+    let unread = feed.groups.iter().find(|tally| tally.key == key).map_or(loaded, |tally| tally.unread);
+    feed.unread = (feed.unread - unread).max(0);
+    feed.groups.retain(|tally| tally.key != key);
+}
+
 /// La bandeja de este core.
 pub struct Inbox {
     pub(crate) core: Core,
@@ -562,6 +574,7 @@ impl Inbox {
         self.data().wanted = true;
         let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
         let path = format!("/api/v1/notifications/?orgId={org_id}&limit={PAGE}");
+        let asked = self.core.counters().closures();
         let answer = self.core.get::<InboxFeed>(&path).await;
         // La respuesta de una organización que ya no es la que se mira no se
         // pone.
@@ -569,7 +582,12 @@ impl Inbox {
             return;
         }
         match answer {
-            Ok(feed) => self.change(|state| *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed }),
+            Ok(mut feed) => {
+                for conversation_id in self.core.counters().let_go_since(asked) {
+                    without_group(&mut feed, &conversation_id);
+                }
+                self.change(|state| *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed });
+            }
             Err(_) => self.change(|state| {
                 if state.org_id.as_deref() != Some(org_id.as_str()) {
                     *state = InboxState { org_id: Some(org_id), ..InboxState::default() };
@@ -709,6 +727,20 @@ impl Inbox {
     /// vuelve a pedir.
     pub(crate) fn server_event(&self, event: &ServerEvent) {
         if self.data().wanted && rings_bell(&event.event, &event.data) {
+            self.reload_soon();
+        }
+    }
+
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
+        let (wanted, loaded) = {
+            let data = self.data();
+            (data.wanted, data.state.loaded)
+        };
+        if loaded {
+            self.change(|state| without_group(&mut state.feed, conversation_id));
+        }
+        if wanted {
             self.reload_soon();
         }
     }
