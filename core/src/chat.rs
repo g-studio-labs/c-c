@@ -40,7 +40,7 @@ use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, Reaction
 use crate::app_link::{AppLink, LinkOpened};
 use crate::chat_drafts::DraftData;
 use crate::doc_links::{doc_link, DocLink};
-use crate::dm_group::{group_event_text, is_not_there, not_in_group, GroupEvent};
+use crate::dm_group::{file_refused, group_event_text, is_not_there, not_in_group, GroupEvent};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::task::{attachment_path, image_type, MentionMark, MentionMenu, MentionPerson, Picture, UserSummary};
@@ -323,7 +323,7 @@ pub(crate) fn query_escaped(value: &str) -> String {
 pub(crate) fn page_path(conversation: &Conversation, before: Option<&str>) -> String {
     let mut path = match conversation {
         Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}&withTombstones=1"),
-        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}&withTombstones=1"),
+        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}&withTombstones=1&groups=1"),
     };
     if let Some(before) = before {
         path.push_str("&before=");
@@ -1091,7 +1091,7 @@ impl Chat {
     /// Los bytes de un fichero citado en un mensaje. Sólo de este servidor,
     /// y con la sesión en la cabecera: su dirección la pide.
     pub async fn file_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
-        self.core.download(served_path(path)?).await
+        self.core.download(served_path(path)?).await.map_err(|error| file_refused(&self.core.comms(), path, error))
     }
 
     /// Guarda en `target` un fichero citado en un mensaje. Va a disco según
@@ -1099,7 +1099,7 @@ impl Chat {
     /// de megas no tiene por qué pasar por la memoria. Lo que hay que tener
     /// en memoria para pintarlo (una miniatura) va por [`Self::file_bytes`].
     pub async fn save_file(&self, path: &str, target: &std::path::Path) -> Result<(), ApiError> {
-        self.core.download_to(served_path(path)?, target).await
+        self.core.download_to(served_path(path)?, target).await.map_err(|error| file_refused(&self.core.comms(), path, error))
     }
 
     /// Una imagen citada en un mensaje, para enseñarla. Lo que llega y no es
@@ -1944,12 +1944,12 @@ mod tests {
         let channel = Conversation::Channel { space_id: "s1".into() };
         let direct = Conversation::Direct { conversation_id: "c1".into() };
         assert_eq!(page_path(&channel, None), "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1");
-        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50&withTombstones=1");
+        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&groups=1");
         assert_eq!(
             page_path(&channel, Some("2026-10-15T10:00:00.123456789+02:00")),
             "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.123456789%2B02%3A00"
         );
-        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.1Z");
+        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&groups=1&before=2026-10-15T10%3A00%3A00.1Z");
         assert_eq!(read_path(&channel), "/api/v1/task-spaces/s1/chat/read");
         assert_eq!(read_path(&direct), "/api/v1/dm/c1/read");
     }

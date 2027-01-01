@@ -50,7 +50,7 @@ const MATCH_WINDOW_MS: i64 = 120_000;
 pub fn peek_path(conversation: &Conversation) -> String {
     match conversation {
         Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={PEEK_LIMIT}"),
-        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={PEEK_LIMIT}"),
+        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={PEEK_LIMIT}&groups=1"),
     }
 }
 
@@ -343,7 +343,7 @@ mod tests {
     /// un directo, o pedir la página entera de la conversación.
     #[test]
     fn the_quick_view_asks_for_the_last_messages() {
-        assert_eq!(peek_path(&direct("c1")), "/api/v1/dm/c1/messages?limit=12");
+        assert_eq!(peek_path(&direct("c1")), "/api/v1/dm/c1/messages?limit=12&groups=1");
         assert_eq!(peek_path(&Conversation::Channel { space_id: "s1".into() }), "/api/v1/task-spaces/s1/chat?limit=12");
     }
 

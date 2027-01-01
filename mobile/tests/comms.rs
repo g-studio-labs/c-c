@@ -211,9 +211,23 @@ fn with_group() -> Rig {
         Mock::given(method("DELETE")).and(path("/api/v1/dm/g1/members/u2")).respond_with(ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": "not-the-group-owner", "message": "raw" }))),
     ];
     for mock in mocks {
-        rig.runtime.block_on(mock.with_priority(1).mount(&rig.server));
+        rig.runtime.block_on(mock.with_priority(2).mount(&rig.server));
     }
     rig
+}
+
+/// Breakage it catches: a group one was taken out of that closes without a word.
+#[test]
+fn a_group_one_was_taken_out_of_says_so() {
+    let rig = with_group();
+    let core = rig.signed_in();
+    assert!(core.front_conversation(Conversation::Direct { conversation_id: "g1".into() }));
+    rig.runtime.block_on(Mock::given(method("GET")).and(path("/api/v1/dm/g1/messages")).respond_with(ResponseTemplate::new(404).set_body_json(json!({ "success": false, "error": "not-found", "message": "raw" }))).with_priority(1).mount(&rig.server));
+    block_on(core.follow_conversation());
+    let thread = core.thread_view(Locale::En);
+    assert_eq!((thread.closed.as_deref(), thread.conversation), (Some("You are no longer in this group."), None));
+    core.leave_conversation();
+    assert_eq!(core.thread_view(Locale::En).closed, None);
 }
 
 /// Breakages it catches: a line of cac that reaches the phone empty; a group
@@ -251,7 +265,5 @@ fn a_group_is_opened_read_and_left() {
 
     block_on(core.leave_group("g1".into())).unwrap();
     let closed = core.thread_view(Locale::En);
-    assert_eq!((closed.closed.as_deref(), closed.conversation), (Some("You left “Trip”."), None));
-    core.leave_conversation();
-    assert_eq!(core.thread_view(Locale::En).closed, None);
+    assert_eq!((closed.closed, closed.conversation), (None, None));
 }

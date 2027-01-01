@@ -86,7 +86,8 @@ pub struct ThreadView {
     pub group: bool,
     /// The group that was open and the person is no longer in, already said:
     /// go back to the list and show it. Then there is no conversation, and
-    /// choosing another or [`CacCore::leave_conversation`] clears it.
+    /// choosing another or [`CacCore::leave_conversation`] clears it. `None`
+    /// after [`CacCore::leave_group`]: whoever left knows.
     pub closed: Option<String>,
 }
 
@@ -201,7 +202,7 @@ impl CacCore {
                     draft,
                     replying,
                     group: state.group,
-                    closed: comms.closed_group.as_ref().map(|closed| closed.phrase(locale)),
+                    closed: comms.closed_group.as_ref().and_then(|closed| closed.phrase(locale)),
                 }
             })
         });
@@ -427,7 +428,8 @@ impl CacCore {
         self.within(|core| core.comms().leave_group_question(&conversation_id, locale))
     }
 
-    /// If it was in front, [`ThreadView::closed`] says so after it returns.
+    /// If it was in front there is no conversation when it returns: go back to
+    /// the list.
     pub async fn leave_group(&self, conversation_id: String) -> Result<(), CacError> {
         self.run(|core| async move { Ok(core.comms().leave_group(&conversation_id).await?) }).await
     }

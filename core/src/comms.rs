@@ -516,7 +516,7 @@ impl Comms {
                 let Ok(read) = serde_json::from_str::<DmReadEvent>(&event.data) else { return };
                 self.core.counters().direct_read(&read.conversation_id, &read.at);
             }
-            "dm-group:read" | "dm-group:changed" => self.group_event(event),
+            "dm-group:read" | "dm-group:changed" | "dm-group:removed" => self.group_event(event),
             _ => {}
         }
     }
