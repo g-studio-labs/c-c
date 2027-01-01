@@ -75,6 +75,13 @@ import uniffi.cac_core.Conversation
 import uniffi.cac_core.SeatedAgent
 import uniffi.cac_core.ThreadLink
 
+/** What says one is out of the group, until the group is in front again: somebody added one back. */
+internal fun goneSaying(said: String?, closed: String?, wasGroup: Boolean, inFront: Boolean): String? = when {
+    wasGroup && closed != null -> closed
+    inFront -> null
+    else -> said
+}
+
 /** A channel or a direct conversation, over the tabs. */
 @Composable
 fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Conversation) {
@@ -122,7 +129,7 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     }
     LaunchedEffect(shown?.group) { if (shown?.group == true) wasGroup = true }
     val closed = view?.takeIf { it.visit == stage.visit }?.closed
-    LaunchedEffect(closed, wasGroup) { if (wasGroup && closed != null) gone = closed }
+    LaunchedEffect(closed, wasGroup, shown != null) { gone = goneSaying(gone, closed, wasGroup, shown != null) }
     // Not in the list, with nothing that says why: the server tells a group one is no longer in.
     // Once left, this is still drawn while it goes away.
     val leaving = groupWork.leaving(route.id) || route !in navigator.stack

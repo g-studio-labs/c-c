@@ -12,7 +12,7 @@ Organization `o2` has a channel (`s3`), a direct with Nora (`c3`), a group of it
 own (`g3`) and its own people: only Bea is in both. A group with somebody from
 outside its organization is refused.
 
-`POST /control` also takes: `outOfGroup` ("g1"): Ana is taken out now; `say` ({"space": "s1"} or {"dm": "c1"}, a group too, plus
+`POST /control` also takes: `outOfGroup` ("g1"): Ana is taken out now; `backInGroup` ("g1"): Luis adds her again; `say` ({"space": "s1"} or {"dm": "c1"}, a group too, plus
 `body`): someone else writes now; `failSends`: that many writes answer 500;
 `loseSends`: that many writes are kept but the answer never arrives;
 `holdSends`: seconds a write takes, those of `failSends` too.
@@ -416,6 +416,9 @@ class Comms:
         self.hold_sends = body.get("holdSends", self.hold_sends)
         if gid := body.get("outOfGroup"):
             self.take_out(gid, "u1", push)
+        if gid := body.get("backInGroup"):
+            self.groups[gid]["members"].append(member("u1", False, 0))
+            self.say_in_group(gid, LUIS, "added", push, ["u1"])
         if say := body.get("say"):
             where = say.get("space") or say["dm"]
             self.minted += 1

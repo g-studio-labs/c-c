@@ -112,4 +112,17 @@ class GroupsTest {
         )
         assertEquals(said, GroupChange.entries.associateWith(::changeKey))
     }
+
+    /** Catches: «you are out» still over a group one was added back to, and a channel that says it. */
+    @Test
+    fun whatSaysOneIsOutOfAGroupGoesWhenItIsInFrontAgain() {
+        val out = "Ya no estás en este grupo."
+        assertEquals(out, goneSaying(null, closed = out, wasGroup = true, inFront = false))
+        // Nothing new is known yet, or the screen was turned: it stays.
+        assertEquals(out, goneSaying(out, closed = null, wasGroup = true, inFront = false))
+        assertEquals(null, goneSaying(out, closed = null, wasGroup = true, inFront = true))
+        // Out again, while what is drawn is still the group.
+        assertEquals(out, goneSaying(null, closed = out, wasGroup = true, inFront = true))
+        assertEquals(null, goneSaying(null, closed = out, wasGroup = false, inFront = false))
+    }
 }
