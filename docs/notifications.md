@@ -36,6 +36,8 @@ Todos los eventos que emite el backend, y qué deja cada uno.
 | `task:comment` | `task.go:814` | **Sí** | `task:comment` | los implicados, nunca el autor |
 | `chat:message` | `chat.go:67` | **Sí** | `chat:message` · `chat:mention` | toda la org menos quien se salió · quien es nombrado |
 | `dm:message` | `dm.go:51` | **Sí** | `dm:message` | el destinatario |
+| `dm-group:message` (grupo privado) | `dm.go` (`publish`) | **Sí** | `dm:message` | cada miembro que puede leerlo, menos quien escribe |
+| `dm-group:changed`, `dm-group:reaction`, `dm-group:read` | `dm_group.go`, `dm.go` | No | — | cada miembro, menos quien lo causa |
 | `report:status` | `report.go:609`, `task.go:550` | **Sí** | `task:status` | los implicados |
 | `task:new` con responsables | `task.go:419` | **Sí** | `task:assigned` | a quien se le asigna, nunca a quien asigna |
 | `task:update` que cambia responsables | `task.go:498` | **Sí** | `task:assigned` | **sólo a los nuevos** — ver abajo |

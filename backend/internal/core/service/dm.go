@@ -7,6 +7,7 @@ import (
 
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/events"
+	lg "github.com/guz-studio/cac/backend/internal/core/logger"
 	"github.com/guz-studio/cac/backend/internal/core/repository"
 )
 
@@ -35,7 +36,16 @@ func (s *DMService) WithNotifier(n Notifier) *DMService {
 	return s
 }
 
-// publish tells one person that their conversation moved.
+// dmNews is something that happened to one line of a conversation.
+type dmNews struct {
+	messageID, actorID   string
+	at                   time.Time
+	edited               bool
+	text, via, agentName string
+}
+
+// publish tells everybody else who can read a line that it is there or that it
+// changed.
 //
 // Event.UserID, never a bare OrgID: the org-wide path would put a private
 // message on every console in the organization and on every superadmin's
@@ -48,16 +58,11 @@ func (s *DMService) WithNotifier(n Notifier) *DMService {
 // `edited` es una corrección o un retiro: el evento sale igual —la
 // conversación cambia en pantalla— y marcado, pero sin fila en la campana:
 // no es que te hayan escrito otra vez (command-and-control-418).
-func (s *DMService) publish(toUserID, orgID, conversationID, messageID, actorID string, edited bool, text, via string) {
-	s.publishAs(toUserID, orgID, conversationID, messageID, actorID, edited, text, via, "")
-}
-
-// publishAs: publish, signed with the token identity that wrote the line when
-// it has one.
-func (s *DMService) publishAs(toUserID, orgID, conversationID, messageID, actorID string, edited bool, text, via, agentName string) {
-	if s.hub == nil || toUserID == "" || toUserID == actorID {
+func (s *DMService) publish(c *domain.DMConversation, n dmNews) {
+	if s.hub == nil {
 		return
 	}
+	c = s.now(c)
 	// El nombre viaja en el evento, y no se deja que la consola lo busque.
 	//
 	// Lo sacaba de su lista de conversaciones, que sólo está cargada si has
@@ -65,73 +70,110 @@ func (s *DMService) publishAs(toUserID, orgID, conversationID, messageID, actorI
 	// «Direct message» y no se distinguía de ningún otro. Mismo fallo que tenía
 	// el chat con el nombre del canal, y misma solución.
 	//
-	// El **texto** no viaja, a diferencia del chat: ver el comentario de abajo.
-	de := s.repo.NombreDe(actorID)
-	if agentName != "" {
-		de = agentName
+	// El **texto** no viaja, a diferencia del chat: ver notifyNew.
+	from := s.repo.NombreDe(n.actorID)
+	if n.agentName != "" {
+		from = n.agentName
 	}
-	s.hub.Publish(events.Event{
-		Type:   "dm:message",
-		UserID: toUserID,
-		Data: map[string]any{
-			"conversationId": conversationID, "messageId": messageID, "actorId": actorID,
-			"authorName": de, "edited": edited, "agentName": agentName,
-		},
-	})
+	data := func() map[string]any {
+		d := map[string]any{
+			"conversationId": c.ID, "messageId": n.messageID, "actorId": n.actorID,
+			"authorName": from, "edited": n.edited, "agentName": n.agentName,
+		}
+		if c.Kind == domain.DMKindGroup {
+			d["groupName"] = c.Name
+		}
+		return d
+	}
+	readers := c.Readers(n.at, n.actorID)
+	for _, to := range readers {
+		s.hub.Publish(events.Event{Type: eventType(c, "message"), UserID: to, Data: data()})
+	}
 	// Lo que un agente escribe con el token del autor no pasó por la consola
 	// del autor, así que no hay copia optimista que esperar: se le avisa a él
 	// también, o el chat abierto sólo lo enseña tras recargar
 	// (command-and-control-701). Sin fila en la campana: lo escribió él.
-	if via == domain.ViaMCP && actorID != "" {
-		s.hub.Publish(events.Event{
-			Type:   "dm:message",
-			UserID: actorID,
-			Data: map[string]any{
-				"conversationId": conversationID, "messageId": messageID, "actorId": actorID,
-				"authorName": de, "edited": edited, "agentName": agentName, "viaAgent": true,
-			},
-		})
+	if n.via == domain.ViaMCP && c.Sees(n.actorID, n.at) {
+		own := data()
+		own["viaAgent"] = true
+		s.hub.Publish(events.Event{Type: eventType(c, "message"), UserID: n.actorID, Data: own})
 	}
-	if s.notifier != nil && !edited {
-		// El nombre de quien escribe en el título; el mensaje **no**.
-		//
-		// Sin el nombre, tres conversaciones abiertas daban tres filas
-		// idénticas —«New direct message»— y había que entrar en las tres para
-		// saber cuál era. Quién te escribe ya se ve en la lista de
-		// conversaciones, así que decirlo aquí no destapa nada.
-		//
-		// El cuerpo sigue fuera, y a propósito: una fila de la bandeja la lee
-		// alguien que puede tener la pantalla compartida, y lo que distingue a
-		// una conversación privada es justo que su contenido se queda dentro.
-		// En un canal el texto sí viaja, porque ahí ya lo puede leer toda la
-		// organización.
-		//
-		// ViaApp fijo, por lo mismo que en chat.go: ninguna herramienta del MCP
-		// escribe directos. Si alguna llega, este servicio necesita el contexto.
-		// La frase no se arma aquí sino en el notificador, que es el único que
-		// sabe en qué idioma lee `toUserID`. Antes esta línea decía «te
-		// escribió» en castellano dentro de una aplicación en inglés, que era
-		// el mismo fallo visto desde el otro lado.
-		clave, args := "notify.dm.new", map[string]string(nil)
-		if de != "" {
-			clave, args = "notify.dm.wrote", map[string]string{"who": de}
+	if s.notifier != nil && !n.edited {
+		for _, to := range readers {
+			s.notifyNew(c, n, to, from)
 		}
-		s.notifier.Notify(domain.Aviso{
-			UserID: toUserID, OrgID: orgID, Kind: "dm:message",
-			TitleKey: clave, TitleArgs: args,
-			Body: "", Link: "/dm?c=" + conversationID, Via: domain.ViaApp,
-			// El rótulo es el nombre a secas, sin el «te escribió» del título:
-			// plegados, tres directos de Ana son «Ana», no «Ana te escribió».
-			Group: domain.DMGroup(conversationID), Label: de,
-			// El texto entero sólo viaja en el evento del diario de quien
-			// recibe (Notify lo apunta a `UserID`), no en la fila de la
-			// campana: el otro participante no lo ve ahí y nadie más lo recibe.
-			Detail: editedDetail(map[string]any{
-				"threadId": conversationID, "messageId": messageID, "author": de,
-				"viaAgent": via == domain.ViaMCP, "agentName": agentName,
-			}, text),
-		})
 	}
+}
+
+// notifyNew deja la fila de la campana de un mensaje nuevo.
+//
+// El nombre de quien escribe en el título; el mensaje **no**.
+//
+// Sin el nombre, tres conversaciones abiertas daban tres filas idénticas
+// —«New direct message»— y había que entrar en las tres para saber cuál era.
+// Quién te escribe ya se ve en la lista de conversaciones, así que decirlo
+// aquí no destapa nada.
+//
+// El cuerpo sigue fuera, y a propósito: una fila de la bandeja la lee alguien
+// que puede tener la pantalla compartida, y lo que distingue a una
+// conversación privada es justo que su contenido se queda dentro. En un canal
+// el texto sí viaja, porque ahí ya lo puede leer toda la organización.
+//
+// The bell keeps one kind for pairs and groups: an app that does not know the
+// groups draws the row, and the preference that silences directs silences both.
+func (s *DMService) notifyNew(c *domain.DMConversation, n dmNews, to, from string) {
+	// La frase no se arma aquí sino en el notificador, que es el único que
+	// sabe en qué idioma lee `to`.
+	key, args := "notify.dm.new", map[string]string(nil)
+	// El rótulo es el nombre a secas, sin el «te escribió» del título:
+	// plegados, tres directos de Ana son «Ana», no «Ana te escribió».
+	label := from
+	// El texto entero sólo viaja en el evento del diario de quien recibe
+	// (Notify lo apunta a `UserID`), no en la fila de la campana: el otro
+	// participante no lo ve ahí y nadie más lo recibe.
+	detail := map[string]any{
+		"threadId": c.ID, "messageId": n.messageID, "author": from,
+		"viaAgent": n.via == domain.ViaMCP, "agentName": n.agentName,
+	}
+	if from != "" {
+		key, args = "notify.dm.wrote", map[string]string{"who": from}
+	}
+	if c.Kind == domain.DMKindGroup {
+		key, args = "notify.dm.group.wrote", map[string]string{"who": from, "group": c.Name}
+		label = c.Name
+		detail["groupName"] = c.Name
+	}
+	s.notifier.Notify(domain.Aviso{
+		UserID: to, OrgID: c.OrgID, Kind: "dm:message",
+		TitleKey: key, TitleArgs: args,
+		Body: "", Link: "/dm?c=" + c.ID, Via: domain.ViaApp,
+		Group: domain.DMGroup(c.ID), Label: label,
+		Detail: editedDetail(detail, n.text),
+	})
+}
+
+// eventType names what reaches the stream. A group has its own family because
+// the apps already installed answer `dm:message` with «Ana wrote to you» and a
+// conversation their list does not have; an event they do not know, they skip.
+func eventType(c *domain.DMConversation, what string) string {
+	if c.Kind == domain.DMKindGroup {
+		return "dm-group:" + what
+	}
+	return "dm:" + what
+}
+
+// now reads a group again before telling its members something: whoever left
+// while the change was being written is not told. A pair never changes.
+func (s *DMService) now(c *domain.DMConversation) *domain.DMConversation {
+	if c.Kind != domain.DMKindGroup {
+		return c
+	}
+	fresh, err := s.repo.FindConversation(c.ID)
+	if err != nil {
+		lg.Warn("dm: could not read the group again, nobody is told: " + err.Error())
+		return &domain.DMConversation{BaseModel: c.BaseModel, OrgID: c.OrgID, Kind: c.Kind, Name: c.Name}
+	}
+	return fresh
 }
 
 // OpenWith is how a conversation starts: there is no "create", only naming the
@@ -155,6 +197,19 @@ func (s *DMService) mine(conversationID, userID string) (*domain.DMConversation,
 	return c, nil
 }
 
+// line loads a message of this conversation that `userID` may read. One of
+// another conversation, or from before they joined, is not there.
+func (s *DMService) line(c *domain.DMConversation, userID, messageID string) (*domain.DMMessage, error) {
+	m, err := s.repo.Find(messageID)
+	if err != nil {
+		return nil, err
+	}
+	if m.ConversationID != c.ID || !c.Sees(userID, m.CreatedAt) {
+		return nil, repository.ErrDMMessageNotFound
+	}
+	return m, nil
+}
+
 func (s *DMService) List(conversationID, userID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
 	return s.list(conversationID, userID, before, limit, false)
 }
@@ -165,14 +220,16 @@ func (s *DMService) ListWithTombstones(conversationID, userID string, before tim
 }
 
 func (s *DMService) list(conversationID, userID string, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
-	if _, err := s.mine(conversationID, userID); err != nil {
+	c, err := s.mine(conversationID, userID)
+	if err != nil {
 		return nil, err
 	}
+	since, _ := c.Since(userID)
 	read := s.repo.List
 	if tombstones {
 		read = s.repo.ListWithTombstones
 	}
-	msgs, err := read(conversationID, before, limit)
+	msgs, err := read(conversationID, since, before, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -204,12 +261,9 @@ func (s *DMService) React(conversationID, messageID, userID, emoji string, on bo
 	if err != nil {
 		return err
 	}
-	m, err := s.repo.Find(messageID)
+	m, err := s.line(c, userID, messageID)
 	if err != nil {
 		return err
-	}
-	if m.ConversationID != c.ID {
-		return repository.ErrDMMessageNotFound
 	}
 	if err := s.repo.Reactions().Set(domain.ReactionDM, m.ID, userID, emoji, on); err != nil {
 		return err
@@ -218,9 +272,14 @@ func (s *DMService) React(conversationID, messageID, userID, emoji string, on bo
 	// quien reaccionó también: sus otras pantallas tienen que enterarse. Sin
 	// aviso en la bandeja: una reacción no es un mensaje.
 	if s.hub != nil {
-		for _, u := range []string{c.UserLoID, c.UserHiID} {
+		// In a group, whoever reacted is not told, as with everything else there.
+		except := ""
+		if c.Kind == domain.DMKindGroup {
+			except = userID
+		}
+		for _, u := range s.now(c).Readers(m.CreatedAt, except) {
 			s.hub.Publish(events.Event{
-				Type:   "dm:reaction",
+				Type:   eventType(c, "reaction"),
 				UserID: u,
 				Data: map[string]string{
 					"conversationId": c.ID, "messageId": m.ID, "actorId": userID,
@@ -263,17 +322,23 @@ func (s *DMService) ReplyAs(via string, agent *domain.AgentStamp, conversationID
 	m.AgentName, m.AgentTokenID = domain.StampedAgent(m.Via, agent)
 	m.Agent = domain.MessageAgentOf(m.AgentName)
 	if replyToID != "" {
-		target, err := s.repo.Find(replyToID)
-		if err != nil || target.ConversationID != c.ID {
+		target, err := s.line(c, userID, replyToID)
+		if err != nil || target.Kind == domain.DMLineSystem {
 			return nil, ErrReplyElsewhere
 		}
 		m.ReplyToID = &target.ID
 	}
 	m.ID = uuid.NewString()
+	if c.Kind == domain.DMKindGroup {
+		if m.CreatedAt, err = s.repo.NextInstant(c.ID); err != nil {
+			return nil, err
+		}
+		m.UpdatedAt = m.CreatedAt
+	}
 	if err := s.repo.Create(m); err != nil {
 		return nil, err
 	}
-	s.publishAs(c.Other(userID), c.OrgID, c.ID, m.ID, userID, false, body, m.Via, m.AgentName)
+	s.publish(c, dmNews{messageID: m.ID, actorID: userID, at: m.CreatedAt, text: body, via: m.Via, agentName: m.AgentName})
 	return m, nil
 }
 
@@ -287,15 +352,15 @@ func (s *DMService) own(by domain.MessageChanger, conversationID, messageID stri
 	if err != nil {
 		return nil, nil, err
 	}
-	m, err := s.repo.Find(messageID)
+	m, err := s.line(c, by.UserID, messageID)
 	if err != nil {
 		return nil, nil, err
 	}
+	if m.Kind == domain.DMLineSystem {
+		return nil, nil, ErrNotAUserMessage
+	}
 	// Belonging to the conversation is not enough: rewriting what the other
 	// person said is not a thing either of them may do.
-	if m.ConversationID != c.ID {
-		return nil, nil, repository.ErrDMMessageNotFound
-	}
 	if m.AuthorUserID != by.UserID && !by.MayChangeOthers() {
 		return nil, nil, ErrNotTheAuthor
 	}
@@ -311,7 +376,7 @@ func (s *DMService) EditAs(by domain.MessageChanger, conversationID, messageID, 
 	if err := s.repo.Rewrite(messageID, body, by.WrittenVia()); err != nil {
 		return err
 	}
-	s.publish(c.Other(by.UserID), c.OrgID, c.ID, m.ID, by.UserID, true, "", "")
+	s.publish(c, dmNews{messageID: m.ID, actorID: by.UserID, at: m.CreatedAt, edited: true})
 	s.announceEdit(c, m, by, body)
 	return nil
 }
@@ -322,8 +387,7 @@ func (s *DMService) EditAs(by domain.MessageChanger, conversationID, messageID, 
 // mire la pantalla. Sólo si corrige el autor: lo que limpia un superadmin no
 // es «su mensaje».
 func (s *DMService) announceEdit(c *domain.DMConversation, m *domain.DMMessage, by domain.MessageChanger, body string) {
-	to := c.Other(by.UserID)
-	if s.notifier == nil || m.AuthorUserID != by.UserID || to == "" || to == by.UserID {
+	if s.notifier == nil || m.AuthorUserID != by.UserID {
 		return
 	}
 	who := s.repo.NombreDe(by.UserID)
@@ -331,16 +395,28 @@ func (s *DMService) announceEdit(c *domain.DMConversation, m *domain.DMMessage, 
 	if by.AsAgent() {
 		key = "notify.message.edited.agent"
 	}
-	s.notifier.Notify(domain.Aviso{
-		UserID: to, OrgID: c.OrgID, Kind: domain.MessageEditedDM,
-		TitleKey: key, TitleArgs: map[string]string{"who": who},
-		Body: "", Link: "/dm?c=" + c.ID, Via: by.WrittenVia(),
-		Group: domain.DMGroup(c.ID), Label: who,
-		Detail: editedDetail(map[string]any{
+	c = s.now(c)
+	args, label := map[string]string{"who": who}, who
+	if c.Kind == domain.DMKindGroup {
+		key += ".in"
+		args["where"], label = c.Name, c.Name
+	}
+	for _, to := range c.Readers(m.CreatedAt, by.UserID) {
+		detail := map[string]any{
 			"threadId": c.ID, "messageId": m.ID, "author": who,
 			"viaAgent": by.AsAgent(), "edited": true,
-		}, body),
-	})
+		}
+		if c.Kind == domain.DMKindGroup {
+			detail["groupName"] = c.Name
+		}
+		s.notifier.Notify(domain.Aviso{
+			UserID: to, OrgID: c.OrgID, Kind: domain.MessageEditedDM,
+			TitleKey: key, TitleArgs: args,
+			Body: "", Link: "/dm?c=" + c.ID, Via: by.WrittenVia(),
+			Group: domain.DMGroup(c.ID), Label: label,
+			Detail: editedDetail(detail, body),
+		})
+	}
 }
 
 func (s *DMService) Withdraw(conversationID, messageID, userID string, superadmin bool) error {
@@ -360,7 +436,7 @@ func (s *DMService) WithdrawAs(by domain.MessageChanger, conversationID, message
 	if err := s.repo.Withdraw(messageID); err != nil {
 		return err
 	}
-	s.publish(c.Other(by.UserID), c.OrgID, c.ID, m.ID, by.UserID, true, "", "")
+	s.publish(c, dmNews{messageID: m.ID, actorID: by.UserID, at: m.CreatedAt, edited: true})
 	return nil
 }
 
@@ -375,10 +451,13 @@ func (s *DMService) MarkRead(conversationID, userID string) error {
 	// Al otro, para que sus palomitas pasen a leído sin recargar. Sólo a él:
 	// hasta dónde lee alguien una conversación privada no es de nadie más.
 	if s.hub != nil {
-		s.hub.Publish(events.Event{
-			Type: "dm:read", UserID: c.Other(userID),
-			Data: domain.DMReadEvent{ConversationID: c.ID, UserID: userID, At: time.Now().UTC()},
-		})
+		at := time.Now().UTC()
+		for _, to := range s.now(c).Others(userID) {
+			s.hub.Publish(events.Event{
+				Type: eventType(c, "read"), UserID: to,
+				Data: domain.DMReadEvent{ConversationID: c.ID, UserID: userID, At: at},
+			})
+		}
 	}
 	return nil
 }
@@ -397,8 +476,14 @@ func (s *DMService) Member(conversationID, userID string) error {
 // AddAttachment guarda un adjunto de una conversación, si quien lo sube es de
 // ella.
 func (s *DMService) AddAttachment(conversationID, userID string, a *domain.DMAttachment) error {
-	if _, err := s.mine(conversationID, userID); err != nil {
+	c, err := s.mine(conversationID, userID)
+	if err != nil {
 		return err
+	}
+	if c.Kind == domain.DMKindGroup {
+		if a.CreatedAt, err = s.repo.NextInstant(c.ID); err != nil {
+			return err
+		}
 	}
 	a.ConversationID = conversationID
 	a.UploadedBy = userID
@@ -410,14 +495,15 @@ func (s *DMService) AddAttachment(conversationID, userID string, a *domain.DMAtt
 // mismo que si no existiera: un directo es privado, y saber que hay un fichero
 // ahí ya es saber algo de quién habla con quién.
 func (s *DMService) Attachment(conversationID, attachmentID, userID string) (*domain.DMAttachment, error) {
-	if _, err := s.mine(conversationID, userID); err != nil {
+	c, err := s.mine(conversationID, userID)
+	if err != nil {
 		return nil, err
 	}
 	a, err := s.repo.FindAttachment(attachmentID)
 	if err != nil {
 		return nil, err
 	}
-	if a.ConversationID != conversationID {
+	if a.ConversationID != conversationID || !c.Sees(userID, a.CreatedAt) {
 		return nil, repository.ErrDMAttachmentNotFound
 	}
 	return a, nil

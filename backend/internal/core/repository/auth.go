@@ -79,6 +79,9 @@ func (r *AuthRepository) SoleAdminOrgCount(userID string) (int64, error) {
 // DeleteUser removes a user and all of their org memberships in one tx.
 func (r *AuthRepository) DeleteUser(id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := leaveGroupsOf(tx, id, ""); err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", id).Delete(&domain.OrgMembership{}).Error; err != nil {
 			return err
 		}

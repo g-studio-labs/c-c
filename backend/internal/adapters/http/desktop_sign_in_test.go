@@ -93,7 +93,8 @@ func desktopSetup(t *testing.T) *desktopFixture {
 	})
 	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{},
 		&domain.RefreshSession{}, &domain.SessionFamily{}, &domain.LinkedPC{}, &domain.PCSession{}, &domain.PCLink{}, &domain.PersonalAccessToken{}, &domain.DesktopSignInRequest{},
-		&domain.Passkey{}, &domain.PasskeyCeremony{}, &domain.PushSubscription{}); err != nil {
+		&domain.Passkey{}, &domain.PasskeyCeremony{}, &domain.PushSubscription{},
+		&domain.DMConversation{}, &domain.DMMember{}, &domain.DMMessage{}, &domain.DMAttachment{}); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()

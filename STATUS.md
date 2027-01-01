@@ -13,6 +13,13 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**1-ene, grupos privados dentro de Directos: el servidor**
+(command-and-control-798): una conversación de varias personas que sólo existe
+para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin
+pantalla: las apps instaladas no los reciben (`groups=1` los pide). Deshacer:
+desplegar el servidor anterior, que arranca con grupos guardados y no los
+enseña.
+
 **24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
 relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
 `listen wait` con «Mi PC» (761) y marcar «no se espera respuesta» (768). Subida

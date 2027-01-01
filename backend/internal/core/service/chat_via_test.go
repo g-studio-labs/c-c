@@ -62,7 +62,7 @@ func TestAnAgentsDirectMessageSaysItCameFromAnAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msgs, err := repo.List(c.ID, time.Time{}, 50)
+	msgs, err := repo.List(c.ID, time.Time{}, time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestAnAgentWithANameSignsItsDirectLines(t *testing.T) {
 	app, _ := dms.ReplyAs(domain.ViaApp, &domain.AgentStamp{Name: "foundry-ana"}, c.ID, "u-ana", "café", "")
 	quotesBot, _ := dms.ReplyAs(domain.ViaApp, nil, c.ID, "u-bea", "gracias", bot.ID)
 	quotesApp, _ := dms.ReplyAs(domain.ViaApp, nil, c.ID, "u-bea", "eso", app.ID)
-	msgs, err := repo.List(c.ID, time.Time{}, 50)
+	msgs, err := repo.List(c.ID, time.Time{}, time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -61,7 +61,11 @@ func (h *taskHandler) ListDMConversations(w http.ResponseWriter, r *http.Request
 		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "unauthorized")
 		return
 	}
-	out, err := h.dms.Conversations(user.UserID, user.OrgIDs())
+	list := h.dms.Conversations
+	if wantsGroups(r) {
+		list = h.dms.ConversationsWithGroups
+	}
+	out, err := list(user.UserID, user.OrgIDs())
 	if err != nil {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to list conversations", err.Error())
 		return
@@ -200,6 +204,22 @@ func mapDMError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, service.ErrBadReaction):
 		SendErrorResponse(w, http.StatusBadRequest,
 			"That reaction is not one of the accepted emoji.", "bad-reaction")
+	case errors.Is(err, service.ErrNotAUserMessage):
+		SendErrorResponse(w, http.StatusForbidden,
+			"This line was written by cac, not by a person.", "not-a-user-message")
+	case errors.Is(err, repository.ErrNotAGroup):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"This is a conversation between two people, not a group", "not-a-group")
+	case errors.Is(err, repository.ErrGroupNeedsPeople):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"A group needs at least one other person", "group-needs-people")
+	case errors.Is(err, service.ErrGroupNameEmpty):
+		SendErrorResponse(w, http.StatusBadRequest, "A group needs a name", "group-needs-a-name")
+	case errors.Is(err, repository.ErrNotGroupOwner):
+		SendErrorResponse(w, http.StatusForbidden,
+			"Only the owner of the group can remove somebody else", "not-the-group-owner")
+	case errors.Is(err, repository.ErrGroupMemberNotFound):
+		SendErrorResponse(w, http.StatusNotFound, "That person is not in the group", "member-not-found")
 	case errors.Is(err, repository.ErrConversationNotFound),
 		errors.Is(err, repository.ErrDMMessageNotFound):
 		// Not-found for a thread that is somebody else's, on purpose: see the

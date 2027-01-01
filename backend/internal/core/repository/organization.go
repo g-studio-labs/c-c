@@ -264,14 +264,21 @@ func (r *OrganizationRepository) UpdateMemberRole(orgID, userID string, role dom
 }
 
 func (r *OrganizationRepository) RemoveMember(orgID, userID string) error {
-	res := r.db.Where("org_id = ? AND user_id = ?", orgID, userID).Delete(&domain.OrgMembership{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrMembershipNotFound
-	}
-	return nil
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// Before the membership goes: coming back to the organization must not
+		// bring back the groups.
+		if err := leaveGroupsOf(tx, userID, orgID); err != nil {
+			return err
+		}
+		res := tx.Where("org_id = ? AND user_id = ?", orgID, userID).Delete(&domain.OrgMembership{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrMembershipNotFound
+		}
+		return nil
+	})
 }
 
 // CountAdmins returns how many admins an org has (used to block removing the
