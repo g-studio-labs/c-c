@@ -1318,7 +1318,8 @@ func TestAMentionWithoutItsNameLeavesNoLooseComma(t *testing.T) {
 }
 
 // Breaks it catches: a mention without its name that takes the space or the
-// comma of the word it is glued to, and one that arrives as an empty figure, as
+// comma of the word it is glued to, one that leaves a space after the sign that
+// opens a question, and one that arrives as an empty figure, as
 // a tag closed on itself or with a hard space and still leaves its comma.
 func TestAMentionWithoutItsNameNeverJoinsWords(t *testing.T) {
 	const attrs = `sgid="s" content-type="application/vnd.basecamp.mention"`
@@ -1331,6 +1332,8 @@ func TestAMentionWithoutItsNameNeverJoinsWords(t *testing.T) {
 			"Listo" + nameless + ", gracias":                                    "Listo, gracias",
 			"Hola" + nameless + "gracias":                                       "Hola gracias",
 			"Hola" + nameless + nameless + "gracias":                            "Hola gracias",
+			"¿" + nameless + "puedes? ¡" + nameless + "gracias!":                "¿puedes? ¡gracias!",
+			"(" + nameless + "gracias)":                                         "(gracias)",
 			"Hola " + nameless + ", gracias":                                    "Hola gracias",
 			nameless + "\u00a0, gracias":                                        "gracias",
 			nameless + ",\u00a0gracias":                                         "gracias",

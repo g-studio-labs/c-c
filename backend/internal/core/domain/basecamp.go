@@ -408,6 +408,15 @@ func inlineMentions(content string) string {
 // until the text around it can be read.
 const namelessMention = "\x00"
 
+// opensText reports whether what follows r is written against it.
+func opensText(r rune) bool {
+	switch r {
+	case '(', '[', '{', '¿', '¡', '«', '"', '\'':
+		return true
+	}
+	return false
+}
+
 // withoutNamelessMentions takes them out with the comma that followed, which
 // alone would start the excerpt. Glued to a word, that comma is the word's.
 func withoutNamelessMentions(s string) string {
@@ -426,7 +435,7 @@ func withoutNamelessMentions(s string) string {
 		switch {
 		case unicode.IsSpace(prev):
 			after = after[len(reLoosePunctuation.FindString(after)):]
-		case (unicode.IsLetter(next) || unicode.IsNumber(next)) && !strings.ContainsRune(`([{¿¡«"'`, prev):
+		case (unicode.IsLetter(next) || unicode.IsNumber(next)) && !opensText(prev):
 			out.WriteByte(' ')
 			prev = ' '
 		}
