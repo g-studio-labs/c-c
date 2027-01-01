@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -30,14 +31,16 @@ func TestElLatidoDelStreamRegistraPresencia(t *testing.T) {
 
 	var mu sync.Mutex
 	var vistos []string
-	h := NewEventsHandler(events.NewHub(), func(userID string, _ []string) {
+	var orgs [][]string
+	h := NewEventsHandler(events.NewHub(), func(userID string, orgIDs []string) {
 		mu.Lock()
 		defer mu.Unlock()
 		vistos = append(vistos, userID)
+		orgs = append(orgs, orgIDs)
 	}, nil)
 
 	pase, _, err := repository.SignURLTicket(&domain.ClaimsJWT{UserID: "u-ana", Username: "ana",
-		Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}}},
+		Orgs: []domain.OrgMembershipClaim{{OrgID: "org-1", Role: domain.OrgRoleMember}, {OrgID: "org-2", Role: domain.OrgRoleMember}}},
 		repository.URLScopeEvents, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -70,6 +73,11 @@ func TestElLatidoDelStreamRegistraPresencia(t *testing.T) {
 	for _, uid := range vistos {
 		if uid != "u-ana" {
 			t.Errorf("registró a otra persona: %q", uid)
+		}
+	}
+	for _, got := range orgs {
+		if !slices.Equal(got, []string{"org-1", "org-2"}) {
+			t.Errorf("the heartbeat announced to %v, not to the person's organizations", got)
 		}
 	}
 }
