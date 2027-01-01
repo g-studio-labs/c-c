@@ -499,7 +499,9 @@ impl Chat {
                 // aquí en la cabecera de un canal: una vez por organización.
                 if !self.core.comms().has_people() {
                     let comms = self.core.comms();
-                    tokio::spawn(async move { comms.load_people().await });
+                    tokio::spawn(async move {
+                        comms.load_people().await;
+                    });
                 }
                 self.open(conversation).await;
             }
@@ -710,10 +712,21 @@ impl Chat {
     async fn refused(&self, conversation: &Conversation, error: ApiError) -> ApiError {
         let Conversation::Direct { conversation_id } = conversation else { return error };
         let comms = self.core.comms();
-        if is_not_there(&error) && comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await {
-            return not_in_group();
+        // It may have been closed while this was on its way.
+        let out = is_not_there(&error) && (self.core.counters().was_let_go(conversation_id) || comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await);
+        if out { not_in_group() } else { error }
+    }
+
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation: &Conversation) {
+        {
+            let mut data = self.data();
+            // Coming back to it would merge what is read then into this.
+            if data.open.as_ref().is_some_and(|open| &open.conversation == conversation) {
+                data.open = None;
+            }
         }
-        error
+        self.publish();
     }
 
     /// Vuelve a leer tras un respiro, y sólo la última vez que se pidió

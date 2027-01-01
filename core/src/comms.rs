@@ -226,7 +226,7 @@ impl Comms {
     /// tardía pinte lo de otra.
     pub fn state(&self) -> CommsState {
         let org_id = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty());
-        let (unread, dms) = self.core.counters().conversations();
+        let (unread, listed) = self.core.counters().conversations();
         let data = self.data();
         let Some(org) = org_id.as_deref() else {
             return CommsState { on_screen: data.on_screen, on_wall: data.on_wall, ..CommsState::default() };
@@ -243,9 +243,13 @@ impl Comms {
         // eligió nada (`orderedChannels`).
         let channels: Vec<Channel> =
             spaces.iter().filter(|space| space.general).chain(spaces.iter().filter(|space| !space.general)).map(channel).collect();
-        let directs: Vec<DmSummary> = dms.into_iter().flatten().filter(|direct| direct.org_id == org).collect();
+        let directs: Vec<DmSummary> = listed.iter().flatten().cloned().filter(|direct| direct.org_id == org).collect();
         let closed_group = data.groups.closed.clone().filter(|closed| closed.org_id == org);
-        let selected = if closed_group.is_some() { None } else { resolve_conversation(&channels, &directs, data.places.get(org)) };
+        let place = data.places.get(org);
+        // Until the list says whether one is still in it, a group that was in
+        // front has nothing in its place: that would be opened and marked read.
+        let unknown = listed.is_none() && matches!(place, Some(Conversation::Direct { conversation_id }) if self.is_group(conversation_id));
+        let selected = if closed_group.is_some() || unknown { None } else { resolve_conversation(&channels, &directs, place) };
         let group = match &selected {
             Some(Conversation::Direct { conversation_id }) => data.groups.details.get(conversation_id).cloned(),
             _ => None,
@@ -557,10 +561,14 @@ impl Comms {
             data.places.insert(org_id.to_string(), conversation);
             serde_json::to_string(&data.places).ok()
         };
+        self.store_places(raw);
+        self.publish();
+    }
+
+    pub(crate) fn store_places(&self, raw: Option<String>) {
         if let Some(raw) = raw {
             let _ = self.core.inner.storage.set(PLACES_KEY, &raw);
         }
-        self.publish();
     }
 
     /// Pliega o despliega una sección en la organización que se mira, y lo
@@ -598,11 +606,15 @@ impl Comms {
     /// Una vez por organización y no por tecla: un equipo cabe en memoria, y
     /// la búsqueda de mientras se escribe es sobre lo traído. El servidor
     /// rechaza una organización a la que no se pertenece.
-    pub async fn load_people(&self) {
-        let Some(org_id) = self.core.orgs().state().current_org_id else { return };
+    ///
+    /// `false` if they could not be read: an empty [`Self::people`] is then
+    /// «it did not load» and not «there is nobody». Those read before stay.
+    pub async fn load_people(&self) -> bool {
+        let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
         let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
-        let Ok(people) = self.core.get_list::<Person>(&path).await else { return };
+        let Ok(people) = self.core.get_list::<Person>(&path).await else { return false };
         self.data().people.insert(org_id, people);
+        true
     }
 
     /// Si ya se trajo la gente de la organización que se mira.

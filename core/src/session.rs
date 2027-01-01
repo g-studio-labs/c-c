@@ -232,10 +232,19 @@ impl Core {
     ) -> Result<(), ApiError> {
         // Another person coming in without the previous one logging out:
         // nothing of theirs stays on screen either.
-        if self.session().is_some_and(|before| before.id != session.id) {
+        let another = self.session().is_some_and(|before| before.id != session.id);
+        if another {
             self.my_work().clear();
         }
         let result = self.keep(Held { session: session.clone(), access_token, refresh_token });
+        // After: what was asked with the previous session is then refused.
+        if another {
+            self.counters().clear();
+            self.comms().clear();
+            self.notices().clear();
+            self.inbox().clear();
+            self.chat().clear();
+        }
         self.inner.listener.session_changed(Some(session));
         result
     }
