@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -170,8 +171,9 @@ internal fun AllWorkScreen(repository: CoreRepository, stage: Stage.Ready, searc
             modifier = Modifier.fillMaxSize(),
         ) {
             val shown = listed?.list
+            val place = rememberLazyListState()
             // Always something that scrolls: it is what lets the empty and the failed ones be pulled too.
-            LazyColumn(Modifier.fillMaxSize().testTag("work-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+            LazyColumn(Modifier.fillMaxSize().testTag("work-list"), place, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 when {
                     shown == null -> skeleton(texts)
                     shown.sections.isNotEmpty() -> {
@@ -185,7 +187,13 @@ internal fun AllWorkScreen(repository: CoreRepository, stage: Stage.Ready, searc
                             picked?.let { listOf(it.copy(open = true, folded = false, foldable = false)) } ?: shown.sections,
                             byDate == true,
                             fold = { id -> change { it.foldWorkSpace(id) } },
-                            more = { id -> change { it.toggleWorkSpace(id) } },
+                            more = { id ->
+                                change {
+                                    // What was being read goes away: without this the list lands spaces below.
+                                    headerToReturnTo(shown.sections, id, place.firstVisibleItemIndex)?.let { at -> place.scrollToItem(at) }
+                                    it.toggleWorkSpace(id)
+                                }
+                            },
                         ) { navigator.open(Route.Task(it)) }
                     }
                     filter.narrows() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"], texts["work:board.filter.clear"], ::clear)
@@ -252,6 +260,22 @@ private fun SpacePicker(spaces: List<WorkSection>, picked: String?, pick: (Strin
             FilterChip(picked == space.id, { pick(if (picked == space.id) null else space.id) }, { Text("${space.name} · ${space.count}") })
         }
     }
+}
+
+/** Where the header of a space about to show fewer tasks is, when it is already out of sight above. */
+internal fun headerToReturnTo(sections: List<WorkSection>, id: String, firstVisible: Int): Int? {
+    var at = 0
+    for (section in sections) {
+        if (section.id == id) return at.takeIf { section.open && it < firstVisible }
+        at += itemCount(section)
+    }
+    return null
+}
+
+/** How many items [sections] draws for one. */
+private fun itemCount(section: WorkSection): Int = when {
+    section.folded -> 1
+    else -> 1 + (if (section.open) section.rows else section.first).size + (if (section.foldable && section.hidden > 0) 1 else 0)
 }
 
 private fun LazyListScope.sections(sections: List<WorkSection>, byDate: Boolean, fold: (String) -> Unit, more: (String) -> Unit, onOpen: (String) -> Unit) {
