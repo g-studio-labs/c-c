@@ -4,7 +4,11 @@ Organization `o1` has a general room, two channels and two directs; `s1` has
 enough history to page through, with pictures, files, reactions, replies, a
 system line, an agent's line and a withdrawn one.
 
-`POST /control` also takes: `say` ({"space": "s1"} or {"dm": "c1"}, plus
+Two private groups sit among the directs: `g1`, which Ana owns (she may take
+others out) and `g2`, which Luis owns. `g1` has a picture and a file from before
+Ana came in, which answer 404.
+
+`POST /control` also takes: `outOfGroup` ("g1"): Ana is taken out now; `say` ({"space": "s1"} or {"dm": "c1"}, a group too, plus
 `body`): someone else writes now; `failSends`: that many writes answer 500;
 `loseSends`: that many writes are kept but the answer never arrives;
 `holdSends`: seconds a write takes.
@@ -65,6 +69,27 @@ def pdf(title):
     return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
 
 
+NOBODY = "00000000-0000-0000-0000-000000000000"
+
+
+def member(user_id, owner, minutes):
+    person = next(p for p in TEAM if p["id"] == user_id)
+    return {"userId": user_id, "username": person["username"], "name": person["name"], "addedById": LUIS, "joinedAt": ago(minutes), "owner": owner}
+
+
+def groups():
+    return {
+        "g1": {"name": "Lanzamiento de otoño", "members": [member("u1", True, 3000), member(LUIS, False, 3000), member("u5", False, 2000)]},
+        "g2": {"name": "Comida del viernes", "members": [member(LUIS, True, 900), member("u1", False, 900), member("u6", False, 900)]},
+    }
+
+
+def line(mid, author, minutes, action, people=(), **more):
+    """What cac says in a group."""
+    event = {"action": action, "people": [{"id": p, "name": NAMES[p]} for p in people], **more}
+    return message(mid, author, minutes, "", kind="system", event=event)
+
+
 FILES = {
     "a1": ("layout.png", "image/png", png(640, 360, (32, 120, 200), (230, 230, 235))),
     "a2": ("release-notes.pdf", "application/pdf", pdf("Release notes (invented)")),
@@ -110,6 +135,19 @@ def history():
             message("d2", "u1", 290, "Yes, after the stand-up."),
             message("d3", LUIS, 9, "Sending you the screen in a moment."),
         ],
+        "g1": [
+            line("s1a", "u1", 3000, "created", name="Lanzamiento de otoño"),
+            message("h1", LUIS, 2500, "The dates stay between us until Monday."),
+            line("s1b", "u1", 2000, "added", ["u5"]),
+            message("h2", "u5", 150, f"![portada.png]({raw_path('g1', 'gone')})\n\n[presupuesto.pdf]({raw_path('g1', 'gone2')})"),
+            message("h3", "u1", 100, "I cannot open them, can you send them again?"),
+            message("h4", LUIS, 20, "Uploading them now."),
+        ],
+        "g2": [
+            line("s2a", LUIS, 900, "created", name="Comida"),
+            line("s2b", LUIS, 899, "renamed", name="Comida del viernes", previousName="Comida"),
+            message("h5", "u6", 400, "I can only after two."),
+        ],
         "c2": [message("d4", "u1", 60 * 50, "Can you share the icon file?"), message("d5", "u5", 60 * 49, "Done, it is in the channel.")],
     }
 
@@ -117,7 +155,8 @@ def history():
 class Comms:
     def __init__(self):
         self.messages = history()
-        self.unread = {"s1": 3, "s0": 0, "s2": 0, "c1": 1, "c2": 0}
+        self.groups = groups()
+        self.unread = {"g1": 1, "g2": 0, "s1": 3, "s0": 0, "s2": 0, "c1": 1, "c2": 0}
         self.other_read = {"c1": ago(200), "c2": ago(10)}
         self.following = ["s0", "s1", "s2"]
         self.minted = 0
@@ -127,7 +166,7 @@ class Comms:
 
     # Reading
 
-    def directs(self, user):
+    def directs(self, user, with_groups=False):
         rows = []
         for conversation, other in (("c1", LUIS), ("c2", "u5")):
             last = self.messages[conversation][-1]
@@ -137,7 +176,25 @@ class Comms:
                 "unread": self.unread[conversation], "lastMessageAt": last["createdAt"], "lastBody": last["body"], "lastAuthorId": last["authorUserId"],
                 "otherReadAt": self.other_read[conversation], **({"lastSeenAt": ago(1)} if person.get("online") else {"lastSeenAt": ago(60 * 5)}),
             })
+        if with_groups:
+            rows += [self.group_row(gid) for gid in self.groups if self.in_group(gid, ME[user])]
         return sorted(rows, key=lambda row: row["lastMessageAt"], reverse=True) if user == "ana" else []
+
+    def group_row(self, gid):
+        said = [m for m in self.messages[gid] if m["kind"] == "user" and not m.get("withdrawnAt")]
+        last = said[-1] if said else {"body": "", "authorUserId": "", "authorName": ""}
+        return {
+            "conversationId": gid, "orgId": "o1", "kind": "group", "name": self.groups[gid]["name"], "userId": "", "username": "",
+            "memberCount": len(self.groups[gid]["members"]), "unread": self.unread.get(gid, 0), "lastMessageAt": self.messages[gid][-1]["createdAt"],
+            "lastBody": last["body"], "lastAuthorId": last["authorUserId"], "lastAuthorName": last["authorName"],
+        }
+
+    def in_group(self, gid, user_id):
+        return any(m["userId"] == user_id for m in self.groups.get(gid, {}).get("members", []))
+
+    def group_info(self, gid):
+        group = self.groups[gid]
+        return {"conversationId": gid, "orgId": "o1", "kind": "group", "name": group["name"], "createdAt": group["members"][0]["joinedAt"], "members": group["members"]}
 
     def get(self, handler, path, query, user):
         """Answers the request if it is one of these; `False` otherwise."""
@@ -154,7 +211,12 @@ class Comms:
         elif path == "/api/v1/chat/following":
             handler.ok(self.following)
         elif path == "/api/v1/dm/":
-            handler.ok(self.directs(user))
+            handler.ok(self.directs(user, "groups" in query))
+        elif found := re.fullmatch(r"/api/v1/dm/([\w-]+)/members", path):
+            if found[1] == NOBODY or not self.in_group(found[1], ME.get(user)):
+                handler.refuse(404, "not-found", "No such conversation")
+            else:
+                handler.ok(self.group_info(found[1]))
         elif path == "/api/v1/task-spaces/s1/chat/agents" and user == "ana":
             handler.ok([{"id": "g1", "name": "release-bot", "ownerId": LUIS, "ownerName": "Luis Ortega"}])
         elif path == "/api/v1/users/search":
@@ -162,6 +224,9 @@ class Comms:
             handler.ok([{"id": p["id"], "username": p["username"], "name": p["name"], "lastSeenAt": ago(1 if p.get("online") else 300)} for p in people])
         elif found := re.fullmatch(r"/api/v1/(?:task-spaces/(\w+)/chat|dm/(\w+)/messages)", path):
             where = found[1] or found[2]
+            if where.startswith("g") and not self.in_group(where, ME.get(user)):
+                handler.refuse(404, "not-found", "No such conversation")
+                return True
             if user != "ana" or where not in self.messages:
                 handler.refuse(403, "forbidden", "Not a member", user)
                 return True
@@ -207,6 +272,10 @@ class Comms:
             return handler.refuse(500, "internal", "The fake is failing this write")
         if self.hold_sends:
             time.sleep(self.hold_sends)
+        if self.write_group(handler, method, path, user, body, state["push"]):
+            return
+        if (target := re.match(r"/api/v1/dm/(g\w+)/", path)) and not self.in_group(target[1], ME[user]):
+            return handler.refuse(404, "not-found", "No such conversation")
         if attachments:
             where = attachments[1] or attachments[2]
             return handler.ok(self.keep_file(handler, where, raw))
@@ -243,6 +312,65 @@ class Comms:
             return handler.ok(held)
         handler.refuse(404, "not-found", "Not served by the fake")
 
+    def write_group(self, handler, method, path, user, body, push):
+        """The routes that change who is in a group. `False` if it is not one."""
+        me = ME[user]
+        if method == "POST" and path == "/api/v1/dm/groups":
+            self.minted += 1
+            gid = f"g{self.minted + 10}"
+            self.groups[gid] = {"name": body["name"], "members": [member(me, True, 0)] + [member(p, False, 0) for p in body["userIds"]]}
+            self.messages[gid] = []
+            self.unread[gid] = 0
+            self.say_in_group(gid, me, "created", push, name=body["name"])
+            handler.ok(self.group_info(gid))
+            return True
+        found = re.fullmatch(r"/api/v1/dm/(g\w+)(?:/(members|leave))?(?:/([\w-]+))?", path)
+        if not found or (method, found[2]) not in (("PATCH", None), ("POST", "members"), ("DELETE", "members"), ("POST", "leave")):
+            return False
+        gid, what, other = found.groups()
+        if not self.in_group(gid, me):
+            handler.refuse(404, "not-found", "No such conversation")
+            return True
+        group = self.groups[gid]
+        if method == "PATCH":
+            before, group["name"] = group["name"], body["name"]
+            self.say_in_group(gid, me, "renamed", push, name=body["name"], previousName=before)
+        elif what == "leave":
+            self.say_in_group(gid, me, "left", push)
+            self.take_out(gid, me, push)
+            handler.ok(None)
+            return True
+        elif method == "POST":
+            new = [p for p in body["userIds"] if not self.in_group(gid, p)]
+            group["members"] += [member(p, False, 0) for p in new]
+            self.say_in_group(gid, me, "added", push, new)
+        elif not next(m for m in group["members"] if m["userId"] == me)["owner"]:
+            handler.refuse(403, "not-the-group-owner", "Only the owner")
+            return True
+        elif not self.in_group(gid, other):
+            handler.refuse(404, "member-not-found", "Not in the group")
+            return True
+        else:
+            self.say_in_group(gid, me, "removed", push, [other])
+            self.take_out(gid, other, push)
+        handler.ok(self.group_info(gid))
+        return True
+
+    def say_in_group(self, gid, author, action, push, people=(), **more):
+        self.minted += 1
+        sent = line(f"e{self.minted}", author, 0, action, people, **more)
+        self.messages[gid].append(sent)
+        push(f"event: dm-group:changed\ndata: {json.dumps({'conversationId': gid, 'messageId': sent['id'], 'actorId': author, 'action': action})}\n\n")
+
+    def take_out(self, gid, user_id, push):
+        group = self.groups[gid]
+        group["members"] = [m for m in group["members"] if m["userId"] != user_id]
+        # The oldest one left owns it.
+        if group["members"] and not any(m["owner"] for m in group["members"]):
+            group["members"][0]["owner"] = True
+        if user_id == "u1":
+            push(f"event: dm-group:removed\ndata: {json.dumps({'conversationId': gid})}\n\n")
+
     def keep_file(self, handler, where, raw):
         boundary = handler.headers["Content-Type"].split("boundary=")[1].encode()
         part = raw.split(b"--" + boundary)[1]
@@ -266,7 +394,7 @@ class Comms:
         held["reactions"] = [r for r in rows.values() if r["count"]]
 
     def event(self, where, sent, edited=False, reaction=False):
-        kind = ("chat:" if where.startswith("s") else "dm:") + ("reaction" if reaction else "message")
+        kind = ("chat:" if where.startswith("s") else "dm-group:" if where.startswith("g") else "dm:") + ("reaction" if reaction else "message")
         key = "spaceId" if where.startswith("s") else "conversationId"
         data = {key: where, "messageId": sent["id"], "actorId": sent["authorUserId"], "authorName": sent["authorName"], "edited": edited}
         if where.startswith("s"):
@@ -277,6 +405,8 @@ class Comms:
         self.fail_sends = body.get("failSends", self.fail_sends)
         self.lose_sends = body.get("loseSends", self.lose_sends)
         self.hold_sends = body.get("holdSends", self.hold_sends)
+        if gid := body.get("outOfGroup"):
+            self.take_out(gid, "u1", push)
         if say := body.get("say"):
             where = say.get("space") or say["dm"]
             self.minted += 1

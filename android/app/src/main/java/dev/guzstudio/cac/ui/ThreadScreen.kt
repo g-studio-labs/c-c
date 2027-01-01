@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,6 +88,12 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     var problem by remember { mutableStateOf<String?>(null) }
     var acting by remember { mutableStateOf<String?>(null) }
     var looking by rememberSaveable { mutableStateOf<String?>(null) }
+    var people by rememberSaveable { mutableStateOf(false) }
+    // A group can stop being one's own while its screen is here, or covered.
+    var wasGroup by rememberSaveable { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
+    var leaveProblem by remember { mutableStateOf<String?>(null) }
+    var gone by rememberSaveable { mutableStateOf<String?>(null) }
     // Of this visit: the screen is composed under `key(visit)`.
     val pictures = remember { mutableStateMapOf<String, ImageBitmap>() }
 
@@ -113,6 +120,36 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
         missing = !there && listed
         if (there) core.followConversation()
     }
+    LaunchedEffect(shown?.group) { if (shown?.group == true) wasGroup = true }
+    val closed = view?.takeIf { it.visit == stage.visit }?.closed
+    LaunchedEffect(closed, wasGroup) { if (wasGroup && closed != null) gone = closed }
+    // Taken out while another screen covered this one: nothing kept the phrase, the server says it.
+    LaunchedEffect(missing, wasGroup) {
+        if (!missing || !wasGroup || leaving || conversation !is Conversation.Direct) return@LaunchedEffect
+        try {
+            repository.core().loadGroup(conversation.conversationId)
+        } catch (error: CacException) {
+            if (saysNotInGroup(error)) gone = texts["chat:groupClosed"]
+        }
+    }
+
+    fun leaveGroup(id: String) {
+        leaving = true
+        leaveProblem = null
+        repository.act { core ->
+            try {
+                core.leaveGroup(id)
+                withContext(Dispatchers.Main) {
+                    people = false
+                    navigator.close(route)
+                }
+            } catch (error: CacException) {
+                leaving = false
+                leaveProblem = errorPhrase(texts.locale, error, "chat:groupActionFailed")
+            }
+        }
+    }
+
     DisposableEffect(conversation) {
         onDispose {
             repository.act { core ->
@@ -157,7 +194,7 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
     }
 
     Column(Modifier.fillMaxSize()) {
-        Header(repository, shown) { navigator.back() }
+        Header(repository, shown, onPeople = { leaveProblem = null; people = true }) { navigator.back() }
         SeatedAgents(repository, stage, conversation)
         HorizontalDivider()
         Box(Modifier.weight(1f)) {
@@ -174,7 +211,8 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
                 }
                 shown.rows.isEmpty() -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
                     message(
-                        if (conversation is Conversation.Direct) texts["common:misc.dmEmpty"]
+                        if (shown.group) texts.resource(R.string.group_empty)
+                        else if (conversation is Conversation.Direct) texts["common:misc.dmEmpty"]
                         else texts["chat:emptyChannel"].replace("{{name}}", shown.title?.title.orEmpty().removePrefix("#")),
                     )
                 }
@@ -196,6 +234,24 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
         if (shown != null && shown.canWrite) Composer(repository, stage, conversation, shown, ::run) { problem = it }
     }
 
+    if (people && shown?.group == true && conversation is Conversation.Direct) {
+        GroupPeopleSheet(repository, conversation.conversationId, { leaveGroup(conversation.conversationId) }, leaveProblem) { people = false }
+    }
+    gone?.let { said ->
+        fun back() {
+            gone = null
+            repository.act { it.leaveConversation() }
+            navigator.close(route)
+        }
+        AlertDialog(
+            onDismissRequest = ::back,
+            confirmButton = { TextButton(::back, Modifier.heightIn(min = 48.dp)) { Text(texts.resource(R.string.group_back_to_list)) } },
+            text = { Text(said, style = MaterialTheme.typography.bodyLarge) },
+            shape = CardShape,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        )
+    }
+
     acting?.let { id ->
         val row = shown?.rows?.firstOrNull { it.line.id == id }
         if (row == null) acting = null
@@ -207,15 +263,25 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
 }
 
 @Composable
-private fun Header(repository: CoreRepository, view: ThreadView?, onBack: () -> Unit) {
+private fun Header(repository: CoreRepository, view: ThreadView?, onPeople: () -> Unit, onBack: () -> Unit) {
     val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val title = view?.title
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), texts["common:misc.backToChannels"], Modifier.size(22.dp)) }
         if (title?.direct == true) Box(Modifier.padding(end = 8.dp)) { PresenceDot(title.present, title.seenTitle) }
-        Column(Modifier.weight(1f)) {
+        val members = title?.members
+        if (members != null) Icon(painterResource(R.drawable.ic_users), texts.resource(R.string.group_icon), Modifier.padding(end = 8.dp).size(20.dp), MaterialTheme.colorScheme.primary)
+        // In a group the whole title opens who is in it.
+        val opens = if (members == null) Modifier else Modifier.clip(ControlShape).clickable(role = Role.Button, onClickLabel = texts["chat:groupPeople"], onClick = onPeople).heightIn(min = 48.dp)
+        Column(Modifier.weight(1f).then(opens), Arrangement.Center) {
             Text(title?.title.orEmpty(), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            members?.let {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                    Icon(painterResource(R.drawable.ic_right), null, Modifier.size(14.dp), MaterialTheme.colorScheme.primary)
+                }
+            }
             val under = if (title?.direct == true) title.seenTitle else view?.around?.let { texts["chat:aroundTitle"].replace("{{names}}", it) }
             under?.takeIf(String::isNotBlank)?.let {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
