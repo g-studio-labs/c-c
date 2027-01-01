@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cac_core::{inbox_panel, link_target, Conversation, InboxPanel, InboxTab, InboxTarget, Locale};
+use cac_core::{inbox_panel, link_target, web_url, AppLink, Conversation, InboxPanel, InboxTab, InboxTarget, Locale};
 
 use crate::{CacCore, CacError};
 
@@ -24,6 +24,8 @@ pub enum InboxDestination {
     Requests,
     Docs,
     Call,
+    /// Not of this app: a Basecamp thread, or a page only the web has.
+    Browser { url: String },
     Nowhere,
 }
 
@@ -62,6 +64,13 @@ impl CacCore {
     pub async fn open_notice(&self, link: String, org_id: String) -> InboxDestination {
         self.run(|core| async move {
             let target = link_target(&link);
+            if matches!(target, InboxTarget::Post { .. } | InboxTarget::NotHere) {
+                return match core.app_link(&link) {
+                    AppLink::Browser { url } => InboxDestination::Browser { url },
+                    AppLink::Unopenable => InboxDestination::Nowhere,
+                    _ => core.app_route(&link).map_or(InboxDestination::Nowhere, |route| InboxDestination::Browser { url: web_url(&route, core.base_url()) }),
+                };
+            }
             if !core.inbox().open(&link, &org_id).await {
                 return InboxDestination::Nowhere;
             }

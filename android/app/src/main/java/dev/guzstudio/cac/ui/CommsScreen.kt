@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -39,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -47,6 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.guzstudio.cac.R
@@ -176,31 +181,54 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     }
 }
 
-/** The web's two-way switch, with what is unread on each side. */
+/**
+ * The web's switch, with what is unread on each side. Each option is as wide as
+ * its name plus an even share of what is left; if they do not fit, it slides.
+ */
 @Composable
 internal fun Segments(options: List<Pair<String, String?>>, chosen: Int, modifier: Modifier, onChoose: (Int) -> Unit) {
-    val colours = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().background(LocalPalette.current.muted, ControlShape).padding(2.dp).selectableGroup()) {
-        options.forEachIndexed { index, (name, badge) ->
-            val on = index == chosen
-            Row(
-                Modifier.weight(1f).clip(ControlShape)
-                    .then(if (on) Modifier.background(colours.background).border(1.dp, colours.outlineVariant, ControlShape) else Modifier)
-                    .selectable(on, role = Role.Tab) { onChoose(index) }.heightIn(min = 48.dp),
-                Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-                Alignment.CenterVertically,
-            ) {
-                Text(name, style = MaterialTheme.typography.labelLarge, color = if (on) colours.onSurface else colours.onSurfaceVariant)
-                badge?.let { Badge(it) }
+    BoxWithConstraints(modifier.fillMaxWidth().background(LocalPalette.current.muted, ControlShape).padding(2.dp)) {
+        val room = constraints.maxWidth
+        Layout(
+            modifier = Modifier.horizontalScroll(rememberScrollState()).selectableGroup(),
+            content = { options.forEachIndexed { index, option -> Segment(option.first, option.second, index == chosen) { onChoose(index) } } },
+        ) { parts, _ ->
+            val natural = parts.map { it.maxIntrinsicWidth(Constraints.Infinity) }
+            val spare = (room - natural.sum()).coerceAtLeast(0)
+            val widths = natural.mapIndexed { at, width -> width + spare / parts.size + if (at < spare % parts.size) 1 else 0 }
+            val height = parts.mapIndexed { at, part -> part.minIntrinsicHeight(widths[at]) }.maxOrNull() ?: 0
+            val placed = parts.mapIndexed { at, part -> part.measure(Constraints.fixed(widths[at], height)) }
+            layout(widths.sum(), height) {
+                var x = 0
+                for (part in placed) {
+                    part.placeRelative(x, 0)
+                    x += part.width
+                }
             }
         }
     }
 }
 
 @Composable
-internal fun Badge(count: String, modifier: Modifier = Modifier) {
-    Box(modifier.heightIn(min = 18.dp).widthIn(min = 18.dp).background(MaterialTheme.colorScheme.primary, CircleShape).padding(horizontal = 5.dp), Alignment.Center) {
-        Text(count, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary, maxLines = 1)
+private fun Segment(name: String, badge: String?, on: Boolean, onChoose: () -> Unit) {
+    val colours = MaterialTheme.colorScheme
+    Row(
+        Modifier.clip(ControlShape)
+            .then(if (on) Modifier.background(colours.background).border(1.dp, colours.outlineVariant, ControlShape) else Modifier)
+            .selectable(on, role = Role.Tab, onClick = onChoose).heightIn(min = 48.dp).padding(horizontal = 8.dp),
+        Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        Alignment.CenterVertically,
+    ) {
+        Text(name, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelLarge, color = if (on) colours.onSurface else colours.onSurfaceVariant)
+        badge?.let { Badge(it) }
+    }
+}
+
+@Composable
+internal fun Badge(count: String, modifier: Modifier = Modifier, quiet: Boolean = false) {
+    val colours = MaterialTheme.colorScheme
+    Box(modifier.heightIn(min = 18.dp).widthIn(min = 18.dp).background(if (quiet) colours.surfaceVariant else colours.primary, CircleShape).padding(horizontal = 5.dp), Alignment.Center) {
+        Text(count, style = MaterialTheme.typography.labelSmall, color = if (quiet) colours.onSurfaceVariant else colours.onPrimary, maxLines = 1)
     }
 }
 

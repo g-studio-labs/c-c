@@ -16,6 +16,9 @@ class Inbox:
             notice(3, "task:assigned", "Ana, a task is yours", "Write the empty state for the task list", "/tasks?task=t14", 40),
             notice(4, "agent:notice", "Release bot needs you", "Which empty state for the list", "/requests?open=req-3", 90, via="mcp"),
             notice(5, "backup:failed", "A backup failed", "staging-db did not finish last night.", "/servers/demo", 600),
+            notice(7, "basecamp:mention", "Carla Mora mentioned you in Basecamp", "**Done** on our side, the four steps are in [the thread](https://3.basecamp.com/1/buckets/2/todos/3).", "https://3.basecamp.com/1/buckets/2/todos/3", 480),
+            notice(8, "chat:message", "Bea Santos in #Design", "Old one", "/chat?space=s2", 1600, readAt=ago(1500), groupKey="space:s2", groupLabel="#Design"),
+            notice(9, "chat:message", "Bea Santos in #Design", "**Today's note** is missing one", "/chat?space=s2", 1550, readAt=ago(1500), groupKey="space:s2", groupLabel="#Design"),
             notice(6, "task:comment", "Luis commented", "Looks good to me.", "/tasks?task=t14", 1500, readAt=ago(1400)),
         ]
 

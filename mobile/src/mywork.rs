@@ -79,7 +79,16 @@ impl CacCore {
         })
     }
 
-    /// Unfolds that space in «All my work», or folds it if it was unfolded.
+    /// Folds that space in «All my work» down to its name, or unfolds it.
+    pub fn fold_work_space(&self, space_id: String) {
+        self.within(|core| {
+            if let Some(org) = core.orgs().state().current_org_id {
+                let _ = core.fold_work_space(&org, &space_id);
+            }
+        });
+    }
+
+    /// Shows every task of that space in «All my work», or only its first ones.
     pub fn toggle_work_space(&self, space_id: String) {
         self.within(|core| {
             // Not being able to remember it only means tapping again.

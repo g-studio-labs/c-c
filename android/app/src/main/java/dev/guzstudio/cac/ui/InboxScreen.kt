@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -75,6 +77,7 @@ internal fun InboxScreen(repository: CoreRepository, stage: Stage.Ready) {
                 InboxDestination.Requests -> navigator.open(Route.Requests)
                 InboxDestination.Docs -> navigator.open(Route.Docs)
                 InboxDestination.Call -> navigator.open(Route.Call)
+                is InboxDestination.Browser -> if (!openInBrowser(context, destination.url)) notHere(context, texts)
                 InboxDestination.Nowhere -> notHere(context, texts)
             }
         }
@@ -92,9 +95,15 @@ internal fun InboxScreen(repository: CoreRepository, stage: Stage.Ready) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(navigator::back) { Icon(painterResource(R.drawable.ic_back), texts.resource(R.string.back), Modifier.size(22.dp)) }
-            Text(texts["notifications:title"], Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+            Text(texts["notifications:title"], Modifier.weight(1f).semantics { heading() }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge)
             if (panel?.canMarkAll == true) {
-                TextButton({ repository.act { it.markAllNoticesRead() } }) { Text(texts["notifications:markAllRead"]) }
+                val markAll: () -> Unit = { repository.act { it.markAllNoticesRead() } }
+                // With large text the words leave the title no room.
+                if (LocalDensity.current.fontScale >= 1.3f) {
+                    IconButton(markAll) { Icon(painterResource(R.drawable.ic_check_check), texts["notifications:markAllRead"], Modifier.size(22.dp), MaterialTheme.colorScheme.primary) }
+                } else {
+                    TextButton(markAll) { Text(texts["notifications:markAllRead"]) }
+                }
             }
         }
         val tabs = listOf(InboxTab.ALL to "all", InboxTab.TALK to "talk", InboxTab.TASKS to "tasks", InboxTab.SYSTEM to "system")
@@ -165,23 +174,26 @@ private fun NoticeRow(
     val colours = MaterialTheme.colorScheme
     val quiet = colours.onSurfaceVariant
     Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(start = 16.dp, end = if (toggle == null) 16.dp else 4.dp, top = 8.dp, bottom = 8.dp),
         Arrangement.spacedBy(12.dp),
     ) {
-        Icon(painterResource(drawing(icon)), null, Modifier.padding(top = 2.dp).size(18.dp), colour(tone))
+        Box {
+            Icon(painterResource(drawing(icon)), null, Modifier.padding(top = 2.dp).size(18.dp), colour(tone))
+            // In the margin, where it lines up whether or not the row has an arrow.
+            if (unread) {
+                val label = texts["notifications:title"]
+                Box(Modifier.offset((-12).dp, 7.dp).size(8.dp).semantics { contentDescription = label }) { Dot() }
+            }
+        }
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal)
-                count?.let { Badge(it) }
+                count?.let { Badge(it, quiet = !unread) }
             }
             if (body.isNotEmpty()) Text(body, color = quiet, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             // Its own line: beside the title, on a phone, there is room for neither.
             val about = listOfNotNull(tag, texts["notifications:agent"].takeIf { agent }, at).distinct()
             Text(about.joinToString(" · "), color = quiet, style = MaterialTheme.typography.labelSmall)
-        }
-        if (unread) {
-            val label = texts["notifications:title"]
-            Box(Modifier.padding(top = 8.dp).size(8.dp).semantics { contentDescription = label }) { Dot() }
         }
         toggle?.invoke()
     }

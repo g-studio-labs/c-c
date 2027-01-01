@@ -16,11 +16,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.CacCore
 import dev.guzstudio.cac.core.WorkList
 import dev.guzstudio.cac.core.statusLabel
 import dev.guzstudio.cac.data.CoreRepository
@@ -95,6 +99,7 @@ internal fun AllWorkScreen(repository: CoreRepository, stage: Stage.Ready, searc
     var choosingScope by rememberSaveable { mutableStateOf(false) }
     var byDate by remember { mutableStateOf<Boolean?>(null) }
     var toggled by remember { mutableIntStateOf(0) }
+    var only by rememberSaveable(stage.orgs.currentOrgId) { mutableStateOf<String?>(null) }
     val members by produceState(emptyList<OrgMember>(), stage.orgs.currentOrgId) { value = repository.core().workMembers() }
     val filter = workFilter(query, picks)
     val focus = remember { FocusRequester() }
@@ -143,6 +148,12 @@ internal fun AllWorkScreen(repository: CoreRepository, stage: Stage.Ready, searc
         }
         val filters = listed?.list?.filters?.toInt() ?: 0
         if (filters > 0) FiltersOn(filters, ::clear)
+        val sections = listed?.list?.sections.orEmpty()
+        // By date a section is a day, not a space.
+        val spaces = if (byDate == true) emptyList() else sections
+        // The one picked may have run out of tasks, or the search left it with none.
+        val picked = spaces.find { it.id == only }
+        if (spaces.size > 1) SpacePicker(spaces, picked?.id) { only = it }
         HorizontalDivider()
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -163,12 +174,20 @@ internal fun AllWorkScreen(repository: CoreRepository, stage: Stage.Ready, searc
             LazyColumn(Modifier.fillMaxSize().testTag("work-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 when {
                     shown == null -> skeleton(texts)
-                    shown.sections.isNotEmpty() -> sections(shown.sections, byDate == true, {
-                        scope.launch {
-                            repository.core().toggleWorkSpace(it)
-                            toggled++
+                    shown.sections.isNotEmpty() -> {
+                        fun change(how: suspend (CacCore) -> Unit) {
+                            scope.launch {
+                                how(repository.core())
+                                toggled++
+                            }
                         }
-                    }) { navigator.open(Route.Task(it)) }
+                        sections(
+                            picked?.let { listOf(it.copy(open = true, folded = false, foldable = false)) } ?: shown.sections,
+                            byDate == true,
+                            fold = { id -> change { it.foldWorkSpace(id) } },
+                            more = { id -> change { it.toggleWorkSpace(id) } },
+                        ) { navigator.open(Route.Task(it)) }
+                    }
                     filter.narrows() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"], texts["work:board.filter.clear"], ::clear)
                     state.error != null -> message(texts[shown.emptyReason], texts["nav:updater.retry"]) { scope.launch { repository.core().openWorkspace() } }
                     stage.orgs.currentOrgId == null -> message(texts["common:misc.noOrgsYet"])
@@ -223,12 +242,31 @@ private fun FiltersOn(count: Int, onClear: () -> Unit) {
     }
 }
 
-private fun LazyListScope.sections(sections: List<WorkSection>, byDate: Boolean, toggle: (String) -> Unit, onOpen: (String) -> Unit) {
+/** One tap to a space, without scrolling past the ones before it. */
+@Composable
+private fun SpacePicker(spaces: List<WorkSection>, picked: String?, pick: (String?) -> Unit) {
+    val texts = LocalTexts.current
+    LazyRow(Modifier.fillMaxWidth().testTag("work-spaces"), contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "all") { FilterChip(picked == null, { pick(null) }, { Text(texts["work:myWork.lens.all"]) }) }
+        items(spaces, key = { it.id }) { space ->
+            FilterChip(picked == space.id, { pick(if (picked == space.id) null else space.id) }, { Text("${space.name} · ${space.count}") })
+        }
+    }
+}
+
+private fun LazyListScope.sections(sections: List<WorkSection>, byDate: Boolean, fold: (String) -> Unit, more: (String) -> Unit, onOpen: (String) -> Unit) {
     for (section in sections) {
-        item(key = "section-${section.id}") { Header(section) { toggle(section.id) } }
-        if (section.open) {
-            itemsIndexed(section.rows, key = { _, line -> line.row.id }) { index, line ->
-                TaskRow(line, byDate, first = index == 0, last = index == section.rows.lastIndex) { onOpen(line.row.id) }
+        item(key = "section-${section.id}") { Header(section) { fold(section.id) } }
+        if (section.folded) continue
+        val rows = if (section.open) section.rows else section.first
+        itemsIndexed(rows, key = { _, line -> line.row.id }) { index, line ->
+            TaskRow(line, byDate, first = index == 0, last = index == rows.lastIndex) { onOpen(line.row.id) }
+        }
+        if (section.foldable && section.hidden > 0) {
+            item(key = "more-${section.id}") {
+                val texts = LocalTexts.current
+                val label = if (section.open) texts["common:deploy.showLess"] else texts["common:deploy.showMore"].replace("{{count}}", "${section.hidden}")
+                TextButton({ more(section.id) }, Modifier.heightIn(min = 48.dp)) { Text(label) }
             }
         }
     }
@@ -241,13 +279,13 @@ private fun Header(section: WorkSection, toggle: () -> Unit) {
     val fold = if (!section.foldable) Modifier else Modifier
         .clip(ControlShape)
         .clickable(role = Role.Button, onClick = toggle)
-        .semantics { stateDescription = texts.resource(if (section.open) R.string.section_open else R.string.section_folded) }
+        .semantics { stateDescription = texts.resource(if (section.folded) R.string.section_folded else R.string.section_open) }
     Row(
         Modifier.fillMaxWidth().then(fold).heightIn(min = if (section.foldable) 48.dp else 36.dp).padding(vertical = 6.dp),
         Arrangement.spacedBy(8.dp),
         Alignment.CenterVertically,
     ) {
-        if (section.foldable) Icon(painterResource(if (section.open) R.drawable.ic_down else R.drawable.ic_right), null, Modifier.size(16.dp), quiet)
+        if (section.foldable) Icon(painterResource(if (section.folded) R.drawable.ic_right else R.drawable.ic_down), null, Modifier.size(16.dp), quiet)
         Text(
             "${section.name.uppercase()} · ${section.count}",
             style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.025.em),

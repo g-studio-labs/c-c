@@ -23,6 +23,7 @@ const WORK_LAYOUT_KEY: &str = "work-layout";
 /// La clave bajo la que se guarda si «Mi trabajo» se agrupa por fecha.
 const WORK_BY_DATE_KEY: &str = "work-by-date";
 const WORK_OPEN_SPACE_KEY: &str = "work-open-space";
+const WORK_FOLDED_SPACES_KEY: &str = "work-folded-spaces";
 
 /// La clave bajo la que se guarda si el panel va fijo o plegado.
 const PANEL_KEY: &str = "panel-pinned";
@@ -196,12 +197,31 @@ impl Core {
         self.inner.storage.set(WORK_BY_DATE_KEY, &raw).map_err(ApiError::Storage)
     }
 
-    /// The space left unfolded in «All my work» of that organization.
-    pub fn work_open_space(&self, org_id: &str) -> Option<String> {
-        self.work_open_spaces().remove(org_id)
+    /// What was left folded, and showing everything, in «All my work» of that organization.
+    pub fn work_folds(&self, org_id: &str) -> crate::mywork::WorkFolds {
+        crate::mywork::WorkFolds {
+            open: self.work_open_spaces().remove(org_id),
+            folded: self.work_folded_spaces().remove(org_id).unwrap_or_default(),
+        }
     }
 
-    /// Unfolds that space, folding whichever was; tapping the unfolded one folds it.
+    /// Folds that space down to its name, or unfolds it.
+    pub fn fold_work_space(&self, org_id: &str, space_id: &str) -> Result<(), ApiError> {
+        let mut folded = self.work_folded_spaces();
+        let spaces = folded.entry(org_id.to_string()).or_default();
+        if !spaces.remove(space_id) {
+            spaces.insert(space_id.to_string());
+        }
+        let raw = serde_json::to_string(&folded).map_err(|error| ApiError::Storage(error.to_string()))?;
+        self.inner.storage.set(WORK_FOLDED_SPACES_KEY, &raw).map_err(ApiError::Storage)
+    }
+
+    fn work_folded_spaces(&self) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        self.inner.storage.get(WORK_FOLDED_SPACES_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    }
+
+    /// Shows every task of that space, and only its first ones in whichever was;
+    /// asked again, its first ones.
     pub fn toggle_work_space(&self, org_id: &str, space_id: &str) -> Result<(), ApiError> {
         let mut open = self.work_open_spaces();
         if open.get(org_id).is_some_and(|now| now == space_id) {

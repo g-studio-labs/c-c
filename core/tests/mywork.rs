@@ -887,23 +887,30 @@ async fn how_my_work_is_grouped_is_remembered() {
     assert!(again.work_by_date());
 }
 
-/// Breaks it catches: forgetting which space was left unfolded on the next
-/// start, not folding it on a second tap, or one organization taking
-/// another's.
+/// Breaks it catches: forgetting which spaces were left folded or showing
+/// everything on the next start, not undoing it on a second tap, one space
+/// unfolding another, or one organization taking another's.
 #[tokio::test]
-async fn the_unfolded_space_is_remembered_by_organization() {
+async fn what_was_folded_is_remembered_by_organization() {
     let rig = rig(Vec::new()).await;
-    assert_eq!(rig.core.work_open_space("o1"), None);
+    let folds = |core: &Core, org: &str| {
+        let folds = core.work_folds(org);
+        (folds.open, folds.folded.into_iter().collect::<Vec<_>>())
+    };
+    assert_eq!(folds(&rig.core, "o1"), (None, vec![]));
     rig.core.toggle_work_space("o1", "a").unwrap();
     rig.core.toggle_work_space("o2", "z").unwrap();
+    rig.core.fold_work_space("o1", "b").unwrap();
+    rig.core.fold_work_space("o1", "c").unwrap();
     let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
-    assert_eq!(again.work_open_space("o1").as_deref(), Some("a"));
+    assert_eq!(folds(&again, "o1"), (Some("a".into()), vec!["b".into(), "c".into()]));
 
+    again.fold_work_space("o1", "b").unwrap();
     again.toggle_work_space("o1", "b").unwrap();
-    assert_eq!(again.work_open_space("o1").as_deref(), Some("b"));
+    assert_eq!(folds(&again, "o1"), (Some("b".into()), vec!["c".into()]));
     again.toggle_work_space("o1", "b").unwrap();
-    assert_eq!(again.work_open_space("o1"), None);
-    assert_eq!(again.work_open_space("o2").as_deref(), Some("z"));
+    assert_eq!(folds(&again, "o1").0, None);
+    assert_eq!(folds(&again, "o2"), (Some("z".into()), vec![]));
 }
 
 /// Breaks it catches: «clear filters» leaving the lens, the scope or the

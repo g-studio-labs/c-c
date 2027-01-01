@@ -1,7 +1,7 @@
 //! «All my work» on a phone: folded by space, subtasks inside their task
 //! (command-and-control-794).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use chrono::{NaiveDate, Utc};
 
@@ -28,10 +28,29 @@ pub struct WorkSection {
     pub name: String,
     /// Tasks in it, subtasks included.
     pub count: i64,
+    /// All of it is in view. If not, and not `folded`, only `first` is.
     pub open: bool,
+    /// Only its name is in view.
+    pub folded: bool,
     /// Whether a tap folds or unfolds it.
     pub foldable: bool,
     pub rows: Vec<OutlineRow>,
+    /// Its first tasks, without their subtasks.
+    pub first: Vec<OutlineRow>,
+    /// Tasks left out of `first`: what «see more» counts.
+    pub hidden: i64,
+}
+
+/// Tasks of each space in view before asking for more, so that one with many
+/// does not push the others out of reach.
+const FIRST_TASKS: usize = 3;
+
+/// What a person left folded or unfolded, by space.
+#[derive(Debug, Clone, Default)]
+pub struct WorkFolds {
+    /// The one showing all its tasks.
+    pub open: Option<String>,
+    pub folded: BTreeSet<String>,
 }
 
 fn progress(task: &OpenTask, locale: Locale) -> Option<String> {
@@ -75,13 +94,13 @@ fn outline(group: WorkGroup, tasks: &HashMap<&str, &OpenTask>, parents: &HashMap
     rows
 }
 
-/// Grouped by space in the tree's order. Everything is folded but `open`; while
-/// filtering, or with a single space, there is nothing to fold: a match hidden
+/// Grouped by space in the tree's order, each with its first tasks. While
+/// filtering, or with a single space, nothing is left out: a match hidden
 /// inside a folded space would read as none.
 pub fn work_outline(
     tasks: &[OpenTask],
     space_order: &[String],
-    open: Option<&str>,
+    folds: &WorkFolds,
     filtering: bool,
     locale: Locale,
     today: NaiveDate,
@@ -96,13 +115,21 @@ pub fn work_outline(
     let foldable = !filtering && groups.len() > 1;
     groups
         .into_iter()
-        .map(|group| WorkSection {
-            id: group.space_id.clone(),
-            name: group.name.clone(),
-            count: group.rows.len() as i64,
-            open: !foldable || open == Some(group.space_id.as_str()),
-            foldable,
-            rows: outline(group, &by_id, &parents, locale),
+        .map(|group| {
+            let (id, name, count) = (group.space_id.clone(), group.name.clone(), group.rows.len() as i64);
+            let rows = outline(group, &by_id, &parents, locale);
+            let first: Vec<OutlineRow> = rows.iter().filter(|line| !line.nested).take(FIRST_TASKS).cloned().collect();
+            WorkSection {
+                open: !foldable || folds.open.as_ref() == Some(&id),
+                folded: foldable && folds.folded.contains(&id),
+                foldable,
+                hidden: count - first.len() as i64,
+                id,
+                name,
+                count,
+                rows,
+                first,
+            }
         })
         .collect()
 }
@@ -117,7 +144,10 @@ pub fn agenda_outline(tasks: &[OpenTask], locale: Locale, today: NaiveDate) -> V
             name: group.name,
             count: group.rows.len() as i64,
             open: true,
+            folded: false,
             foldable: false,
+            first: Vec::new(),
+            hidden: 0,
             rows: group
                 .rows
                 .into_iter()
@@ -138,8 +168,8 @@ impl MyWork {
         let orgs = self.core.orgs().state();
         let today = today_in(orgs.current_zone(), Utc::now(), &chrono::Local);
         let order: Vec<String> = self.core.tree().state().spaces.into_iter().map(|space| space.id).collect();
-        let open = orgs.current_org_id.as_deref().and_then(|org| self.core.work_open_space(org));
-        work_outline(&tasks, &order, open.as_deref(), filter.is_filtering(), locale, today)
+        let folds = orgs.current_org_id.as_deref().map(|org| self.core.work_folds(org)).unwrap_or_default();
+        work_outline(&tasks, &order, &folds, filter.is_filtering(), locale, today)
     }
 }
 
@@ -183,7 +213,7 @@ mod tests {
             sub(4, "a", "orphan", 9, "Gone"),
             sub(5, "a", "same number, other title", 1, "Renamed"),
         ];
-        let sections = work_outline(&tasks, &[], None, false, Locale::Es, day());
+        let sections = work_outline(&tasks, &[], &WorkFolds::default(), false, Locale::Es, day());
         assert_eq!(
             lines(&sections[0]),
             [
@@ -203,36 +233,52 @@ mod tests {
     #[test]
     fn an_unclear_parent_is_no_parent_and_nothing_is_lost() {
         let other_space = [task(1, "b", "Parent", serde_json::json!({})), sub(2, "a", "child", 1, "Parent")];
-        let sections = work_outline(&other_space, &[], None, true, Locale::Es, day());
+        let sections = work_outline(&other_space, &[], &WorkFolds::default(), true, Locale::Es, day());
         assert_eq!(sections.iter().flat_map(|s| &s.rows).filter(|line| !line.nested).count(), 2);
         assert_eq!(lines(&sections[1]), [("child", false, None, Some("› #1 Parent"))]);
 
         let mut twin = task(1, "a", "Parent", serde_json::json!({}));
         twin.id = "twin".into();
         let twins = [task(1, "a", "Parent", serde_json::json!({})), twin, sub(2, "a", "child", 1, "Parent")];
-        assert!(work_outline(&twins, &[], None, false, Locale::Es, day())[0].rows.iter().all(|line| !line.nested));
+        assert!(work_outline(&twins, &[], &WorkFolds::default(), false, Locale::Es, day())[0].rows.iter().all(|line| !line.nested));
 
         let deep = [task(1, "a", "Top", serde_json::json!({})), sub(2, "a", "mid", 1, "Top"), sub(3, "a", "leaf", 2, "mid")];
         assert_eq!(
-            lines(&work_outline(&deep, &[], None, false, Locale::Es, day())[0]),
+            lines(&work_outline(&deep, &[], &WorkFolds::default(), false, Locale::Es, day())[0]),
             [("Top", false, None, None), ("mid", true, None, None), ("leaf", false, None, Some("› #2 mid"))]
         );
     }
 
-    /// Breaks it catches: everything unfolded, a search hiding its matches in a
-    /// folded space, or a lone space that needs a tap.
+    /// Breaks it catches: a space with many tasks showing them all unasked, a
+    /// folded one still showing some, a search hiding its matches, or a lone
+    /// space that needs a tap.
     #[test]
-    fn spaces_are_folded_but_the_one_left_open() {
+    fn each_space_shows_its_first_tasks_until_asked() {
         let tasks = [task(1, "a", "x", serde_json::json!({})), task(1, "b", "y", serde_json::json!({}))];
         let order = ["b".to_string(), "a".to_string()];
-        let open = |open, filtering| {
-            work_outline(&tasks, &order, open, filtering, Locale::Es, day()).into_iter().map(|s| (s.id, s.open, s.foldable)).collect::<Vec<_>>()
+        let states = |open: Option<&str>, folded: &[&str], filtering| {
+            let folds = WorkFolds { open: open.map(String::from), folded: folded.iter().map(|id| id.to_string()).collect() };
+            work_outline(&tasks, &order, &folds, filtering, Locale::Es, day()).into_iter().map(|s| (s.id, s.open, s.folded, s.foldable)).collect::<Vec<_>>()
         };
-        assert_eq!(open(None, false), [("b".to_string(), false, true), ("a".to_string(), false, true)]);
-        assert_eq!(open(Some("a"), false), [("b".to_string(), false, true), ("a".to_string(), true, true)]);
-        assert_eq!(open(None, true), [("b".to_string(), true, false), ("a".to_string(), true, false)]);
-        let lone = work_outline(&tasks[..1], &[], None, false, Locale::Es, day());
-        assert!(lone[0].open && !lone[0].foldable);
+        let (a, b) = ("a".to_string(), "b".to_string());
+        assert_eq!(states(None, &[], false), [(b.clone(), false, false, true), (a.clone(), false, false, true)]);
+        assert_eq!(states(Some("a"), &["b"], false), [(b.clone(), false, true, true), (a.clone(), true, false, true)]);
+        assert_eq!(states(None, &["a", "b"], true), [(b, true, false, false), (a, true, false, false)]);
+        let folds = WorkFolds { open: None, folded: ["a".to_string()].into() };
+        let lone = work_outline(&tasks[..1], &[], &folds, false, Locale::Es, day());
+        assert!(lone[0].open && !lone[0].foldable && !lone[0].folded);
+    }
+
+    /// Breaks it catches: more or fewer than three, a subtask taking the place of
+    /// a task, or «see more» not counting what is out of view.
+    #[test]
+    fn the_first_tasks_are_three_and_the_rest_is_counted() {
+        let plain = |seq| task(seq, "a", &format!("t{seq}"), serde_json::json!({}));
+        let tasks = [plain(1), sub(2, "a", "child", 1, "t1"), plain(3), plain(4), plain(5), task(1, "b", "only", serde_json::json!({}))];
+        let sections = work_outline(&tasks, &[], &WorkFolds::default(), false, Locale::Es, day());
+        let first = |at: usize| sections[at].first.iter().map(|line| line.row.title.as_str()).collect::<Vec<_>>();
+        assert_eq!((first(0), sections[0].hidden, sections[0].rows.len()), (vec!["t1", "t3", "t4"], 2, 5));
+        assert_eq!((first(1), sections[1].hidden), (vec!["only"], 0));
     }
 
     /// Breaks it catches: by date, a subtask moved away from its own day, or a
