@@ -356,13 +356,20 @@ impl Comms {
     /// Trae la última línea de cada canal y qué canales se siguen: al entrar
     /// y al volver de una caída. Lo que falle se queda como estuviera.
     pub async fn load(&self) {
+        let asked = self.core.asked();
         let following = {
             let core = self.core.clone();
             tokio::spawn(async move { core.get_list::<String>("/api/v1/chat/following").await })
         };
         self.load_latest().await;
         if let Ok(Ok(following)) = following.await {
-            self.data().following = Some(following.into_iter().collect());
+            {
+                let mut data = self.data();
+                if !self.core.is_theirs(asked) {
+                    return;
+                }
+                data.following = Some(following.into_iter().collect());
+            }
             self.publish();
         }
         self.learn_groups().await;
@@ -372,11 +379,17 @@ impl Comms {
     /// la lista sale sin adelantos, que es como era antes de tenerlos. Con
     /// ellas, los avisos saben qué mensaje era nuevo (`Notices`).
     async fn load_latest(&self) {
-        let asked_at = Instant::now();
+        let (asked_at, asked) = (Instant::now(), self.core.asked());
         let Ok(latest) = self.core.get_list::<ChatLatest>("/api/v1/chat/latest").await else { return };
-        self.data().latest = Some(latest.clone());
+        {
+            let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return;
+            }
+            data.latest = Some(latest.clone());
+        }
         self.publish();
-        self.core.notices().channels_loaded(&latest, asked_at);
+        self.core.notices().channels_loaded(&latest, asked_at, asked);
     }
 
     /// Sigue o silencia un canal (`setFollowing` en `chat.store.ts`).
@@ -387,6 +400,7 @@ impl Comms {
     /// el acto; si el servidor dice que no, vuelve a como estaba y se dice
     /// por qué. Después se vuelve a pedir la lista, que es la que manda.
     pub async fn set_following(&self, space_id: &str, on: bool) -> Result<(), ApiError> {
+        let asked = self.core.asked();
         let (before, edit) = {
             let mut data = self.data();
             data.follow_edits += 1;
@@ -405,13 +419,19 @@ impl Comms {
         let answer = if on { self.core.call_ok("POST", &path, Some(serde_json::json!({}))).await } else { self.core.call_ok("DELETE", &path, None).await };
         // Con otro cambio hecho entre tanto, ni deshacer éste ni la lista que
         // se pidió antes de él: el otro cambio ya vuelve a pedirla.
-        if answer.is_err() && self.data().follow_edits == edit {
-            self.data().following = before;
-            self.publish();
+        {
+            let mut data = self.data();
+            if !self.core.is_theirs(asked) {
+                return answer;
+            }
+            if answer.is_err() && data.follow_edits == edit {
+                data.following = before;
+            }
         }
+        self.publish();
         if let Ok(following) = self.core.get_list::<String>("/api/v1/chat/following").await {
             let mut data = self.data();
-            if data.follow_edits == edit {
+            if data.follow_edits == edit && self.core.is_theirs(asked) {
                 data.following = Some(following.into_iter().collect());
                 drop(data);
                 self.publish();
@@ -437,11 +457,16 @@ impl Comms {
         if let (Some(org_id), _) = self.channel_place(space_id) {
             return Some(org_id);
         }
+        let asked = self.core.asked();
         let known: Vec<String> = self.data().spaces.keys().cloned().collect();
         let orgs = self.core.orgs().state().orgs;
         for org in orgs.iter().filter(|org| !known.contains(&org.id)) {
             let path = format!("/api/v1/task-spaces/?orgId={}", org.id);
-            let Ok(spaces) = self.core.get::<Vec<SpaceTree>>(&path).await else { continue };
+            let answer = self.core.get::<Vec<SpaceTree>>(&path).await;
+            if !self.core.is_theirs(asked) {
+                return None;
+            }
+            let Ok(spaces) = answer else { continue };
             let found = spaces.iter().any(|space| space.id == space_id);
             self.spaces_loaded(&org.id, &spaces);
             if found {
@@ -612,9 +637,14 @@ impl Comms {
     pub async fn load_people(&self) -> bool {
         let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
         let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
+        let asked = self.core.asked();
         let Ok(people) = self.core.get_list::<Person>(&path).await else { return false };
-        self.data().people.insert(org_id, people);
-        true
+        let mut data = self.data();
+        let theirs = self.core.is_theirs(asked);
+        if theirs {
+            data.people.insert(org_id, people);
+        }
+        theirs
     }
 
     /// Si ya se trajo la gente de la organización que se mira.
@@ -666,11 +696,14 @@ impl Comms {
             return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
         };
         let body = serde_json::json!({ "orgId": org_id, "userId": user_id });
+        let asked = self.core.asked();
         let opened: Opened = self.core.call("POST", "/api/v1/dm/open", Some(body)).await?;
         // La lista antes de elegirla: una conversación recién nacida no
         // está en ella, y sin fila no hay qué marcar.
         self.core.counters().reload_directs().await;
-        self.remember(&org_id, Conversation::Direct { conversation_id: opened.id.clone() });
+        let here = Conversation::Direct { conversation_id: opened.id.clone() };
+        self.core.counters().vouch(&here, asked)?;
+        self.remember(&org_id, here);
         Ok(opened.id)
     }
 }
