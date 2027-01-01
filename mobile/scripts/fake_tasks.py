@@ -36,8 +36,11 @@ def full(written):
 PEOPLE = [
     {"id": "u1", "username": "ana", "name": "Ana Ruiz"},
     {"id": "u4", "username": "lucia", "name": "Lucía Ortega"},
-    {"id": "u5", "username": "marco", "name": "Marco Díaz"},
-    {"id": "u6", "username": "jorge"},
+    # The same ids as in `fake_comms.py`, which makes groups with whoever is picked here.
+    {"id": "7d1f4c2a-1111-4222-8333-000000000004", "username": "luis", "name": "Luis Ortega"},
+    {"id": "u5", "username": "bea", "name": "Bea Santos"},
+    {"id": "u6", "username": "marco", "name": "Marco Díaz"},
+    {"id": "u10", "username": "jorge"},
 ]
 TAGS = [
     {"id": "g1", "orgId": "o1", "name": "mobile", "color": "#8B5CF6"},
@@ -217,7 +220,7 @@ def control(body, push):
             STATE[key] = body[key]
     if body.get("comment") in STATE["changed"]:
         STATE["minted"] += 1
-        STATE["changed"][body["comment"]]["comments"].append(comment(f"live{STATE['minted']}", "u5", "I just saw this from another phone.", 0))
+        STATE["changed"][body["comment"]]["comments"].append(comment(f"live{STATE['minted']}", "u6", "I just saw this from another phone.", 0))
         push("task:update", body["comment"])
     if body.get("delete"):
         STATE["deleted"].add(body["delete"])

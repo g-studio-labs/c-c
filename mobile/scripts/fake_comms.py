@@ -11,7 +11,7 @@ Ana came in, which answer 404.
 `POST /control` also takes: `outOfGroup` ("g1"): Ana is taken out now; `say` ({"space": "s1"} or {"dm": "c1"}, a group too, plus
 `body`): someone else writes now; `failSends`: that many writes answer 500;
 `loseSends`: that many writes are kept but the answer never arrives;
-`holdSends`: seconds a write takes.
+`holdSends`: seconds a write takes, those of `failSends` too.
 """
 
 import json
@@ -21,17 +21,15 @@ import time
 import zlib
 from datetime import datetime, timedelta, timezone
 
+from fake_tasks import PEOPLE
+
 PAGE = 50
 ME = {"ana": "u1", "bob": "u3"}
 # The core only reads a mention of a real id: 36 characters.
 LUIS = "7d1f4c2a-1111-4222-8333-000000000004"
-NAMES = {"u1": "Ana Ruiz", LUIS: "Luis Ortega", "u5": "Bea Santos", "u6": "Marco Díaz"}
-TEAM = [
-    {"id": "u1", "username": "ana", "name": "Ana Ruiz"},
-    {"id": LUIS, "username": "luis", "name": "Luis Ortega", "online": True},
-    {"id": "u5", "username": "bea", "name": "Bea Santos"},
-    {"id": "u6", "username": "marco", "name": "Marco Díaz"},
-]
+NAMES = {person["id"]: person.get("name") or person["username"] for person in PEOPLE}
+# Everybody the search offers, so that any of them can be in a group.
+TEAM = [{"name": "", **person, "online": person["id"] == LUIS} for person in PEOPLE]
 GENERAL = {"id": "s0", "orgId": "o1", "name": "General", "color": "", "kind": "general", "folders": [], "lists": [], "people": []}
 
 
@@ -213,15 +211,14 @@ class Comms:
         elif path == "/api/v1/dm/":
             handler.ok(self.directs(user, "groups" in query))
         elif found := re.fullmatch(r"/api/v1/dm/([\w-]+)/members", path):
-            if found[1] == NOBODY or not self.in_group(found[1], ME.get(user)):
+            if found[1].startswith("c") and user == "ana":
+                handler.refuse(400, "not-a-group", "A conversation of two")
+            elif found[1] == NOBODY or not self.in_group(found[1], ME.get(user)):
                 handler.refuse(404, "not-found", "No such conversation")
             else:
                 handler.ok(self.group_info(found[1]))
         elif path == "/api/v1/task-spaces/s1/chat/agents" and user == "ana":
             handler.ok([{"id": "g1", "name": "release-bot", "ownerId": LUIS, "ownerName": "Luis Ortega"}])
-        elif path == "/api/v1/users/search":
-            people = TEAM if user == "ana" else []
-            handler.ok([{"id": p["id"], "username": p["username"], "name": p["name"], "lastSeenAt": ago(1 if p.get("online") else 300)} for p in people])
         elif found := re.fullmatch(r"/api/v1/(?:task-spaces/(\w+)/chat|dm/(\w+)/messages)", path):
             where = found[1] or found[2]
             if where.startswith("g") and not self.in_group(where, ME.get(user)):
@@ -267,11 +264,11 @@ class Comms:
         if found := re.fullmatch(r"/api/v1/task-spaces/(\w+)/chat/follow", path):
             self.following = [s for s in self.following if s != found[1]] + ([found[1]] if method == "POST" else [])
             return handler.ok({})
+        if self.hold_sends:
+            time.sleep(self.hold_sends)
         if self.fail_sends:
             self.fail_sends -= 1
             return handler.refuse(500, "internal", "The fake is failing this write")
-        if self.hold_sends:
-            time.sleep(self.hold_sends)
         if self.write_group(handler, method, path, user, body, state["push"]):
             return
         if (target := re.match(r"/api/v1/dm/(g\w+)/", path)) and not self.in_group(target[1], ME[user]):
