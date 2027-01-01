@@ -159,10 +159,10 @@ internal fun NewGroupSheet(repository: CoreRepository, onDismiss: () -> Unit, on
         Column(Modifier.fillMaxHeight(0.9f)) {
             LazyColumn(Modifier.weight(1f).testTag("new-group")) {
                 item(key = "title") { SheetTitle(texts["chat:groupNew"]) }
-                item(key = "name") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(name, { name = it }, Modifier.testTag("group-name"), placeholder = texts["chat:groupName"]) } }
+                item(key = "name") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(name, { name = it; problem = null }, Modifier.testTag("group-name"), placeholder = texts["chat:groupName"]) } }
                 item(key = "search") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(query, { query = it }, Modifier.testTag("people-search"), placeholder = texts["nav:comms.filter"], icon = R.drawable.ic_search) } }
                 item(key = "chosen") { Chosen(picked) }
-                choices(people, picked, !creating) { person, on -> picked = if (on) picked + (person.id to person.shown()) else picked - person.id }
+                choices(people, picked, !creating) { person, on -> problem = null; picked = if (on) picked + (person.id to person.shown()) else picked - person.id }
                 when {
                     !loaded -> skeleton(texts)
                     people.isNotEmpty() -> Unit
