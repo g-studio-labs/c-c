@@ -13,6 +13,7 @@ What the control endpoint adds here:
 Ids are uuids, as the real ones; `t12` above is short for `fake_id(12)`.
     curl -X POST localhost:8787/control -d '{"tasks": "failing"}' # 500 on the detail; "ok" undoes it
     curl -X POST localhost:8787/control -d '{"writes": "failing"}' # 500 on every change
+    curl -X POST localhost:8787/control -d '{"people": "failing"}' # 500 on who is in the organization; "empty": nobody else
 """
 
 import json
@@ -22,7 +23,7 @@ import time
 import zlib
 from datetime import datetime, timedelta, timezone
 
-STATE = {"tasks": "ok", "writes": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
+STATE = {"tasks": "ok", "writes": "ok", "people": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
 
 def fake_id(seq):
     return f"00000000-0000-4000-8000-{int(seq):012d}"
@@ -205,7 +206,7 @@ def create(handler):
 
 def control(body, push):
     if body.get("reset"):
-        STATE.update(tasks="ok", writes="ok", minted=0)
+        STATE.update(tasks="ok", writes="ok", people="ok", minted=0)
         for kept in ("changed", "deleted", "files"):
             STATE[kept].clear()
     body = {key: full(value) if key in ("comment", "delete", "rewrite", "retitle") else value for key, value in body.items()}
@@ -215,7 +216,7 @@ def control(body, push):
     if body.get("rewrite") in STATE["changed"]:
         STATE["changed"][body["rewrite"]]["task"]["description"] = "Someone else rewrote this while you were writing."
         push("task:update", body["rewrite"])
-    for key in ("tasks", "writes"):
+    for key in ("tasks", "writes", "people"):
         if key in body:
             STATE[key] = body[key]
     if body.get("comment") in STATE["changed"]:
@@ -241,7 +242,10 @@ def serve(handler, method, url, user, rows):
     """True if the request was one of these."""
     path = url.path
     if method == "GET" and path == "/api/v1/users/search":
-        handler.ok(PEOPLE)
+        if STATE["people"] == "failing":
+            handler.refuse(500, "internal", "The fake is failing")
+        else:
+            handler.ok([] if STATE["people"] == "empty" else PEOPLE)
         return True
     if method == "GET" and path == "/api/v1/task-tags/":
         handler.ok(TAGS)
