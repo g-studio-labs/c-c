@@ -180,10 +180,12 @@ impl Inbox {
     /// haberla leído.
     pub async fn peek(&self, conversation: &Conversation) -> Result<Vec<ThreadMessage>, ApiError> {
         let path = peek_path(conversation);
+        let asked = self.core.asked();
         let mut messages: Vec<ThreadMessage> = match conversation {
             Conversation::Channel { .. } => self.core.get_list::<ChatMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect(),
             Conversation::Direct { .. } => self.core.get_list::<DmMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect(),
         };
+        self.core.counters().vouch(conversation, asked)?;
         messages.sort_by(|left, right| match (instant(&left.created_at), instant(&right.created_at)) {
             (Some(left), Some(right)) => left.cmp(&right),
             _ => left.created_at.cmp(&right.created_at),
@@ -194,9 +196,10 @@ impl Inbox {
     /// La vista rápida: los últimos mensajes, y la conversación leída, que
     /// es lo que son una vez a la vista. Si no se pudo leer, no se marca.
     pub async fn quick_view(&self, conversation: &Conversation) -> Result<Vec<ThreadMessage>, ApiError> {
+        let asked = self.core.asked();
         let messages = self.peek(conversation).await?;
         if self.core.call_ok("POST", &read_path(conversation), Some(serde_json::json!({}))).await.is_ok() {
-            self.core.counters().conversation_read(conversation);
+            self.core.counters().conversation_read(conversation, asked);
         }
         Ok(messages)
     }

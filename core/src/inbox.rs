@@ -575,7 +575,7 @@ impl Inbox {
         self.data().wanted = true;
         let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
         let path = format!("/api/v1/notifications/?orgId={org_id}&limit={PAGE}");
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let answer = self.core.get::<InboxFeed>(&path).await;
         // La respuesta de una organización que ya no es la que se mira no se
         // pone.
@@ -583,12 +583,13 @@ impl Inbox {
             return;
         }
         match answer {
-            Ok(mut feed) => {
-                for conversation_id in self.core.counters().let_go_since(asked) {
+            // With the lock held: what is let go of then leaves the tray after.
+            Ok(mut feed) => self.change(|state| {
+                for conversation_id in self.core.counters().left_since(asked) {
                     without_group(&mut feed, &conversation_id);
                 }
-                self.change(|state| *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed });
-            }
+                *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed };
+            }),
             Err(_) => self.change(|state| {
                 if state.org_id.as_deref() != Some(org_id.as_str()) {
                     *state = InboxState { org_id: Some(org_id), ..InboxState::default() };

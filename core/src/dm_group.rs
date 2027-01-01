@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::asked::Asked;
 use crate::comms::{people_matching, Comms, Conversation};
 use crate::comms_wire::{DmReadEvent, DmSummary, Person};
 use crate::error::ApiError;
@@ -271,10 +272,10 @@ impl Comms {
         self.core.counters().groups().iter().any(|group| group.conversation_id == conversation_id)
     }
 
-    /// The same as [`Self::let_go_of_group`], unless it is not a group of
-    /// whoever looks: `false` then.
-    pub(crate) fn close_group(&self, conversation_id: &str) -> bool {
-        let theirs = self.is_group(conversation_id);
+    /// A group that answered «not found» to what was asked at `asked`. `false`
+    /// if it is not one of whoever looks, or it spoke of another stay.
+    pub(crate) fn close_group(&self, conversation_id: &str, asked: Asked) -> bool {
+        let theirs = self.is_group(conversation_id) && self.core.counters().same_stay(conversation_id, asked);
         if theirs {
             self.let_go_of_group(conversation_id);
         }
@@ -308,6 +309,15 @@ impl Comms {
         self.core.inbox().let_go_of_group(conversation_id);
     }
 
+    /// Added again with the phrase on screen: the group is in front again. Not
+    /// if they left from here, which was choosing not to have it there.
+    pub(crate) fn back_in_closed_group(&self) {
+        let closed = self.data().groups.closed.clone().filter(|closed| !closed.left);
+        if let Some(closed) = closed.filter(|closed| self.is_group(&closed.conversation_id)) {
+            self.remember(&closed.org_id, Conversation::Direct { conversation_id: closed.conversation_id });
+        }
+    }
+
     /// A list without a group one was in: either one was taken out, and it is
     /// closed, or the list was asked for before the group existed, and its row
     /// stays.
@@ -336,9 +346,9 @@ impl Comms {
         self.is_group(conversation_id)
     }
 
-    /// Keeps who is in a group, as answered to what was asked at `asked`
-    /// (`Counters::closures`). `false` if one is not in it since.
-    fn group_arrived(&self, group: GroupInfo, asked: u64) -> bool {
+    /// Keeps who is in a group, as answered to what was asked at `asked`.
+    /// `false` if one left it since.
+    fn group_arrived(&self, group: GroupInfo, asked: Asked) -> bool {
         {
             let mut data = self.data();
             // With the lock held: what lets go of it then comes after.
@@ -352,22 +362,23 @@ impl Comms {
     }
 
     /// On the routes of a group, and only there, «not found» is the group.
-    fn group_refused(&self, conversation_id: &str, error: ApiError, asked: u64) -> ApiError {
+    fn group_refused(&self, conversation_id: &str, error: ApiError, asked: Asked) -> ApiError {
         if !is_not_there(&error) {
             return about_a_group(error);
         }
-        if self.core.counters().holds(conversation_id, asked) {
+        if self.core.counters().same_stay(conversation_id, asked) {
             self.let_go_of_group(conversation_id);
         }
-        not_in_group()
+        // Back in since: it is not true of now.
+        if self.is_group(conversation_id) { error } else { not_in_group() }
     }
 
     /// What changed a group answers with it. The list has its name and how many
     /// they are, and the thread the line that says so.
-    async fn group_changed(&self, conversation_id: &str, answer: Result<GroupInfo, ApiError>, asked: u64) -> Result<(), ApiError> {
+    async fn group_changed(&self, conversation_id: &str, answer: Result<GroupInfo, ApiError>, asked: Asked) -> Result<(), ApiError> {
         match answer {
             Ok(group) => {
-                if !self.group_arrived(group, asked) {
+                if !self.group_arrived(group, asked) && !self.is_group(conversation_id) {
                     return Err(not_in_group());
                 }
                 self.core.counters().reload_directs().await;
@@ -393,7 +404,7 @@ impl Comms {
             return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
         };
         let body = serde_json::json!({ "orgId": org_id, "name": name, "userIds": user_ids });
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let group: GroupInfo = self.core.call("POST", "/api/v1/dm/groups", Some(body)).await.map_err(about_a_group)?;
         let id = group.conversation_id.clone();
         if !self.group_arrived(group, asked) {
@@ -401,16 +412,31 @@ impl Comms {
         }
         // The list first: without its row there is nothing to mark.
         self.core.counters().reload_directs().await;
-        self.remember(&org_id, Conversation::Direct { conversation_id: id.clone() });
+        let here = Conversation::Direct { conversation_id: id.clone() };
+        self.core.counters().vouch(&here, asked)?;
+        self.remember(&org_id, here);
         Ok(id)
     }
 
     /// Reads who is in a group, for [`Self::group_sheet`].
     pub async fn load_group(&self, conversation_id: &str) -> Result<(), ApiError> {
-        let asked = self.core.counters().closures();
-        match self.core.get::<GroupInfo>(&format!("{}/members", group_path(conversation_id))).await {
-            Ok(group) => self.group_arrived(group, asked).then_some(()).ok_or_else(not_in_group),
-            Err(error) => Err(self.group_refused(conversation_id, error, asked)),
+        loop {
+            let asked = self.core.asked();
+            let answer = self.core.get::<GroupInfo>(&format!("{}/members", group_path(conversation_id))).await;
+            let counters = self.core.counters();
+            let speaks_of_now = match &answer {
+                Ok(_) => counters.holds(conversation_id, asked),
+                Err(error) => !is_not_there(error) || counters.same_stay(conversation_id, asked),
+            };
+            // One is back in since: this is about another stay. Asked again, the
+            // stamp is of this one, so it ends.
+            if !speaks_of_now && self.is_group(conversation_id) && !counters.is_out(conversation_id) {
+                continue;
+            }
+            return match answer {
+                Ok(group) => self.group_arrived(group, asked).then_some(()).ok_or_else(not_in_group),
+                Err(error) => Err(self.group_refused(conversation_id, error, asked)),
+            };
         }
     }
 
@@ -431,7 +457,7 @@ impl Comms {
     /// Any member may.
     pub async fn rename_group(&self, conversation_id: &str, name: &str) -> Result<(), ApiError> {
         let name = group_name(name)?;
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let answer = self.core.call("PATCH", &group_path(conversation_id), Some(serde_json::json!({ "name": name }))).await;
         self.group_changed(conversation_id, answer, asked).await
     }
@@ -439,7 +465,7 @@ impl Comms {
     /// Any member may. They read nothing written before they came in.
     pub async fn add_to_group(&self, conversation_id: &str, user_ids: Vec<String>) -> Result<(), ApiError> {
         some_people(&user_ids)?;
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let answer = self.core.call("POST", &format!("{}/members", group_path(conversation_id)), Some(serde_json::json!({ "userIds": user_ids }))).await;
         self.group_changed(conversation_id, answer, asked).await
     }
@@ -451,20 +477,28 @@ impl Comms {
         if self.core.session().is_some_and(|session| session.id == user_id) {
             return self.leave_group(conversation_id).await;
         }
-        let asked = self.core.counters().closures();
+        let asked = self.core.asked();
         let answer = self.core.call("DELETE", &format!("{}/members/{user_id}", group_path(conversation_id)), None).await;
         self.group_changed(conversation_id, answer, asked).await
     }
 
     /// Ask first: [`Self::leave_group_question`].
     pub async fn leave_group(&self, conversation_id: &str) -> Result<(), ApiError> {
+        let asked = self.core.asked();
         self.data().groups.leaving.insert(conversation_id.to_string());
         let answer = self.core.call_ok("POST", &format!("{}/leave", group_path(conversation_id)), Some(serde_json::json!({}))).await;
         let result = match answer {
             // Already out is what was asked for.
             Err(error) if !is_not_there(&error) => Err(about_a_group(error)),
-            _ => {
+            _ if self.core.counters().same_stay(conversation_id, asked) => {
                 self.let_go_of_group(conversation_id);
+                Ok(())
+            }
+            _ => {
+                // Back in since: only the server knows which stay it ended.
+                if self.is_group(conversation_id) {
+                    let _ = self.load_group(conversation_id).await;
+                }
                 Ok(())
             }
         };
@@ -529,7 +563,7 @@ impl Comms {
 
 /// What was uploaded before one joined answers 404, the same as what is gone.
 pub(crate) fn file_refused(comms: &Comms, path: &str, error: ApiError) -> ApiError {
-    let group = path.strip_prefix("/api/v1/dm/").and_then(|rest| rest.split('/').next()).is_some_and(|id| comms.is_group(id) || comms.core.counters().was_let_go(id));
+    let group = path.strip_prefix("/api/v1/dm/").and_then(|rest| rest.split('/').next()).is_some_and(|id| comms.is_group(id) || comms.core.counters().is_out(id));
     if group && matches!(error, ApiError::Server { status: 404, .. }) {
         return ApiError::Server { status: 404, code: "attachment-unavailable".into(), message: "That file is not available".into() };
     }

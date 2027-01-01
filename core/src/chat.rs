@@ -38,6 +38,7 @@ use crate::comms::Conversation;
 use crate::comms_text::{instant, quote_text, was_read};
 use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary, SYSTEM_KIND};
 use crate::app_link::{AppLink, LinkOpened};
+use crate::asked::Asked;
 use crate::chat_drafts::DraftData;
 use crate::doc_links::{doc_link, DocLink};
 use crate::dm_group::{file_refused, group_event_text, is_not_there, not_in_group, GroupEvent};
@@ -556,6 +557,7 @@ impl Chat {
             first_unread: None,
         });
         self.publish();
+        let asked = self.core.asked();
         let page = self.page(&conversation, None).await;
         let (loaded, reread) = {
             let mut data = self.data();
@@ -573,7 +575,7 @@ impl Chat {
                 Err(error) => {
                     open.failed = true;
                     drop(data);
-                    if self.closed_by(&conversation, &error) {
+                    if self.closed_by(&conversation, &error, asked) {
                         return;
                     }
                     (false, false)
@@ -640,10 +642,11 @@ impl Chat {
             self.retry().await;
             return;
         }
+        let asked = self.core.asked();
         let mut fresh = match self.page(&conversation, None).await {
             Ok(fresh) => fresh,
             Err(error) => {
-                self.closed_by(&conversation, &error);
+                self.closed_by(&conversation, &error, asked);
                 return;
             }
         };
@@ -714,8 +717,8 @@ impl Chat {
 
     /// A group that answers «not found» is one whoever looks is not in: it is
     /// closed, which is not a failure.
-    fn closed_by(&self, conversation: &Conversation, error: &ApiError) -> bool {
-        matches!(conversation, Conversation::Direct { conversation_id } if is_not_there(error) && self.core.comms().close_group(conversation_id))
+    fn closed_by(&self, conversation: &Conversation, error: &ApiError, asked: Asked) -> bool {
+        matches!(conversation, Conversation::Direct { conversation_id } if is_not_there(error) && self.core.comms().close_group(conversation_id, asked))
     }
 
     /// The same for something that was being written. There «not found» can
@@ -724,7 +727,7 @@ impl Chat {
         let Conversation::Direct { conversation_id } = conversation else { return error };
         let comms = self.core.comms();
         // It may have been closed while this was on its way.
-        let out = is_not_there(&error) && (self.core.counters().was_let_go(conversation_id) || comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await);
+        let out = is_not_there(&error) && (self.core.counters().is_out(conversation_id) || comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await);
         if out { not_in_group() } else { error }
     }
 
@@ -770,8 +773,9 @@ impl Chat {
             (open.conversation.clone(), open.turn, cursor)
         };
         self.publish();
+        let asked = self.core.asked();
         let page = self.page(&conversation, Some(&cursor.1)).await;
-        if page.as_ref().is_err_and(|error| self.closed_by(&conversation, error)) {
+        if page.as_ref().is_err_and(|error| self.closed_by(&conversation, error, asked)) {
             return;
         }
         {
@@ -845,11 +849,12 @@ impl Chat {
         // Lo que se marca es lo que había al pedirlo: si llega algo con la
         // petición en camino, sigue sin marcar.
         let Some((conversation, arrivals)) = self.data().open.as_ref().filter(|open| open.turn == turn).map(|open| (open.conversation.clone(), open.arrivals)) else { return };
+        let asked = self.core.asked();
         if self.core.call_ok("POST", &read_path(&conversation), Some(serde_json::json!({}))).await.is_ok() {
             if let Some(open) = self.data().open.as_mut().filter(|open| open.turn == turn) {
                 open.marked = Some(open.marked.map_or(arrivals, |marked| marked.max(arrivals)));
             }
-            self.core.counters().conversation_read(&conversation);
+            self.core.counters().conversation_read(&conversation, asked);
         }
     }
 
@@ -929,12 +934,13 @@ impl Chat {
             data.sending.push(conversation.clone());
         }
         self.publish();
+        let asked = self.core.asked();
         let mut payload = serde_json::json!({ "body": body.clone() });
         if let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) {
             payload["replyToId"] = serde_json::Value::String(reply_to);
         }
         let result = self.core.call_ok("POST", &send_path(&conversation), Some(payload)).await;
-        if result.is_ok() {
+        if result.is_ok() && self.core.counters().vouch(&conversation, asked).is_ok() {
             self.draft_sent(&conversation, &body);
         }
         self.data().sending.retain(|sending| sending != &conversation);
@@ -962,9 +968,11 @@ impl Chat {
             return Err(local("viewer-read-only", "Viewers can look, but not write"));
         }
         let (content_type, body) = crate::task::multipart(&file_name, &bytes);
+        let asked = self.core.asked();
         match self.core.upload(&upload_path(&conversation), &content_type, body).await {
             Err(error) => Err(self.refused(&conversation, error).await),
-            uploaded => uploaded,
+            // One of an earlier stay cannot be read in this one.
+            Ok(file) => self.core.counters().vouch(&conversation, asked).map(|()| file),
         }
     }
 
@@ -1005,11 +1013,11 @@ impl Chat {
         let me = self.core.session().map(|session| session.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or(session.username)).unwrap_or_default();
         let before = {
             let mut data = self.data();
-            let message = data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id));
-            message.map(|message| {
+            data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| {
+                let message = open.messages.iter_mut().find(|message| message.id == message_id)?;
                 let before = message.reactions.clone();
                 message.reactions = apply_reaction(&before, &emoji, on, &me);
-                before
+                Some((open.turn, before))
             })
         };
         self.publish();
@@ -1018,9 +1026,10 @@ impl Chat {
         match &result {
             Ok(()) => self.reread(&conversation).await,
             Err(_) => {
-                if let Some(before) = before {
+                // Opened again since, it is as read.
+                if let Some((turn, before)) = before {
                     let mut data = self.data();
-                    if let Some(message) = data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id)) {
+                    if let Some(message) = data.open.as_mut().filter(|open| open.turn == turn).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id)) {
                         message.reactions = before;
                     }
                 }
