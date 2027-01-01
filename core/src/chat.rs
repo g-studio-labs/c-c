@@ -36,10 +36,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::comms::Conversation;
 use crate::comms_text::{instant, quote_text, was_read};
-use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary};
+use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary, SYSTEM_KIND};
 use crate::app_link::{AppLink, LinkOpened};
 use crate::chat_drafts::DraftData;
 use crate::doc_links::{doc_link, DocLink};
+use crate::dm_group::{group_event_text, is_not_there, not_in_group, GroupEvent};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::task::{attachment_path, image_type, MentionMark, MentionMenu, MentionPerson, Picture, UserSummary};
@@ -85,12 +86,17 @@ pub struct ThreadMessage {
     pub withdrawn: bool,
     /// La lápida lo firma así: lo había escrito un agente.
     pub withdrawn_by_agent: bool,
+    /// What a line of cac says in a group, whose `body` is empty
+    /// (`ThreadLine::event_text`). `None` in everything else.
+    #[serde(default)]
+    pub event: Option<GroupEvent>,
 }
 
 impl From<ChatMessage> for ThreadMessage {
     fn from(message: ChatMessage) -> Self {
         Self {
             system: message.is_system(),
+            event: None,
             withdrawn: message.withdrawn_at.is_some(),
             withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
@@ -110,7 +116,8 @@ impl From<ChatMessage> for ThreadMessage {
 impl From<DmMessage> for ThreadMessage {
     fn from(message: DmMessage) -> Self {
         Self {
-            system: false,
+            event: (message.kind == SYSTEM_KIND).then(|| message.event.unwrap_or_default()),
+            system: message.kind == SYSTEM_KIND,
             withdrawn: message.withdrawn_at.is_some(),
             withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
@@ -172,6 +179,9 @@ pub struct ThreadState {
     /// Se fija al llegar la primera página y no se mueve con lo que llegue
     /// después: encima de él va la raya «Nuevos».
     pub first_unread: Option<String>,
+    /// It is a private group: nobody in particular has read what one wrote.
+    #[serde(default)]
+    pub group: bool,
 }
 
 /// La conversación abierta, por dentro.
@@ -361,6 +371,7 @@ impl Chat {
             }
             Conversation::Channel { .. } => None,
         };
+        let group = matches!(&selected, Conversation::Direct { conversation_id } if comms.directs.iter().any(|direct| &direct.conversation_id == conversation_id && direct.is_group()));
         let can_write = self.can_write(&selected);
         let mentions_allowed = matches!(selected, Conversation::Channel { .. });
         let focus = self.core.notices().pending_focus(&selected);
@@ -386,6 +397,7 @@ impl Chat {
                 uploading,
                 focus,
                 first_unread: open.first_unread.clone(),
+                group,
             },
             None => ThreadState {
                 conversation: Some(selected),
@@ -396,6 +408,7 @@ impl Chat {
                 mentions_allowed,
                 sending,
                 uploading,
+                group,
                 ..ThreadState::default()
             },
         }
@@ -555,8 +568,12 @@ impl Chat {
                     open.messages = messages;
                     (true, reread)
                 }
-                Err(_) => {
+                Err(error) => {
                     open.failed = true;
+                    drop(data);
+                    if self.closed_by(&conversation, &error) {
+                        return;
+                    }
                     (false, false)
                 }
             }
@@ -621,7 +638,13 @@ impl Chat {
             self.retry().await;
             return;
         }
-        let Ok(mut fresh) = self.page(&conversation, None).await else { return };
+        let mut fresh = match self.page(&conversation, None).await {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                self.closed_by(&conversation, &error);
+                return;
+            }
+        };
         let held = match self.data().open.as_ref().filter(|open| open.turn == turn) {
             Some(open) => open.messages.clone(),
             None => return,
@@ -687,6 +710,23 @@ impl Chat {
         }
     }
 
+    /// A group that answers «not found» is one whoever looks is not in: it is
+    /// closed, which is not a failure.
+    fn closed_by(&self, conversation: &Conversation, error: &ApiError) -> bool {
+        matches!(conversation, Conversation::Direct { conversation_id } if is_not_there(error) && self.core.comms().close_group(conversation_id))
+    }
+
+    /// The same for something that was being written. There «not found» can
+    /// also be the message, so the group is asked.
+    async fn refused(&self, conversation: &Conversation, error: ApiError) -> ApiError {
+        let Conversation::Direct { conversation_id } = conversation else { return error };
+        let comms = self.core.comms();
+        if is_not_there(&error) && comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await {
+            return not_in_group();
+        }
+        error
+    }
+
     /// Vuelve a leer tras un respiro, y sólo la última vez que se pidió
     /// (como `Counters::reload_soon`).
     fn refresh_soon(&self) {
@@ -715,6 +755,9 @@ impl Chat {
         };
         self.publish();
         let page = self.page(&conversation, Some(&cursor.1)).await;
+        if page.as_ref().is_err_and(|error| self.closed_by(&conversation, error)) {
+            return;
+        }
         {
             let mut data = self.data();
             let Some(open) = data.open.as_mut().filter(|open| open.turn == turn) else { return };
@@ -828,7 +871,7 @@ impl Chat {
         let touched = |data: &str| serde_json::from_str::<Touched>(data).unwrap_or_default();
         let conversation = match event.event.as_str() {
             "chat:message" | "chat:reaction" => Conversation::Channel { space_id: touched(&event.data).space_id },
-            "dm:message" | "dm:reaction" => Conversation::Direct { conversation_id: touched(&event.data).conversation_id },
+            "dm:message" | "dm:reaction" | "dm-group:message" | "dm-group:reaction" | "dm-group:changed" => Conversation::Direct { conversation_id: touched(&event.data).conversation_id },
             _ => return,
         };
         // Si no está a la vista, `refresh` no hace nada: se releerá al volver.
@@ -888,7 +931,10 @@ impl Chat {
                 self.core.counters().reload_directs().await;
             }
         }
-        result
+        match result {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            sent => sent,
+        }
     }
 
     /// Sube un fichero a esa conversación. Lo que no cabe no se sube
@@ -900,7 +946,10 @@ impl Chat {
             return Err(local("viewer-read-only", "Viewers can look, but not write"));
         }
         let (content_type, body) = crate::task::multipart(&file_name, &bytes);
-        self.core.upload(&upload_path(&conversation), &content_type, body).await
+        match self.core.upload(&upload_path(&conversation), &content_type, body).await {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            uploaded => uploaded,
+        }
     }
 
     /// Corrige un mensaje propio. Lo que no se puede mandar no se pide, y si
@@ -912,7 +961,9 @@ impl Chat {
         if same == Some(true) {
             return Ok(());
         }
-        self.core.call_ok("PATCH", &message_path(&conversation, &message_id), Some(serde_json::json!({ "body": body }))).await?;
+        if let Err(error) = self.core.call_ok("PATCH", &message_path(&conversation, &message_id), Some(serde_json::json!({ "body": body }))).await {
+            return Err(self.refused(&conversation, error).await);
+        }
         self.reread(&conversation).await;
         Ok(())
     }
@@ -920,7 +971,9 @@ impl Chat {
     /// Retira un mensaje propio: deja de salir para todos. Se pregunta antes
     /// (`withdraw_question`).
     pub async fn withdraw(&self, conversation: Conversation, message_id: String) -> Result<(), ApiError> {
-        self.core.call_ok("DELETE", &message_path(&conversation, &message_id), None).await?;
+        if let Err(error) = self.core.call_ok("DELETE", &message_path(&conversation, &message_id), None).await {
+            return Err(self.refused(&conversation, error).await);
+        }
         self.reread(&conversation).await;
         Ok(())
     }
@@ -958,7 +1011,10 @@ impl Chat {
                 self.publish();
             }
         }
-        result
+        match result {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            done => done,
+        }
     }
 
     /// Un mensaje de la conversación que se tiene delante.
@@ -979,6 +1035,7 @@ impl Chat {
     pub fn withdraw_question(&self, conversation: &Conversation, locale: Locale) -> crate::task::Question {
         let body = match conversation {
             Conversation::Channel { .. } => "chat:withdrawBody",
+            Conversation::Direct { conversation_id } if self.core.comms().is_group(conversation_id) => "chat:withdrawGroupBody",
             Conversation::Direct { .. } => "common:misc.withdrawDmBody",
         };
         crate::task::Question {
@@ -991,7 +1048,7 @@ impl Chat {
     }
 
     /// Relee esa conversación si es la que está delante.
-    async fn reread(&self, conversation: &Conversation) {
+    pub(crate) async fn reread(&self, conversation: &Conversation) {
         if self.data().open.as_ref().is_some_and(|open| &open.conversation == conversation) {
             self.refresh().await;
         }
@@ -1237,6 +1294,10 @@ fn first_unread(messages: &[ThreadMessage], unread: i64, me: Option<&str>) -> Op
         if !message.system && me.is_some_and(|me| me == message.author_user_id) {
             continue;
         }
+        // The server does not count what cac says in a group.
+        if message.event.is_some() {
+            continue;
+        }
         left -= 1;
         if left == 0 {
             return Some(message.id.clone()).filter(|id| messages.first().map(|first| &first.id) != Some(id));
@@ -1408,6 +1469,9 @@ pub struct ThreadLine {
     /// Retirado: lo que se pinta en su sitio («Mensaje retirado» o «Retirado
     /// por el agente de <nombre>»), sin cuerpo ni acciones.
     pub tombstone: Option<String>,
+    /// What happened in the group, in a line of cac: it is painted instead of
+    /// the body, which is empty.
+    pub event_text: Option<String>,
 }
 
 /// La lápida de un mensaje retirado. Un agente se nombra por la persona cuyo
@@ -1469,7 +1533,8 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
                 gone: quote.gone,
                 agent: quote.agent.as_ref().is_some_and(|agent| !agent.name.is_empty()),
             }),
-            ticks: (direct && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
+            event_text: message.event.as_ref().map(|event| group_event_text(event, &message.author_user_id, &message.author_name, me, locale)),
+            ticks: (direct && !state.group && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
             can_edit: mine && !message.withdrawn,
             reactions: if message.withdrawn { Vec::new() } else { message.reactions.clone() },
             tombstone: message.withdrawn.then(|| tombstone_text(message, locale)),

@@ -7,7 +7,7 @@ use cac_core::{ConnectionState, Conversation, Locale, MyWorkState, OrgsState, Se
 use cac_mobile::{CacCore, CacError, CoreListener, HostError, MobileConfig, SecureStorage};
 use pollster::block_on;
 use serde_json::{json, Value};
-use wiremock::matchers::{method, path, query_param};
+use wiremock::matchers::{body_json, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[derive(Clone, Default)]
@@ -189,4 +189,69 @@ fn a_channel_that_appears_later_is_found_by_asking_for_the_channels_again() {
     );
     block_on(core.reload_channels());
     assert!(core.front_conversation(later));
+}
+
+/// The same rig with a private group, `g1`, which Luis owns.
+fn with_group() -> Rig {
+    let rig = Rig::start();
+    let at = "2026-06-09T12:00:00Z";
+    let row = |name: &str| json!([{ "conversationId": "g1", "orgId": "o1", "kind": "group", "name": name, "memberCount": 2, "unread": 0, "lastMessageAt": at, "lastBody": "hi", "lastAuthorId": "u2", "lastAuthorName": "Luis" }]);
+    let member = |id: &str, name: &str, owner: bool| json!({ "userId": id, "username": name.to_lowercase(), "name": name, "addedById": "u2", "joinedAt": at, "owner": owner });
+    let info = json!({ "conversationId": "g1", "orgId": "o1", "kind": "group", "name": "Trip", "createdAt": at, "members": [member("u2", "Luis", true), member("u1", "Ana", false)] });
+    let line = json!({ "id": "s1", "conversationId": "g1", "authorUserId": "u2", "authorName": "Luis", "body": "", "kind": "system", "event": { "action": "added", "people": [{ "id": "u1", "name": "Ana" }] }, "createdAt": at, "updatedAt": at, "reactions": [] });
+    let mocks = [
+        Mock::given(method("GET")).and(path("/api/v1/dm/")).and(query_param("groups", "1")).respond_with(ok(row("Trip"))),
+        Mock::given(method("GET")).and(path("/api/v1/dm/g1/members")).respond_with(ok(info.clone())),
+        Mock::given(method("POST")).and(path("/api/v1/dm/groups")).respond_with(ok(info.clone())),
+        Mock::given(method("PATCH")).and(path("/api/v1/dm/g1")).and(body_json(json!({ "name": "Beach" }))).respond_with(ok(info.clone())),
+        Mock::given(method("POST")).and(path("/api/v1/dm/g1/members")).and(body_json(json!({ "userIds": ["u3"] }))).respond_with(ok(info)),
+        Mock::given(method("GET")).and(path("/api/v1/users/search")).respond_with(ok(json!([{ "id": "u2", "username": "luis", "name": "Luis" }, { "id": "u3", "username": "bea", "name": "Bea" }]))),
+        Mock::given(method("GET")).and(path("/api/v1/dm/g1/messages")).respond_with(ok(json!([line]))),
+        Mock::given(method("POST")).and(path("/api/v1/dm/g1/leave")).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true }))),
+        Mock::given(method("DELETE")).and(path("/api/v1/dm/g1/members/u2")).respond_with(ResponseTemplate::new(403).set_body_json(json!({ "success": false, "error": "not-the-group-owner", "message": "raw" }))),
+    ];
+    for mock in mocks {
+        rig.runtime.block_on(mock.with_priority(1).mount(&rig.server));
+    }
+    rig
+}
+
+/// Breakages it catches: a line of cac that reaches the phone empty; a group
+/// without its people; a refusal without its phrase; a group that was left and
+/// does not say so, or that leaves another conversation in front.
+#[test]
+fn a_group_is_opened_read_and_left() {
+    let rig = with_group();
+    let core = rig.signed_in();
+    let list = core.comms_view(String::new(), Locale::En);
+    assert_eq!((list.panel.directs.rows[0].name.as_str(), list.panel.directs.rows[0].members, list.panel.offers_new_group), ("Trip", Some(2), true));
+
+    assert_eq!(core.group_sheet("g1".into(), Locale::En), None);
+    block_on(core.load_group("g1".into())).unwrap();
+    assert_eq!(core.group_sheet("g1".into(), Locale::En).unwrap().count_label, "2 members");
+
+    let group = block_on(core.create_group("Trip".into(), vec!["u2".into()])).unwrap();
+    assert!(core.front_conversation(group));
+    block_on(core.follow_conversation());
+    let thread = core.thread_view(Locale::En);
+    assert_eq!((thread.rows[0].body.text.as_str(), thread.rows[0].source.as_str()), ("Luis added you", "Luis added you"));
+    assert!(thread.group && thread.closed.is_none() && !thread.title.unwrap().direct);
+
+    let sheet = core.group_sheet("g1".into(), Locale::En).unwrap();
+    assert_eq!(sheet.members.iter().map(|member| (member.name.as_str(), member.owner)).collect::<Vec<_>>(), [("Luis", true), ("You", false)]);
+    let refused = block_on(core.remove_from_group("g1".into(), "u2".into())).unwrap_err();
+    assert_eq!(cac_mobile::error_phrase(Locale::En, refused, None), "Only the owner of the group can remove somebody else.");
+
+    block_on(core.load_people());
+    assert_eq!(core.group_candidates("g1".into(), String::new()).into_iter().map(|person| person.id).collect::<Vec<_>>(), ["u3"]);
+    block_on(core.add_to_group("g1".into(), vec!["u3".into()])).unwrap();
+    block_on(core.rename_group("g1".into(), "Beach".into())).unwrap();
+    assert_eq!(core.remove_from_group_question("g1".into(), "u2".into(), Locale::En).title, "Remove Luis from “Trip”?");
+    assert_eq!(core.leave_group_question("g1".into(), Locale::En).title, "Leave “Trip”?");
+
+    block_on(core.leave_group("g1".into())).unwrap();
+    let closed = core.thread_view(Locale::En);
+    assert_eq!((closed.closed.as_deref(), closed.conversation), (Some("You left “Trip”."), None));
+    core.leave_conversation();
+    assert_eq!(core.thread_view(Locale::En).closed, None);
 }

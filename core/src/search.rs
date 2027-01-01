@@ -104,7 +104,7 @@ pub fn search_ready(query: &str) -> bool {
 
 pub fn search_route(org_id: Option<&str>, query: &str) -> String {
     let org = org_id.filter(|id| !id.is_empty()).map(|id| format!("orgId={}&", query_escaped(id))).unwrap_or_default();
-    format!("/api/v1/search/?{org}q={}", query_escaped(query))
+    format!("/api/v1/search/?{org}groups=1&q={}", query_escaped(query))
 }
 
 /// El servidor marca lo encontrado con `**` y no con HTML a propósito: el
@@ -196,9 +196,9 @@ mod tests {
 
     #[test]
     fn the_route_carries_the_org_and_the_escaped_query() {
-        assert_eq!(search_route(Some("o1"), "a b&c"), "/api/v1/search/?orgId=o1&q=a%20b%26c");
-        assert_eq!(search_route(None, "xy"), "/api/v1/search/?q=xy");
-        assert_eq!(search_route(Some(""), "xy"), "/api/v1/search/?q=xy");
+        assert_eq!(search_route(Some("o1"), "a b&c"), "/api/v1/search/?orgId=o1&groups=1&q=a%20b%26c");
+        assert_eq!(search_route(None, "xy"), "/api/v1/search/?groups=1&q=xy");
+        assert_eq!(search_route(Some(""), "xy"), "/api/v1/search/?groups=1&q=xy");
     }
 
     #[test]
