@@ -14,6 +14,8 @@ fn notice(id: &str, kind: &str, link: &str) -> Value {
     json!({ "id": id, "orgId": "o1", "kind": kind, "title": format!("title {id}"), "body": "", "link": link, "createdAt": "2026-06-09T12:00:00Z" })
 }
 
+/// Breaks it catches: a notice without a link, or «/», going to the browser or
+/// being refused; «/requests» going to the browser or keeping an old request.
 #[test]
 fn the_bell_counts_lists_and_takes_to_what_each_notice_is_about() {
     let (runtime, server, core) = signed_in();
@@ -43,7 +45,16 @@ fn the_bell_counts_lists_and_takes_to_what_each_notice_is_about() {
     for page in ["/servers/x", "/organization", "/feedback?post=p1"] {
         assert_eq!(open(page), browser(format!("{}/app{page}", server.uri())));
     }
-    for refused in ["javascript:alert(1)", "file:///etc/hosts", ""] {
+    for refused in ["javascript:alert(1)", "file:///etc/hosts", "intent://x"] {
         assert_eq!(open(refused), InboxDestination::Nowhere, "{refused}");
     }
+    for nothing in ["", "/", "/app/", &format!("{}/app", server.uri())] {
+        assert_eq!(open(nothing), InboxDestination::NoLink, "{nothing}");
+    }
+
+    // Without a code it opens the list, and forgets the one it came for before.
+    assert_eq!(open("/requests?open=req-2"), InboxDestination::Requests);
+    assert_eq!(core.requests_view(Locale::En).state.highlight.as_deref(), Some("req-2"));
+    assert_eq!(open("/requests"), InboxDestination::Requests);
+    assert_eq!(core.requests_view(Locale::En).state.highlight, None);
 }

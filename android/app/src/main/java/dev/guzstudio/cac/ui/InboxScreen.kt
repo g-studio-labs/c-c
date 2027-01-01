@@ -72,6 +72,7 @@ internal fun InboxScreen(repository: CoreRepository, stage: Stage.Ready) {
     fun go(link: String, org: String) {
         scope.launch {
             when (val destination = repository.core().openNotice(link, org)) {
+                InboxDestination.NoLink -> Unit
                 is InboxDestination.Task -> navigator.open(Route.Task(destination.taskId))
                 is InboxDestination.Chat -> navigator.open(routeTo(destination.conversation))
                 InboxDestination.Requests -> navigator.open(Route.Requests)

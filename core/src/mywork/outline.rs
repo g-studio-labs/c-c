@@ -48,8 +48,8 @@ const FIRST_TASKS: usize = 3;
 /// What a person left folded or unfolded, by space.
 #[derive(Debug, Clone, Default)]
 pub struct WorkFolds {
-    /// The one showing all its tasks.
-    pub open: Option<String>,
+    /// Those showing all their tasks.
+    pub open: BTreeSet<String>,
     pub folded: BTreeSet<String>,
 }
 
@@ -120,7 +120,7 @@ pub fn work_outline(
             let rows = outline(group, &by_id, &parents, locale);
             let first: Vec<OutlineRow> = rows.iter().filter(|line| !line.nested).take(FIRST_TASKS).cloned().collect();
             WorkSection {
-                open: !foldable || folds.open.as_ref() == Some(&id),
+                open: !foldable || folds.open.contains(&id),
                 folded: foldable && folds.folded.contains(&id),
                 foldable,
                 hidden: count - first.len() as i64,
@@ -256,15 +256,16 @@ mod tests {
     fn each_space_shows_its_first_tasks_until_asked() {
         let tasks = [task(1, "a", "x", serde_json::json!({})), task(1, "b", "y", serde_json::json!({}))];
         let order = ["b".to_string(), "a".to_string()];
-        let states = |open: Option<&str>, folded: &[&str], filtering| {
-            let folds = WorkFolds { open: open.map(String::from), folded: folded.iter().map(|id| id.to_string()).collect() };
+        let states = |open: &[&str], folded: &[&str], filtering| {
+            let folds = WorkFolds { open: open.iter().map(|id| id.to_string()).collect(), folded: folded.iter().map(|id| id.to_string()).collect() };
             work_outline(&tasks, &order, &folds, filtering, Locale::Es, day()).into_iter().map(|s| (s.id, s.open, s.folded, s.foldable)).collect::<Vec<_>>()
         };
         let (a, b) = ("a".to_string(), "b".to_string());
-        assert_eq!(states(None, &[], false), [(b.clone(), false, false, true), (a.clone(), false, false, true)]);
-        assert_eq!(states(Some("a"), &["b"], false), [(b.clone(), false, true, true), (a.clone(), true, false, true)]);
-        assert_eq!(states(None, &["a", "b"], true), [(b, true, false, false), (a, true, false, false)]);
-        let folds = WorkFolds { open: None, folded: ["a".to_string()].into() };
+        assert_eq!(states(&[], &[], false), [(b.clone(), false, false, true), (a.clone(), false, false, true)]);
+        assert_eq!(states(&["a", "b"], &[], false), [(b.clone(), true, false, true), (a.clone(), true, false, true)]);
+        assert_eq!(states(&["a"], &["b"], false), [(b.clone(), false, true, true), (a.clone(), true, false, true)]);
+        assert_eq!(states(&[], &["a", "b"], true), [(b, true, false, false), (a, true, false, false)]);
+        let folds = WorkFolds { folded: ["a".to_string()].into(), ..WorkFolds::default() };
         let lone = work_outline(&tasks[..1], &[], &folds, false, Locale::Es, day());
         assert!(lone[0].open && !lone[0].foldable && !lone[0].folded);
     }

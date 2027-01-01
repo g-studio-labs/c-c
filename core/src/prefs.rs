@@ -200,7 +200,7 @@ impl Core {
     /// What was left folded, and showing everything, in «All my work» of that organization.
     pub fn work_folds(&self, org_id: &str) -> crate::mywork::WorkFolds {
         crate::mywork::WorkFolds {
-            open: self.work_open_spaces().remove(org_id),
+            open: self.work_open_spaces().remove(org_id).unwrap_or_default(),
             folded: self.work_folded_spaces().remove(org_id).unwrap_or_default(),
         }
     }
@@ -220,21 +220,32 @@ impl Core {
         self.inner.storage.get(WORK_FOLDED_SPACES_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
     }
 
-    /// Shows every task of that space, and only its first ones in whichever was;
-    /// asked again, its first ones.
+    /// Shows every task of that space; asked again, only its first ones.
     pub fn toggle_work_space(&self, org_id: &str, space_id: &str) -> Result<(), ApiError> {
         let mut open = self.work_open_spaces();
-        if open.get(org_id).is_some_and(|now| now == space_id) {
-            open.remove(org_id);
-        } else {
-            open.insert(org_id.to_string(), space_id.to_string());
+        let spaces = open.entry(org_id.to_string()).or_default();
+        if !spaces.remove(space_id) {
+            spaces.insert(space_id.to_string());
         }
         let raw = serde_json::to_string(&open).map_err(|error| ApiError::Storage(error.to_string()))?;
         self.inner.storage.set(WORK_OPEN_SPACE_KEY, &raw).map_err(ApiError::Storage)
     }
 
-    fn work_open_spaces(&self) -> std::collections::BTreeMap<String, String> {
-        self.inner.storage.get(WORK_OPEN_SPACE_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default()
+    fn work_open_spaces(&self) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
+        /// What is stored: until 2027 an organization had a single space open.
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            One(String),
+            Many(std::collections::BTreeSet<String>),
+        }
+        let stored: std::collections::BTreeMap<String, Stored> =
+            self.inner.storage.get(WORK_OPEN_SPACE_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default();
+        let spaces = |stored| match stored {
+            Stored::One(space) => [space].into(),
+            Stored::Many(spaces) => spaces,
+        };
+        stored.into_iter().map(|(org, stored)| (org, spaces(stored))).collect()
     }
 
     /// Si el panel va fijo al lado del riel. Fijo si nadie lo plegó, y
