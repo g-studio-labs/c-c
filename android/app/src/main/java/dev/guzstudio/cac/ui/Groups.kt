@@ -135,17 +135,17 @@ internal fun changeProblem(texts: Texts, task: GroupTask?): String? = task?.erro
 /** TalkBack says it when it appears. */
 internal fun Modifier.announced() = semantics { liveRegion = LiveRegionMode.Polite }
 
-/** What failed in a group after its sheet or its conversation was left, said wherever the person went. */
+/** What failed in a group after its sheet or its conversation was left, said wherever the person went in [org]. */
 @Composable
-internal fun GroupNotice(repository: CoreRepository, visit: ULong, reading: Route?) {
+internal fun GroupNotice(repository: CoreRepository, visit: ULong, org: String, reading: Route?) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
     val all by repository.groups.work.collectAsStateWithLifecycle()
-    when (val unsaid = all.of(visit).unsaid((reading as? Route.Conversation)?.id)) {
+    when (val unsaid = all.of(visit).unsaid(org, (reading as? Route.Conversation)?.id)) {
         null -> Unit
         is UnsaidGroup.Creating -> {
             val why = unsaid.group.error?.let { errorPhrase(texts.locale, it, "chat:groupActionFailed") }.orEmpty()
-            Notice("${texts["chat:groupNew"]}: ${unsaid.group.name.trim()}. $why", texts["work:board.filter.clear"], Modifier.announced()) { repository.groups.forgetNew() }
+            Notice("${texts["chat:groupNew"]}: ${unsaid.group.name.trim()}. $why", texts["work:board.filter.clear"], Modifier.announced()) { repository.groups.forgetNew(org) }
         }
         is UnsaidGroup.Changing -> Notice(
             changeProblem(texts, unsaid.task).orEmpty(),
@@ -255,13 +255,13 @@ private fun Confirm(title: String, confirm: String, cancel: String, onDismiss: (
     )
 }
 
-/** «New group»: a name, who, and who will see it before it exists. Whoever shows it opens the group once it is made. */
+/** «New group» in [org], the one in front: a name, who, and who will see it before it exists. Whoever shows it opens the group once it is made. */
 @Composable
-internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, onDismiss: () -> Unit) {
+internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, org: String, onDismiss: () -> Unit) {
     val texts = LocalTexts.current
     val changes by repository.changes.collectAsStateWithLifecycle()
     val all by repository.groups.work.collectAsStateWithLifecycle()
-    val sent = all.of(visit).creating
+    val sent = all.of(visit).creating[org]
     val creating = sent != null && sent.error == null
     // Closed while it was being created, it comes back as it was sent.
     var name by rememberSaveable { mutableStateOf(sent?.name.orEmpty()) }
@@ -274,15 +274,15 @@ internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, onDismiss: 
 
     val problem = sent?.error?.let { errorPhrase(texts.locale, it, "chat:groupActionFailed") }
 
-    DisposableEffect(visit) {
-        repository.groups.formOpen(visit, true)
-        onDispose { repository.groups.formOpen(visit, false) }
+    DisposableEffect(visit, org) {
+        repository.groups.formOpen(visit, org)
+        onDispose { repository.groups.formOpen(visit, null) }
     }
 
-    fun create() = repository.groups.create(visit, name, picked)
+    fun create() = repository.groups.create(visit, org, name, picked)
     // A failure seen here is not said again in the list; one still to come is.
     fun close() {
-        repository.groups.forgetNew()
+        repository.groups.forgetNew(org)
         onDismiss()
     }
 
@@ -291,10 +291,10 @@ internal fun NewGroupSheet(repository: CoreRepository, visit: ULong, onDismiss: 
             Working(creating)
             LazyColumn(Modifier.weight(1f).testTag("new-group")) {
                 item(key = "title") { SheetTitle(texts["chat:groupNew"]) }
-                item(key = "name") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(name, { name = it; repository.groups.forgetNew() }, Modifier.testTag("group-name"), placeholder = texts["chat:groupName"], enabled = !creating) } }
+                item(key = "name") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(name, { name = it; repository.groups.forgetNew(org) }, Modifier.testTag("group-name"), placeholder = texts["chat:groupName"], enabled = !creating) } }
                 item(key = "search") { Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { Field(query, { query = it }, Modifier.testTag("people-search"), placeholder = texts["nav:comms.filter"], icon = R.drawable.ic_search) } }
                 item(key = "chosen") { Chosen(picked) }
-                choices(people, picked, !creating) { person, on -> repository.groups.forgetNew(); picked = if (on) picked + (person.id to person.shown()) else picked - person.id }
+                choices(people, picked, !creating) { person, on -> repository.groups.forgetNew(org); picked = if (on) picked + (person.id to person.shown()) else picked - person.id }
                 noPeople(texts, noPeople(people.isNotEmpty(), load.loaded, anybody), texts["common:misc.nobodyElse"], load.retry)
             }
             problem?.let { Problem(it) }
@@ -365,7 +365,7 @@ private fun Member(member: GroupMemberRow, enabled: Boolean, onRemove: () -> Uni
 
 /** Who is in a group and what can be done with it. What is asked here ends although the sheet closes: see `GroupWork`. */
 @Composable
-internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, conversationId: String, onDismiss: () -> Unit) {
+internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, org: String, conversationId: String, onDismiss: () -> Unit) {
     val texts = LocalTexts.current
     val changes by repository.changes.collectAsStateWithLifecycle()
     val all by repository.groups.work.collectAsStateWithLifecycle()
@@ -382,7 +382,7 @@ internal fun GroupPeopleSheet(repository: CoreRepository, visit: ULong, conversa
     var question by remember { mutableStateOf<Pair<Question, () -> Unit>?>(null) }
 
     fun forget() = repository.groups.forget(conversationId)
-    fun change(change: GroupChange, who: String? = null, work: suspend (CacCore) -> Unit) = repository.groups.change(visit, conversationId, change, who, work)
+    fun change(change: GroupChange, who: String? = null, work: suspend (CacCore) -> Unit) = repository.groups.change(visit, org, conversationId, change, who, work)
     fun stopAdding() {
         adding = false
         picked = emptyMap()

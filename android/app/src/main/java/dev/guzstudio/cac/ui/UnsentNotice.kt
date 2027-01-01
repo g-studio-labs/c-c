@@ -14,17 +14,37 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.guzstudio.cac.R
+import dev.guzstudio.cac.core.LinkTarget
 import dev.guzstudio.cac.data.CoreRepository
+import kotlinx.coroutines.launch
+import uniffi.cac_core.Conversation
+import uniffi.cac_core.ThreadLink
+
+/** The address of a conversation inside cac. */
+internal fun linkTo(conversation: Conversation) = when (conversation) {
+    is Conversation.Channel -> "/chat?space=${conversation.spaceId}"
+    is Conversation.Direct -> "/dm?c=${conversation.conversationId}"
+}
+
+/**
+ * Puts that conversation in front, changing first to its organization if it is
+ * of another one: [follow] finds out which. `false` if it did not get there.
+ * [front] goes first because it needs no network, which may be why it was not sent.
+ */
+internal suspend fun reach(conversation: Conversation, front: (Conversation) -> Boolean, follow: suspend (String) -> LinkTarget) =
+    front(conversation) || follow(linkTo(conversation)).link is ThreadLink.Place
 
 /**
  * A comment or a message that did not arrive, said wherever the person went.
@@ -35,6 +55,8 @@ import dev.guzstudio.cac.data.CoreRepository
 internal fun UnsentNotice(repository: CoreRepository, reading: Route?) {
     val texts = LocalTexts.current
     val navigator = LocalNavigator.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val tick = repository.ticks()
     val unsent by produceState(emptyList<Triple<Route, String, String>>(), tick) {
         val core = repository.core()
@@ -53,7 +75,13 @@ internal fun UnsentNotice(repository: CoreRepository, reading: Route?) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(texts[said], Modifier.weight(1f), error, style = MaterialTheme.typography.bodyMedium)
-        TextButton({ navigator.open(place) }) { Text(texts[open]) }
+        TextButton({
+            if (place !is Route.Conversation) return@TextButton navigator.open(place)
+            scope.launch {
+                val core = repository.core()
+                if (reach(conversationOf(place), core::frontConversation, core::followMessageLink)) navigator.open(place) else notHere(context, texts)
+            }
+        }) { Text(texts[open]) }
         IconButton({ closed = hidden + place.toString() }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp), error) }
     }
 }

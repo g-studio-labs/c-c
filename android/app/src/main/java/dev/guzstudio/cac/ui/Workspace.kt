@@ -67,6 +67,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val texts = LocalTexts.current
     var more by rememberSaveable { mutableStateOf(false) }
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
+    val org = (stage as? Stage.Ready)?.orgs?.currentOrgId
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -113,7 +114,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = null)
-                        GroupNotice(repository, stage.visit, reading = null)
+                        org?.let { GroupNotice(repository, stage.visit, it, reading = null) }
                         Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
@@ -124,7 +125,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = route)
-                        GroupNotice(repository, stage.visit, reading = route)
+                        org?.let { GroupNotice(repository, stage.visit, it, reading = route) }
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)

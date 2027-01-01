@@ -219,7 +219,9 @@ fun ThreadScreen(repository: CoreRepository, stage: Stage.Ready, route: Route.Co
         if (shown != null && shown.canWrite) Composer(repository, stage, conversation, shown, ::run) { problem = it }
     }
 
-    if (peopleShown) GroupPeopleSheet(repository, stage.visit, route.id) { people = false }
+    // Shown, it is of the organization in front.
+    val org = stage.orgs.currentOrgId
+    if (peopleShown && org != null) GroupPeopleSheet(repository, stage.visit, org, route.id) { people = false }
     gone?.let { said ->
         fun back() {
             gone = null

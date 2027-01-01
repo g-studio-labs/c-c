@@ -34,6 +34,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,7 +95,8 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     var directs by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var writingTo by rememberSaveable { mutableStateOf(false) }
-    var creating by rememberSaveable { mutableStateOf(false) }
+    // The organization the new group is being written for.
+    var creatingIn by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val hasPc = rememberHasPc(repository)
 
@@ -104,13 +106,16 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     LaunchedEffect(stage.orgs.currentOrgId) { repository.core().reloadComms() }
 
     val groups by repository.groups.work.collectAsStateWithLifecycle()
-    val made = groups.of(stage.visit).creating?.made
+    val org = stage.orgs.currentOrgId
+    // Its people are of that organization: the form does not follow to another.
+    if (creatingIn != org) creatingIn = null
+    val made = groups.of(stage.visit).creating[org]?.made
     LaunchedEffect(made) {
-        if (made == null) return@LaunchedEffect
-        repository.groups.forgetNew()
+        if (made == null || org == null) return@LaunchedEffect
+        repository.groups.forgetNew(org)
         // With the form closed the group is only one more in the list.
-        if (creating) {
-            creating = false
+        if (creatingIn == org) {
+            creatingIn = null
             navigator.open(routeTo(made))
         }
     }
@@ -173,7 +178,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
                         item(key = "new") { NewRow(R.drawable.ic_user_plus, texts["nav:comms.newConversation"]) { writingTo = true } }
                     }
                     if (directs && panel.offersNewGroup) {
-                        item(key = "new-group") { NewRow(R.drawable.ic_users, texts["chat:groupNew"]) { creating = true } }
+                        item(key = "new-group") { NewRow(R.drawable.ic_users, texts["chat:groupNew"]) { creatingIn = org } }
                     }
                 }
             }
@@ -186,9 +191,7 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
             navigator.open(routeTo(conversation))
         }
     }
-    if (creating) {
-        NewGroupSheet(repository, stage.visit) { creating = false }
-    }
+    creatingIn?.let { of -> key(of) { NewGroupSheet(repository, stage.visit, of) { creatingIn = null } } }
 }
 
 @Composable
