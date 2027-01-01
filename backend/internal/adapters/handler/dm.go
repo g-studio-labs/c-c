@@ -73,6 +73,9 @@ func (h *taskHandler) ListDMConversations(w http.ResponseWriter, r *http.Request
 	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DMSummary]{Success: true, Data: out})
 }
 
+// ListDMMessages reads a page of a conversation. The system lines of a private
+// group have no body, so only who says groups=1 gets them: an installed app
+// that opens a group from its bell would draw them blank.
 func (h *taskHandler) ListDMMessages(w http.ResponseWriter, r *http.Request) {
 	user, ok := currentUser(r)
 	if !ok {
@@ -85,12 +88,11 @@ func (h *taskHandler) ListDMMessages(w http.ResponseWriter, r *http.Request) {
 			before = t
 		}
 	}
-	list := h.dms.List
-	if r.URL.Query().Get("withTombstones") == "1" {
-		list = h.dms.ListWithTombstones
-	}
-	msgs, err := list(chi.URLParam(r, "id"), user.UserID, before,
-		atoiDefault(r.URL.Query().Get("limit"), 50))
+	msgs, err := h.dms.Page(chi.URLParam(r, "id"), user.UserID, domain.DMPage{
+		Before: before, Limit: atoiDefault(r.URL.Query().Get("limit"), 50),
+		Tombstones:    r.URL.Query().Get("withTombstones") == "1",
+		NoSystemLines: !wantsGroups(r),
+	})
 	if mapDMError(w, err) {
 		return
 	}

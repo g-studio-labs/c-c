@@ -38,6 +38,7 @@ Todos los eventos que emite el backend, y qué deja cada uno.
 | `dm:message` | `dm.go:51` | **Sí** | `dm:message` | el destinatario |
 | `dm-group:message` (grupo privado) | `dm.go` (`publish`) | **Sí** | `dm:message` | cada miembro que puede leerlo, menos quien escribe |
 | `dm-group:changed`, `dm-group:reaction`, `dm-group:read` | `dm_group.go`, `dm.go` | No | — | cada miembro, menos quien lo causa |
+| `dm-group:removed` | `dm_group.go` | No; borra las filas de ese grupo | — | sólo quien deja de estar: lo quitan, sale, o deja la organización |
 | `report:status` | `report.go:609`, `task.go:550` | **Sí** | `task:status` | los implicados |
 | `task:new` con responsables | `task.go:419` | **Sí** | `task:assigned` | a quien se le asigna, nunca a quien asigna |
 | `task:update` que cambia responsables | `task.go:498` | **Sí** | `task:assigned` | **sólo a los nuevos** — ver abajo |

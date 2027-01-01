@@ -170,6 +170,17 @@ type DMMessage struct {
 	CreatedAt time.Time      `gorm:"index:idx_dm_time,priority:2"      json:"createdAt"`
 }
 
+// DMPage is which lines of a conversation are asked for.
+type DMPage struct {
+	// Since is what DMConversation.Since answered for the reader.
+	Since, Before time.Time
+	Limit         int
+	// Tombstones: a withdrawn line comes back in its place, without its text.
+	Tombstones bool
+	// NoSystemLines leaves out what cac wrote, before counting the limit.
+	NoSystemLines bool
+}
+
 // DMRead is how far somebody has read in a conversation.
 type DMRead struct {
 	ConversationID string    `gorm:"type:varchar(36);primaryKey" json:"conversationId"`

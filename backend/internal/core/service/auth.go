@@ -362,7 +362,12 @@ func (s *AuthService) DeleteUser(id string) error {
 	if sole > 0 {
 		return ErrLastOrgAdmin
 	}
-	return s.repo.DeleteUser(id)
+	left, err := s.repo.DeleteUser(id)
+	if err != nil {
+		return err
+	}
+	NewDMService(s.repo.DMs(), s.hub).AnnounceLeft(id, left)
+	return nil
 }
 
 // guardLastSuperadmin returns ErrLastSuperadmin if the target is currently a

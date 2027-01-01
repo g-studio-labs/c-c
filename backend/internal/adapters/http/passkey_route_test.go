@@ -518,7 +518,7 @@ func TestDeletingSomeoneDeletesTheirPasskeys(t *testing.T) {
 	f.addBob(t)
 	f.addPasskey(t, f.accessOf(t, "ana", anaPassword), anaPassword, newAuthenticator(t, "u-ana"), "k")
 	f.addPasskey(t, f.accessOf(t, "bob", "bob-password"), "bob-password", newAuthenticator(t, "u-bob"), "k")
-	if err := repository.NewAuthRepository(f.db).DeleteUser("u-bob"); err != nil {
+	if _, err := repository.NewAuthRepository(f.db).DeleteUser("u-bob"); err != nil {
 		t.Fatal(err)
 	}
 	var rows []domain.Passkey

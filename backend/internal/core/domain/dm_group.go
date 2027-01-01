@@ -21,11 +21,19 @@ const (
 // JoinedAt is also the fence: that person reads nothing written before it. It
 // is the whole record of a membership, so leaving deletes the row and coming
 // back writes another one with a new date.
+//
+// The foreign key takes the row away with the membership of the organization,
+// whichever road removes it: another server version, or a hand in the database.
 type DMMember struct {
-	ConversationID string    `gorm:"type:varchar(36);primaryKey" json:"conversationId"`
-	UserID         string    `gorm:"type:varchar(36);primaryKey;index" json:"userId"`
-	AddedByID      string    `gorm:"type:varchar(36);not null;default:''" json:"addedById"`
-	JoinedAt       time.Time `gorm:"not null" json:"joinedAt"`
+	ConversationID string `gorm:"type:varchar(36);primaryKey" json:"conversationId"`
+	// Not called OrgID: with the same names on both sides GORM takes the
+	// relation the other way around and hangs org_memberships from this table.
+	GroupOrgID string    `gorm:"column:org_id;type:varchar(36);not null" json:"-"`
+	UserID     string    `gorm:"type:varchar(36);primaryKey;index" json:"userId"`
+	AddedByID  string    `gorm:"type:varchar(36);not null;default:''" json:"addedById"`
+	JoinedAt   time.Time `gorm:"not null" json:"joinedAt"`
+
+	Membership *OrgMembership `gorm:"foreignKey:GroupOrgID,UserID;references:OrgID,UserID;constraint:OnDelete:CASCADE" json:"-"`
 }
 
 func (DMMember) TableName() string { return "dm_members" }

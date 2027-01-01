@@ -75,7 +75,7 @@ func newGroupWorld(t *testing.T) *groupWorld {
 	})
 	if err := db.AutoMigrate(
 		&domain.Organization{}, &domain.OrgMembership{}, &domain.User{}, &domain.Passkey{}, &domain.TaskSpace{},
-		&domain.Notification{}, &domain.NotificationPrefs{}, &domain.ChatMessage{}, &domain.ChatReaction{},
+		&domain.Notification{}, &domain.NotificationPrefs{}, &domain.UserEvent{}, &domain.UserEventHead{}, &domain.ChatMessage{}, &domain.ChatReaction{},
 		&domain.DMConversation{}, &domain.DMMember{}, &domain.DMMessage{}, &domain.DMRead{}, &domain.DMAttachment{},
 		&domain.Item{}, &domain.TaskList{}, &domain.TaskFolder{}, &domain.Note{}, &domain.Doc{}, &domain.DocTab{}, &domain.DocPage{},
 		&domain.DocSection{}, &domain.Decision{}, &domain.Incident{}, &domain.RepoDoc{}, &domain.ItemComment{}, &domain.ReportProject{},
@@ -161,10 +161,11 @@ func (w *groupWorld) say(who, conv, body, replyTo string) domain.DMMessage {
 	return m
 }
 
+// read is how an app that knows the groups reads; `query` starts with &.
 func (w *groupWorld) read(who, conv, query string) []domain.DMMessageResponse {
 	w.t.Helper()
 	var out []domain.DMMessageResponse
-	w.ok(who, "GET", "/api/v1/dm/"+conv+"/messages"+query, "", &out)
+	w.ok(who, "GET", "/api/v1/dm/"+conv+"/messages?groups=1"+query, "", &out)
 	return out
 }
 
@@ -247,6 +248,24 @@ func (w *groupWorld) hears(act func()) map[string][]events.Event {
 		}
 	}
 	return out
+}
+
+// toldTheyAreOut: `gone` hears that the group is not theirs, with its id and
+// nothing else; `rest` that it changed; nobody else hears anything.
+func (w *groupWorld) toldTheyAreOut(heard map[string][]events.Event, conv, gone string, rest ...string) {
+	w.t.Helper()
+	if got := who(heard); !slices.Equal(got, slices.Sorted(slices.Values(append(rest, gone)))) {
+		w.t.Errorf("who hears that %s is out: %v", gone, got)
+	}
+	if e := heard[gone]; len(e) != 1 || e[0].Type != "dm-group:removed" || e[0].OrgID != "" ||
+		fmt.Sprint(e[0].Data) != fmt.Sprint(map[string]any{"conversationId": conv}) {
+		w.t.Errorf("%s, who is out, hears %+v", gone, e)
+	}
+	for _, p := range rest {
+		if e := heard[p]; len(e) != 1 || e[0].Type != "dm-group:changed" {
+			w.t.Errorf("%s, who stays, hears %+v", p, e)
+		}
+	}
 }
 
 func who[T any](m map[string][]T) []string {
@@ -358,8 +377,8 @@ func TestANewcomerSeesNothingFromBefore(t *testing.T) {
 
 	// The thread: only the line that says they joined, in every reading.
 	future := time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano)
-	for _, q := range []string{"", "?withTombstones=1", "?limit=200&before=" + future,
-		"?before=" + before.CreatedAt.Add(time.Millisecond).UTC().Format(time.RFC3339Nano)} {
+	for _, q := range []string{"", "&withTombstones=1", "&limit=200&before=" + future,
+		"&before=" + before.CreatedAt.Add(time.Millisecond).UTC().Format(time.RFC3339Nano)} {
 		for _, m := range w.read("carla", conv, q) {
 			if m.Kind != domain.DMLineSystem || m.Event == nil || m.Event.Action != domain.DMGroupAdded {
 				t.Errorf("with %q a newcomer reads %+v", q, m)
@@ -477,8 +496,11 @@ func TestWhoeverLeftStopsReadingAndHearing(t *testing.T) {
 	file := w.attach(conv, "att-1", "ana")
 	w.bell()
 
-	w.ok("bea", "POST", "/api/v1/dm/"+conv+"/leave", "", nil)
-	w.ok("ana", "DELETE", "/api/v1/dm/"+conv+"/members/carla", "", nil)
+	w.ok("ana", "PATCH", "/api/v1/dm/"+conv, `{"name":"Plan A"}`, nil)
+	left := w.hears(func() { w.ok("bea", "POST", "/api/v1/dm/"+conv+"/leave", "", nil) })
+	w.toldTheyAreOut(left, conv, "bea", "ana", "carla", "dani")
+	left = w.hears(func() { w.ok("ana", "DELETE", "/api/v1/dm/"+conv+"/members/carla", "", nil) })
+	w.toldTheyAreOut(left, conv, "carla", "dani")
 
 	for _, gone := range []string{"bea", "carla"} {
 		w.refused(gone, "GET", "/api/v1/dm/"+conv+"/messages", "", 404, "not-found")
@@ -521,6 +543,10 @@ func TestLeavingTheOrganizationLeavesItsGroups(t *testing.T) {
 
 	// By any road, also one that does not know about groups.
 	w.must(w.db.Exec(`DELETE FROM org_memberships WHERE user_id = 'carla'`).Error)
+	defer func() {
+		w.must(w.db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: "carla", Role: domain.OrgRoleMember}).Error)
+		w.refused("carla", "GET", "/api/v1/dm/"+conv+"/messages", "", 404, "not-found")
+	}()
 	w.refused("carla", "GET", "/api/v1/dm/"+conv+"/messages", "", 404, "not-found")
 	if len(w.list("carla", "?groups=1")) != 0 || len(w.finds("carla", "pineapple", "&groups=1")) != 0 {
 		t.Error("outside the organization and still listing or finding")
@@ -535,7 +561,9 @@ func TestLeavingTheOrganizationLeavesItsGroups(t *testing.T) {
 
 	// The creator leaves through the real route: the oldest member inherits.
 	w.must(w.db.Exec(`UPDATE org_memberships SET role = 'admin' WHERE user_id = 'dani'`).Error)
-	w.ok("ana", "DELETE", "/api/v1/organizations/org-1/members/ana", "", nil)
+	heard = w.hears(func() { w.ok("ana", "DELETE", "/api/v1/organizations/org-1/members/ana", "", nil) })
+	heard["ana"] = slices.DeleteFunc(heard["ana"], func(e events.Event) bool { return e.Type == "org:membership" })
+	w.toldTheyAreOut(heard, conv, "ana", "bea")
 	w.refused("ana", "GET", "/api/v1/dm/"+conv+"/messages", "", 404, "not-found")
 	w.must(w.db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: "ana", Role: domain.OrgRoleMember}).Error)
 	w.refused("ana", "GET", "/api/v1/dm/"+conv+"/messages", "", 404, "not-found")
@@ -550,9 +578,10 @@ func TestLeavingTheOrganizationLeavesItsGroups(t *testing.T) {
 	}
 
 	// Nobody left: the group stays, without readers.
-	w.must(repository.NewAuthRepository(w.db).DeleteUser("bea"))
+	auth := service.NewAuthService(repository.NewAuthRepository(w.db)).WithHub(w.hub)
+	w.toldTheyAreOut(w.hears(func() { w.must(auth.DeleteUser("bea")) }), conv, "bea")
 	var members, lines int64
-	w.db.Model(&domain.DMMember{}).Where("conversation_id = ? AND user_id <> 'carla'", conv).Count(&members)
+	w.db.Model(&domain.DMMember{}).Where("conversation_id = ?", conv).Count(&members)
 	w.db.Model(&domain.DMMessage{}).Where("conversation_id = ?", conv).Count(&lines)
 	if members != 0 || lines == 0 {
 		t.Errorf("%d members and %d lines after the last one left", members, lines)
@@ -700,6 +729,19 @@ func TestAnOldClientGetsNoGroups(t *testing.T) {
 	}
 	if got := w.list("bea", "?groups=1"); len(got) != 2 || got[conv].Unread != 1 {
 		t.Errorf("the list of a new one: %+v", got)
+	}
+	// Opening a group from the bell: only what people wrote, also when the last
+	// line is cac's and only one is asked for.
+	w.ok("ana", "PATCH", "/api/v1/dm/"+conv, `{"name":"Plan B"}`, nil)
+	for _, q := range []string{"?limit=1", "?limit=1&withTombstones=1"} {
+		var lines []domain.DMMessageResponse
+		w.ok("bea", "GET", "/api/v1/dm/"+conv+"/messages"+q, "", &lines)
+		if len(lines) != 1 || lines[0].Kind != "" || lines[0].Body != "pineapple again" {
+			t.Errorf("an old client reads %+v with %s", lines, q)
+		}
+	}
+	if got := w.read("bea", conv, "&limit=1"); len(got) != 1 || got[0].Kind != domain.DMLineSystem {
+		t.Errorf("a new one reads %+v", got)
 	}
 	if got := len(w.finds("bea", "pineapple", "")); got != 2 {
 		t.Errorf("an old client finds %d, want the line of the pair in each of two searches", got)

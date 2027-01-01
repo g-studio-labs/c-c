@@ -199,8 +199,10 @@ func (s *DMService) mine(conversationID, userID string) (*domain.DMConversation,
 
 // line loads a message of this conversation that `userID` may read. One of
 // another conversation, or from before they joined, is not there.
-func (s *DMService) line(c *domain.DMConversation, userID, messageID string) (*domain.DMMessage, error) {
-	m, err := s.repo.Find(messageID)
+//
+// It takes the repository of the write it is part of (repository.Write).
+func (s *DMService) line(repo *repository.DMRepository, c *domain.DMConversation, userID, messageID string) (*domain.DMMessage, error) {
+	m, err := repo.Find(messageID)
 	if err != nil {
 		return nil, err
 	}
@@ -211,25 +213,25 @@ func (s *DMService) line(c *domain.DMConversation, userID, messageID string) (*d
 }
 
 func (s *DMService) List(conversationID, userID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return s.list(conversationID, userID, before, limit, false)
+	return s.Page(conversationID, userID, domain.DMPage{Before: before, Limit: limit})
 }
 
 // ListWithTombstones: la conversación con lo retirado como lápida.
 func (s *DMService) ListWithTombstones(conversationID, userID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return s.list(conversationID, userID, before, limit, true)
+	return s.Page(conversationID, userID, domain.DMPage{Before: before, Limit: limit, Tombstones: true})
 }
 
-func (s *DMService) list(conversationID, userID string, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
+// Page reads a conversation as asked; from when is decided here, never by who
+// asks.
+func (s *DMService) Page(conversationID, userID string, p domain.DMPage) ([]domain.DMMessageResponse, error) {
 	c, err := s.mine(conversationID, userID)
 	if err != nil {
 		return nil, err
 	}
-	since, _ := c.Since(userID)
-	read := s.repo.List
-	if tombstones {
-		read = s.repo.ListWithTombstones
-	}
-	msgs, err := read(conversationID, since, before, limit)
+	p.Since, _ = c.Since(userID)
+	// A pair has no such lines: its query stays as it was.
+	p.NoSystemLines = p.NoSystemLines && c.Kind == domain.DMKindGroup
+	msgs, err := s.repo.Page(conversationID, p)
 	if err != nil {
 		return nil, err
 	}
@@ -257,15 +259,16 @@ func (s *DMService) React(conversationID, messageID, userID, emoji string, on bo
 	if !domain.ValidReaction(emoji) {
 		return ErrBadReaction
 	}
-	c, err := s.mine(conversationID, userID)
+	var c *domain.DMConversation
+	var m *domain.DMMessage
+	err := s.repo.Write(conversationID, userID, func(repo *repository.DMRepository, in *domain.DMConversation) (err error) {
+		c = in
+		if m, err = s.line(repo, c, userID, messageID); err != nil {
+			return err
+		}
+		return repo.Reactions().Set(domain.ReactionDM, m.ID, userID, emoji, on)
+	})
 	if err != nil {
-		return err
-	}
-	m, err := s.line(c, userID, messageID)
-	if err != nil {
-		return err
-	}
-	if err := s.repo.Reactions().Set(domain.ReactionDM, m.ID, userID, emoji, on); err != nil {
 		return err
 	}
 	// A las dos personas y a nadie más, como los mensajes (ver publish). A
@@ -311,31 +314,30 @@ func (s *DMService) ReplyVia(via, conversationID, userID, body, replyToID string
 
 // ReplyAs is ReplyVia with the agent that wrote it, as in a channel.
 func (s *DMService) ReplyAs(via string, agent *domain.AgentStamp, conversationID, userID, body, replyToID string) (*domain.DMMessage, error) {
-	c, err := s.mine(conversationID, userID)
-	if err != nil {
-		return nil, err
-	}
-	m := &domain.DMMessage{
-		ConversationID: c.ID, OrgID: c.OrgID, AuthorUserID: userID, Body: body,
-		Via: domain.NormalizeVia(via),
-	}
+	m := &domain.DMMessage{AuthorUserID: userID, Body: body, Via: domain.NormalizeVia(via)}
 	m.AgentName, m.AgentTokenID = domain.StampedAgent(m.Via, agent)
 	m.Agent = domain.MessageAgentOf(m.AgentName)
-	if replyToID != "" {
-		target, err := s.line(c, userID, replyToID)
-		if err != nil || target.Kind == domain.DMLineSystem {
-			return nil, ErrReplyElsewhere
-		}
-		m.ReplyToID = &target.ID
-	}
 	m.ID = uuid.NewString()
-	if c.Kind == domain.DMKindGroup {
-		if m.CreatedAt, err = s.repo.NextInstant(c.ID); err != nil {
-			return nil, err
+	var c *domain.DMConversation
+	err := s.repo.Write(conversationID, userID, func(repo *repository.DMRepository, in *domain.DMConversation) (err error) {
+		c = in
+		m.ConversationID, m.OrgID = c.ID, c.OrgID
+		if replyToID != "" {
+			target, err := s.line(repo, c, userID, replyToID)
+			if err != nil || target.Kind == domain.DMLineSystem {
+				return ErrReplyElsewhere
+			}
+			m.ReplyToID = &target.ID
 		}
-		m.UpdatedAt = m.CreatedAt
-	}
-	if err := s.repo.Create(m); err != nil {
+		if c.Kind == domain.DMKindGroup {
+			if m.CreatedAt, err = repo.NextInstant(c.ID); err != nil {
+				return err
+			}
+			m.UpdatedAt = m.CreatedAt
+		}
+		return repo.Create(m)
+	})
+	if err != nil {
 		return nil, err
 	}
 	s.publish(c, dmNews{messageID: m.ID, actorID: userID, at: m.CreatedAt, text: body, via: m.Via, agentName: m.AgentName})
@@ -346,34 +348,36 @@ func (s *DMService) Edit(conversationID, messageID, userID string, superadmin bo
 	return s.EditAs(domain.MessageChanger{UserID: userID, Superadmin: superadmin}, conversationID, messageID, body)
 }
 
-// own: el mensaje de esta conversación que quien cambia puede tocar.
-func (s *DMService) own(by domain.MessageChanger, conversationID, messageID string) (*domain.DMConversation, *domain.DMMessage, error) {
-	c, err := s.mine(conversationID, by.UserID)
-	if err != nil {
-		return nil, nil, err
-	}
-	m, err := s.line(c, by.UserID, messageID)
-	if err != nil {
-		return nil, nil, err
-	}
-	if m.Kind == domain.DMLineSystem {
-		return nil, nil, ErrNotAUserMessage
-	}
-	// Belonging to the conversation is not enough: rewriting what the other
-	// person said is not a thing either of them may do.
-	if m.AuthorUserID != by.UserID && !by.MayChangeOthers() {
-		return nil, nil, ErrNotTheAuthor
-	}
-	return c, m, nil
+// change runs `do` on a message of this conversation that `by` may touch, in
+// the same write that checked it.
+func (s *DMService) change(
+	by domain.MessageChanger, conversationID, messageID string,
+	do func(repo *repository.DMRepository, m *domain.DMMessage) error,
+) (c *domain.DMConversation, m *domain.DMMessage, err error) {
+	err = s.repo.Write(conversationID, by.UserID, func(repo *repository.DMRepository, in *domain.DMConversation) (err error) {
+		c = in
+		if m, err = s.line(repo, c, by.UserID, messageID); err != nil {
+			return err
+		}
+		if m.Kind == domain.DMLineSystem {
+			return ErrNotAUserMessage
+		}
+		// Belonging to the conversation is not enough: rewriting what the other
+		// person said is not a thing either of them may do.
+		if m.AuthorUserID != by.UserID && !by.MayChangeOthers() {
+			return ErrNotTheAuthor
+		}
+		return do(repo, m)
+	})
+	return c, m, err
 }
 
 // EditAs corrige diciendo quién y por dónde (command-and-control-547).
 func (s *DMService) EditAs(by domain.MessageChanger, conversationID, messageID, body string) error {
-	c, m, err := s.own(by, conversationID, messageID)
+	c, m, err := s.change(by, conversationID, messageID, func(repo *repository.DMRepository, _ *domain.DMMessage) error {
+		return repo.Rewrite(messageID, body, by.WrittenVia())
+	})
 	if err != nil {
-		return err
-	}
-	if err := s.repo.Rewrite(messageID, body, by.WrittenVia()); err != nil {
 		return err
 	}
 	s.publish(c, dmNews{messageID: m.ID, actorID: by.UserID, at: m.CreatedAt, edited: true})
@@ -426,14 +430,13 @@ func (s *DMService) Withdraw(conversationID, messageID, userID string, superadmi
 // WithdrawAs retira diciendo quién. Un token sólo lo que escribió un agente;
 // sin aviso en la campana (command-and-control-547).
 func (s *DMService) WithdrawAs(by domain.MessageChanger, conversationID, messageID string) error {
-	c, m, err := s.own(by, conversationID, messageID)
+	c, m, err := s.change(by, conversationID, messageID, func(repo *repository.DMRepository, m *domain.DMMessage) error {
+		if !by.MayWithdraw(m.CreatedVia) {
+			return ErrTokenWithdrawsOnlyAgentWords
+		}
+		return repo.Withdraw(messageID)
+	})
 	if err != nil {
-		return err
-	}
-	if !by.MayWithdraw(m.CreatedVia) {
-		return ErrTokenWithdrawsOnlyAgentWords
-	}
-	if err := s.repo.Withdraw(messageID); err != nil {
 		return err
 	}
 	s.publish(c, dmNews{messageID: m.ID, actorID: by.UserID, at: m.CreatedAt, edited: true})
@@ -476,18 +479,16 @@ func (s *DMService) Member(conversationID, userID string) error {
 // AddAttachment guarda un adjunto de una conversación, si quien lo sube es de
 // ella.
 func (s *DMService) AddAttachment(conversationID, userID string, a *domain.DMAttachment) error {
-	c, err := s.mine(conversationID, userID)
-	if err != nil {
-		return err
-	}
-	if c.Kind == domain.DMKindGroup {
-		if a.CreatedAt, err = s.repo.NextInstant(c.ID); err != nil {
-			return err
-		}
-	}
 	a.ConversationID = conversationID
 	a.UploadedBy = userID
-	return s.repo.AddAttachment(a)
+	return s.repo.Write(conversationID, userID, func(repo *repository.DMRepository, c *domain.DMConversation) (err error) {
+		if c.Kind == domain.DMKindGroup {
+			if a.CreatedAt, err = repo.NextInstant(c.ID); err != nil {
+				return err
+			}
+		}
+		return repo.AddAttachment(a)
+	})
 }
 
 // Attachment: un adjunto, **sólo** para las dos personas de su conversación.

@@ -57,6 +57,7 @@ func (s *DMService) RemoveGroupMember(conversationID, userID, targetID string) (
 	if err != nil {
 		return nil, err
 	}
+	s.announceRemoved(conversationID, targetID)
 	if targetID == userID {
 		s.announceChange(conversationID, userID, line)
 		return nil, nil
@@ -90,6 +91,28 @@ func (s *DMService) Group(conversationID, userID string) (*domain.DMGroupInfo, e
 func (s *DMService) changed(conversationID, userID string, line *domain.DMMessage) (*domain.DMGroupInfo, error) {
 	s.announceChange(conversationID, userID, line)
 	return s.Group(conversationID, userID)
+}
+
+// AnnounceLeft tells what happened in each group somebody was taken out of by
+// leaving the organization. `lines` are the ones those groups keep.
+func (s *DMService) AnnounceLeft(userID string, lines []*domain.DMMessage) {
+	for _, line := range lines {
+		s.announceRemoved(line.ConversationID, userID)
+		s.announceChange(line.ConversationID, userID, line)
+	}
+}
+
+// announceRemoved tells somebody, in all their open apps, that a group is no
+// longer theirs. Also when it was them who left. Which one and nothing else:
+// they can no longer read its name.
+func (s *DMService) announceRemoved(conversationID, userID string) {
+	if s.hub == nil {
+		return
+	}
+	s.hub.Publish(events.Event{
+		Type: "dm-group:removed", UserID: userID,
+		Data: map[string]any{"conversationId": conversationID},
+	})
 }
 
 // announceChange tells the members who are left that the group is another one.

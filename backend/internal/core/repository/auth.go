@@ -76,10 +76,16 @@ func (r *AuthRepository) SoleAdminOrgCount(userID string) (int64, error) {
 	return n, err
 }
 
-// DeleteUser removes a user and all of their org memberships in one tx.
-func (r *AuthRepository) DeleteUser(id string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := leaveGroupsOf(tx, id, ""); err != nil {
+// DMs: the conversations, over the same connection.
+func (r *AuthRepository) DMs() *DMRepository { return NewDMRepository(r.db) }
+
+// DeleteUser removes a user and all of their org memberships in one tx. It
+// answers the line each private group they were in keeps.
+func (r *AuthRepository) DeleteUser(id string) ([]*domain.DMMessage, error) {
+	var left []*domain.DMMessage
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if left, err = leaveGroupsOf(tx, id, ""); err != nil {
 			return err
 		}
 		if err := tx.Where("user_id = ?", id).Delete(&domain.OrgMembership{}).Error; err != nil {
@@ -90,6 +96,7 @@ func (r *AuthRepository) DeleteUser(id string) error {
 		}
 		return tx.Delete(&domain.User{}, "id = ?", id).Error
 	})
+	return left, err
 }
 
 func (r *AuthRepository) FindByUsername(username string) (*domain.User, error) {

@@ -74,19 +74,26 @@ func (r *DMRepository) OpenWith(orgID, userID, otherID string) (*domain.DMConver
 }
 
 func (r *DMRepository) FindConversation(id string) (*domain.DMConversation, error) {
+	c, err := r.findRow(id)
+	if err != nil {
+		return nil, err
+	}
+	if c.Kind == domain.DMKindGroup {
+		if c.Members, err = liveGroupMembers(r.db, c); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// findRow is the conversation without the members of a group.
+func (r *DMRepository) findRow(id string) (*domain.DMConversation, error) {
 	var c domain.DMConversation
 	if err := r.db.First(&c, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrConversationNotFound
 		}
 		return nil, err
-	}
-	if c.Kind == domain.DMKindGroup {
-		members, err := liveGroupMembers(r.db, &c)
-		if err != nil {
-			return nil, err
-		}
-		c.Members = members
 	}
 	return &c, nil
 }
@@ -101,17 +108,14 @@ func (r *DMRepository) FindConversation(id string) (*domain.DMConversation, erro
 // GORM's soft-delete scope silently — the omission that once left withdrawn
 // comments on screen.
 func (r *DMRepository) List(conversationID string, since, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return r.list(conversationID, since, before, limit, false)
+	return r.Page(conversationID, domain.DMPage{Since: since, Before: before, Limit: limit})
 }
 
-// ListWithTombstones es List, pero un mensaje retirado vuelve como lápida en su
-// sitio: sin cuerpo, con `withdrawnAt` y si lo escribió un agente
-// (command-and-control-548).
-func (r *DMRepository) ListWithTombstones(conversationID string, since, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return r.list(conversationID, since, before, limit, true)
-}
-
-func (r *DMRepository) list(conversationID string, since, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
+// Page is List with everything that can be asked. Con Tombstones, un mensaje
+// retirado vuelve como lápida en su sitio: sin cuerpo, con `withdrawnAt` y si
+// lo escribió un agente (command-and-control-548).
+func (r *DMRepository) Page(conversationID string, p domain.DMPage) ([]domain.DMMessageResponse, error) {
+	since, before, limit := p.Since, p.Before, p.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -127,8 +131,11 @@ func (r *DMRepository) list(conversationID string, since, before time.Time, limi
 		// Ver domain/reply.go.
 		Joins("LEFT JOIN dm_messages r ON r.id = m.reply_to_id").
 		Where("m.conversation_id = ?", conversationID)
-	if !tombstones {
+	if !p.Tombstones {
 		q = q.Where("m.deleted_at IS NULL")
+	}
+	if p.NoSystemLines {
+		q = q.Where("m.kind <> ?", domain.DMLineSystem)
 	}
 	if !since.IsZero() {
 		q = q.Where("m.created_at >= ?", since)

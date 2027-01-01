@@ -107,9 +107,13 @@ func TestGroupsArriveOverStoredPairsAndCanGoBack(t *testing.T) {
 	old.ID = "pair-new"
 	must(db.Create(old).Error)
 	must(db.Create(&dmMessageBefore{ID: "n-1", ConversationID: old.ID, OrgID: "org-1", AuthorUserID: "bea", Body: "hi"}).Error)
+	// Somebody leaves the organization and comes back while it runs. It knows
+	// nothing of the groups; the database takes her out of them all the same.
+	must(db.Exec(`DELETE FROM org_memberships WHERE user_id = 'bea'`).Error)
+	must(db.Create(&domain.OrgMembership{OrgID: "org-1", UserID: "bea", Role: domain.OrgRoleMember}).Error)
 	// And forward again.
 	must(db.AutoMigrate(&domain.DMConversation{}, &domain.DMMember{}, &domain.DMMessage{}))
-	if c, err := repo.FindConversation(first); err != nil || !c.Includes("bea") || c.Includes("carla") {
+	if c, err := repo.FindConversation(first); err != nil || !c.Includes("ana") || c.Includes("bea") || c.Includes("carla") {
 		t.Errorf("the group after going back and forth: %+v, %v", c, err)
 	}
 }

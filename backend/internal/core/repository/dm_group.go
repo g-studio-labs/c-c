@@ -129,7 +129,7 @@ func (r *DMRepository) CreateGroup(orgID, name, creatorID string, userIDs []stri
 		if err != nil {
 			return err
 		}
-		if err := insertMembers(tx, c.ID, creatorID, append([]string{creatorID}, others...), at); err != nil {
+		if err := insertMembers(tx, &c, creatorID, append([]string{creatorID}, others...), at); err != nil {
 			return err
 		}
 		people, err := groupPeople(tx, others)
@@ -144,7 +144,7 @@ func (r *DMRepository) CreateGroup(orgID, name, creatorID string, userIDs []stri
 
 // RenameGroup: the same name again changes nothing and leaves no line.
 func (r *DMRepository) RenameGroup(conversationID, userID, name string) (*domain.DMMessage, error) {
-	return r.changeGroup(conversationID, userID, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
+	return r.changeGroup(conversationID, userID, nil, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
 		if c.Name == name {
 			return nil, nil
 		}
@@ -157,7 +157,7 @@ func (r *DMRepository) RenameGroup(conversationID, userID, name string) (*domain
 
 // AddGroupMembers: any member may. Somebody already inside keeps their date.
 func (r *DMRepository) AddGroupMembers(conversationID, userID string, userIDs []string) (*domain.DMMessage, error) {
-	return r.changeGroup(conversationID, userID, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
+	return r.changeGroup(conversationID, userID, userIDs, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
 		var fresh []string
 		for _, id := range distinctExcept(userIDs, userID) {
 			if !c.Includes(id) {
@@ -170,7 +170,7 @@ func (r *DMRepository) AddGroupMembers(conversationID, userID string, userIDs []
 		if err := allInOrg(tx, c.OrgID, fresh); err != nil {
 			return nil, err
 		}
-		if err := insertMembers(tx, c.ID, userID, fresh, at); err != nil {
+		if err := insertMembers(tx, c, userID, fresh, at); err != nil {
 			return nil, err
 		}
 		people, err := groupPeople(tx, fresh)
@@ -184,9 +184,12 @@ func (r *DMRepository) AddGroupMembers(conversationID, userID string, userIDs []
 // RemoveGroupMember takes somebody out: oneself always, somebody else only the
 // owner.
 func (r *DMRepository) RemoveGroupMember(conversationID, userID, targetID string) (*domain.DMMessage, error) {
-	return r.changeGroup(conversationID, userID, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
+	return r.changeGroup(conversationID, userID, nil, func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error) {
 		if targetID == userID {
-			return leaveGroup(tx, c, userID, at)
+			if _, err := deleteMember(tx, c.ID, userID); err != nil {
+				return nil, err
+			}
+			return systemLine(tx, c, userID, at, domain.DMGroupEvent{Action: domain.DMGroupLeft})
 		}
 		if c.OwnerID() != userID {
 			return nil, ErrNotGroupOwner
@@ -198,7 +201,7 @@ func (r *DMRepository) RemoveGroupMember(conversationID, userID, targetID string
 		if err != nil {
 			return nil, err
 		}
-		if err := deleteMember(tx, c.ID, targetID); err != nil {
+		if _, err := deleteMember(tx, c.ID, targetID); err != nil {
 			return nil, err
 		}
 		return systemLine(tx, c, userID, at, domain.DMGroupEvent{Action: domain.DMGroupRemoved, People: people})
@@ -207,13 +210,21 @@ func (r *DMRepository) RemoveGroupMember(conversationID, userID, targetID string
 
 // changeGroup runs one change with the group locked, so that two of them cannot
 // both decide on the same list of members.
+//
+// `joining` are the people it may let in. Their memberships are locked before
+// the group, the order RemoveMember uses, so the two never wait for each other.
 func (r *DMRepository) changeGroup(
-	conversationID, userID string,
+	conversationID, userID string, joining []string,
 	change func(tx *gorm.DB, c *domain.DMConversation, at time.Time) (*domain.DMMessage, error),
 ) (*domain.DMMessage, error) {
 	var line *domain.DMMessage
 	err := r.db.Transaction(func(tx *gorm.DB) error {
-		c, err := lockConversation(tx, conversationID)
+		if len(joining) > 0 {
+			if err := holdMemberships(tx, conversationID, joining); err != nil {
+				return err
+			}
+		}
+		c, err := lockConversation(tx, conversationID, "UPDATE")
 		if err != nil {
 			return err
 		}
@@ -233,9 +244,37 @@ func (r *DMRepository) changeGroup(
 	return line, err
 }
 
-func lockConversation(tx *gorm.DB, id string) (*domain.DMConversation, error) {
+// Write runs a write of one person in a conversation they belong to, with the
+// repository it has to use. In a group it holds the group against changes until
+// the write commits: nobody is taken out between the check and what they write.
+// The people of a pair never change, so a pair takes no transaction and no lock.
+func (r *DMRepository) Write(conversationID, userID string, do func(r *DMRepository, c *domain.DMConversation) error) error {
+	c, err := r.findRow(conversationID)
+	if err != nil {
+		return err
+	}
+	if c.Kind != domain.DMKindGroup {
+		if !c.Includes(userID) {
+			return ErrConversationNotFound
+		}
+		return do(r, c)
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// SHARE: the writers do not wait for each other, only for a change.
+		c, err := lockConversation(tx, conversationID, "SHARE")
+		if err != nil {
+			return err
+		}
+		if !c.Includes(userID) {
+			return ErrConversationNotFound
+		}
+		return do(NewDMRepository(tx), c)
+	})
+}
+
+func lockConversation(tx *gorm.DB, id, strength string) (*domain.DMConversation, error) {
 	var c domain.DMConversation
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&c, "id = ?", id).Error
+	err := tx.Clauses(clause.Locking{Strength: strength}).First(&c, "id = ?", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrConversationNotFound
 	}
@@ -252,7 +291,18 @@ func lockConversation(tx *gorm.DB, id string) (*domain.DMConversation, error) {
 
 // leaveGroupsOf takes somebody out of every group of an organization, or of all
 // of them with orgID empty. For when they leave it or their account is deleted.
-func leaveGroupsOf(tx *gorm.DB, userID, orgID string) error {
+// It answers the line each group keeps.
+//
+// The membership is locked first: whoever is adding them to a group right now
+// either finishes before the list is read, or finds them gone.
+func leaveGroupsOf(tx *gorm.DB, userID, orgID string) ([]*domain.DMMessage, error) {
+	held := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID)
+	if orgID != "" {
+		held = held.Where("org_id = ?", orgID)
+	}
+	if err := held.Order("org_id").Find(&[]domain.OrgMembership{}).Error; err != nil {
+		return nil, err
+	}
 	q := tx.Table("dm_members m").Joins("JOIN dm_conversations c ON c.id = m.conversation_id").
 		Where("m.user_id = ?", userID)
 	if orgID != "" {
@@ -260,33 +310,53 @@ func leaveGroupsOf(tx *gorm.DB, userID, orgID string) error {
 	}
 	var ids []string
 	if err := q.Order("c.id").Pluck("c.id", &ids).Error; err != nil {
-		return err
+		return nil, err
 	}
+	var lines []*domain.DMMessage
 	for _, id := range ids {
-		c, err := lockConversation(tx, id)
+		c, err := lockConversation(tx, id, "UPDATE")
 		if err != nil {
-			return err
+			return nil, err
 		}
 		at, err := nextInstant(tx, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if _, err := leaveGroup(tx, c, userID, at); err != nil {
-			return err
+		gone, err := deleteMember(tx, id, userID)
+		if err != nil {
+			return nil, err
 		}
+		if !gone {
+			// They left it by themself while this waited for the group.
+			continue
+		}
+		line, err := systemLine(tx, c, userID, at, domain.DMGroupEvent{Action: domain.DMGroupLeft})
+		if err != nil {
+			return nil, err
+		}
+		lines = append(lines, line)
 	}
-	return nil
+	return lines, nil
 }
 
-func leaveGroup(tx *gorm.DB, c *domain.DMConversation, userID string, at time.Time) (*domain.DMMessage, error) {
-	if err := deleteMember(tx, c.ID, userID); err != nil {
-		return nil, err
+// deleteMember takes somebody out together with what their bell kept of the
+// group: its rows name the group and open a conversation they no longer have.
+// It answers whether they were in it.
+func deleteMember(tx *gorm.DB, conversationID, userID string) (bool, error) {
+	res := tx.Where("conversation_id = ? AND user_id = ?", conversationID, userID).Delete(&domain.DMMember{})
+	if res.Error != nil || res.RowsAffected == 0 {
+		return false, res.Error
 	}
-	return systemLine(tx, c, userID, at, domain.DMGroupEvent{Action: domain.DMGroupLeft})
+	return true, tx.Where("user_id = ? AND group_key = ?", userID, domain.DMGroup(conversationID)).
+		Delete(&domain.Notification{}).Error
 }
 
-func deleteMember(tx *gorm.DB, conversationID, userID string) error {
-	return tx.Where("conversation_id = ? AND user_id = ?", conversationID, userID).Delete(&domain.DMMember{}).Error
+// holdMemberships keeps these people in the organization of a conversation
+// until the transaction ends. Whether all of them are in it, allInOrg answers.
+func holdMemberships(tx *gorm.DB, conversationID string, userIDs []string) error {
+	return tx.Clauses(clause.Locking{Strength: "SHARE"}).
+		Where("org_id = (SELECT org_id FROM dm_conversations WHERE id = ?) AND user_id IN ?", conversationID, userIDs).
+		Order("user_id").Find(&[]domain.OrgMembership{}).Error
 }
 
 // NextInstant dates what is written in a group: after everything it already
@@ -308,10 +378,10 @@ func nextInstant(tx *gorm.DB, conversationID string) (time.Time, error) {
 	return at, err
 }
 
-func insertMembers(tx *gorm.DB, conversationID, addedByID string, userIDs []string, at time.Time) error {
+func insertMembers(tx *gorm.DB, c *domain.DMConversation, addedByID string, userIDs []string, at time.Time) error {
 	rows := make([]domain.DMMember, len(userIDs))
 	for i, id := range userIDs {
-		rows[i] = domain.DMMember{ConversationID: conversationID, UserID: id, AddedByID: addedByID, JoinedAt: at}
+		rows[i] = domain.DMMember{ConversationID: c.ID, GroupOrgID: c.OrgID, UserID: id, AddedByID: addedByID, JoinedAt: at}
 	}
 	return tx.Create(&rows).Error
 }
@@ -327,12 +397,15 @@ func systemLine(tx *gorm.DB, c *domain.DMConversation, actorID string, at time.T
 	return m, tx.Create(m).Error
 }
 
+// allInOrg refuses people from outside the organization, and keeps in it the
+// ones it counted until the transaction ends.
 func allInOrg(tx *gorm.DB, orgID string, userIDs []string) error {
-	var n int64
-	if err := tx.Model(&domain.OrgMembership{}).Where("org_id = ? AND user_id IN ?", orgID, userIDs).Count(&n).Error; err != nil {
+	var rows []domain.OrgMembership
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("org_id = ? AND user_id IN ?", orgID, userIDs).
+		Order("user_id").Find(&rows).Error; err != nil {
 		return err
 	}
-	if n < int64(len(userIDs)) {
+	if len(rows) < len(userIDs) {
 		return ErrNotColleagues
 	}
 	return nil

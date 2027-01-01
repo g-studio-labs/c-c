@@ -263,11 +263,17 @@ func (r *OrganizationRepository) UpdateMemberRole(orgID, userID string, role dom
 	return nil
 }
 
-func (r *OrganizationRepository) RemoveMember(orgID, userID string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		// Before the membership goes: coming back to the organization must not
-		// bring back the groups.
-		if err := leaveGroupsOf(tx, userID, orgID); err != nil {
+// DMs: the conversations, over the same connection.
+func (r *OrganizationRepository) DMs() *DMRepository { return NewDMRepository(r.db) }
+
+// RemoveMember takes somebody out of the organization and of its private
+// groups: coming back must not bring them back. It answers the line each group
+// keeps.
+func (r *OrganizationRepository) RemoveMember(orgID, userID string) ([]*domain.DMMessage, error) {
+	var left []*domain.DMMessage
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if left, err = leaveGroupsOf(tx, userID, orgID); err != nil {
 			return err
 		}
 		res := tx.Where("org_id = ? AND user_id = ?", orgID, userID).Delete(&domain.OrgMembership{})
@@ -279,6 +285,7 @@ func (r *OrganizationRepository) RemoveMember(orgID, userID string) error {
 		}
 		return nil
 	})
+	return left, err
 }
 
 // CountAdmins returns how many admins an org has (used to block removing the
