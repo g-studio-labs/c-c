@@ -621,3 +621,44 @@ async fn opening_a_channel_says_whether_it_is_followed() {
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!follows());
 }
+
+/// Leaving and coming back in says «none» and then the same one again.
+///
+/// Catches: the one said first, slower, leaving the numbers of the rail in
+/// what nobody asks for any more, whichever of the two it is.
+#[tokio::test]
+async fn the_numbers_are_of_the_last_organization_said() {
+    for (before, first, last) in [(Some("o1"), None, Some("o1")), (None, Some("o1"), None)] {
+        let rig = rig().await;
+        if before.is_some() {
+            rig.follow(before).await;
+        }
+        let orgs = rig.answers.0.lock().unwrap()["GET /api/v1/organizations/"].1.clone();
+        let slow = rig.answers.held("GET /api/v1/organizations/", orgs);
+        let (core, org_id) = (rig.core.clone(), first.map(str::to_string));
+        let late = tokio::spawn(async move { core.comms_action(CommsAction::FollowOrg { org_id }).await });
+        until("the list is on its way", || slow.held() > 0).await;
+        rig.follow(last).await;
+        slow.open();
+        late.await.unwrap().unwrap();
+        assert_eq!(rig.core.counters().state().org_id.as_deref(), last);
+    }
+}
+
+/// Catches: a channel that could not be opened taking the core back to its
+/// organization once the page is in another.
+#[tokio::test]
+async fn what_could_not_be_opened_does_not_bring_its_organization_back() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    let spaces = "GET /api/v1/task-spaces/?orgId=o2";
+    let there = rig.answers.0.lock().unwrap()[spaces].1.clone();
+    rig.answers.fail(spaces, 503, "down");
+    assert_ne!(code(rig.look(channel("z"), "o2").await), "not-found");
+    rig.follow(Some("o1")).await;
+    rig.answers.set(spaces, there);
+    rig.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o1"));
+    assert!(!rig.core.comms().state().on_screen);
+}

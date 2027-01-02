@@ -236,6 +236,8 @@ pub(crate) struct PageData {
     unopened: Option<CommsPlace>,
     /// The organization the page asked for last.
     wanted_org: Option<String>,
+    /// Which of the times it said whom to follow is the last one.
+    follow: u64,
     /// It could not be followed: the list of organizations did not arrive.
     unfollowed: bool,
     media: Tab<ChatMediaItem>,
@@ -388,15 +390,23 @@ impl Core {
         if unfollowed {
             self.page_org(org_id).await;
         }
-        let (turn, unopened) = self.page_data(|data| (data.look, data.unopened.take()));
+        let (turn, unopened, org_id) = self.page_data(|data| (data.look, data.unopened.take(), data.wanted_org.clone()));
         if let Some(at) = unopened {
+            // The page went to another organization without saying where in it.
+            if matches!(&at, CommsPlace::Conversation { org_id: Some(of), .. } if Some(of) != org_id.as_ref()) {
+                return;
+            }
             let _ = self.page_go(turn, at).await;
         }
     }
 
     async fn page_org(&self, org_id: Option<String>) {
         let org_id = org_id.filter(|id| !id.is_empty());
-        self.page_data(|data| data.unfollowed = false);
+        let turn = self.page_data(|data| {
+            data.unfollowed = false;
+            data.follow += 1;
+            data.follow
+        });
         if let Some(org_id) = &org_id {
             match self.page_stand_in(org_id).await {
                 Ok(true) => {}
@@ -413,6 +423,10 @@ impl Core {
             if state.current_org_id.is_some() && !state.loading {
                 self.orgs().load().await;
             }
+        }
+        // The one asked for meanwhile brings its own.
+        if self.page_data(|data| data.follow) != turn {
+            return;
         }
         self.requests().org_changed();
         self.comms().publish();

@@ -52,18 +52,20 @@ export default function VoiceChat({ spaceId, spaceName }: { spaceId: string; spa
   // Sólo si el hilo cargado es otro. Estando en el canal ya suele estar puesto
   // —`ChannelView` lo pidió al entrar— y volver a pedirlo por abrir el panel
   // sería una petición por cada vez que se pulsa el botón.
-  const mine = useRef(false);
+  const mine = useRef<number | null>(null);
   useEffect(() => {
     if (openSpaceId === spaceId) return;
-    mine.current = true;
     void open(spaceId).catch(() => {});
+    mine.current = useChatStore.getState().opens;
   }, [openSpaceId, spaceId, open]);
   // What this opened stays in front for the core, unannounced and read as it
-  // arrives, until it is let go of. What the channel opened is the channel's.
+  // arrives, until it is let go of. What the channel opened, also after this, is
+  // the channel's.
   useEffect(
     () => () => {
-      if (mine.current && useChatStore.getState().spaceId === spaceId) close();
-      mine.current = false;
+      const now = useChatStore.getState();
+      if (now.opens === mine.current && now.spaceId === spaceId) close();
+      mine.current = null;
     },
     [spaceId, close],
   );
