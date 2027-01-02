@@ -105,14 +105,26 @@ function oldNotes(raw: string): unknown {
   }
 }
 
+/**
+ * Until the notes were the core's, the desktop kept them here, of whoever is
+ * in. They go away only once the core says it has them.
+ */
+async function giveOldNotes(): Promise<void> {
+  const old = localStorage.getItem(OLD_NOTES);
+  if (!old || !useAuthStore.getState().session) return;
+  const { error, state } = await core.library.ask({ ask: "adoptNotes", record: oldNotes(old) });
+  state.forEach(heard);
+  if (!error) localStorage.removeItem(OLD_NOTES);
+}
+
 export async function connectLibraryToCore(): Promise<void> {
   await core.on("library", heard);
-  const old = localStorage.getItem(OLD_NOTES);
-  // Until the notes were the core's, the desktop kept them here. Of whoever is
-  // in: with nobody in they wait for the next start.
-  if (old && core.library.adoptsNotes && useAuthStore.getState().session) {
-    const { error } = await core.library.ask({ ask: "adoptNotes", record: oldNotes(old) });
-    if (!error) localStorage.removeItem(OLD_NOTES);
+  if (core.library.adoptsNotes) {
+    let given = giveOldNotes().catch(() => {});
+    // With nobody in, as soon as someone comes in. The store knows of them a
+    // moment before the core does, so a refusal is not the end of it.
+    useAuthStore.subscribe(() => void (given = given.then(giveOldNotes).catch(() => {})));
+    await given;
   }
   (await core.library.state()).forEach(heard);
 }

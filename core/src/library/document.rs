@@ -59,12 +59,14 @@ impl Library {
         let first = self.send("PUT", &path, Some(Value::Object(fields.clone()))).await;
         let saved = match first {
             Err(error) if place.is_conflict(&error) => {
-                let sent = self.quietly(|data| data.doubtful.remove(&path)).unwrap_or_default();
+                // Forgotten only once it is known: this reading may fail too.
+                let sent = self.read(|data| data.doubtful.get(&path).cloned()).unwrap_or_default();
                 if sent.is_empty() {
                     return Err(error);
                 }
                 let read = self.fetch(&place.source()).await?.unwrap_or_default();
                 let Some(there) = place.text(&read).filter(|there| sent.iter().any(|body| *body == text_of(there, "body"))) else {
+                    self.quietly(|data| data.doubtful.remove(&path));
                     return Err(error);
                 };
                 fields.insert("baseHash".into(), there["bodyHash"].clone());
@@ -74,7 +76,7 @@ impl Library {
         };
         self.quietly(|data| match &saved {
             Ok(_) => drop(data.doubtful.remove(&path)),
-            Err(ApiError::Network(_)) => {
+            Err(error) if error.in_doubt() => {
                 if let Some(body) = fields.get("body").and_then(Value::as_str) {
                     data.doubtful.entry(path).or_default().push(body.to_string());
                 }

@@ -460,7 +460,7 @@ impl Library {
             DropNote { id, target, at } => Ok(self.drop_note(&id, &target, at).await),
             StepNote { id, up } => Ok(self.step_note(&id, up).await),
             FindNotes { query } => Ok(self.find_notes(&query).await),
-            AdoptNotes { record } => Ok(self.adopt_notes(record)),
+            AdoptNotes { record } => self.adopt_notes(record),
 
             LoadDocMarks { org_id } => Ok(self.load_marks(&org_id).await),
             OpenDoc { owner, turn } => self.open_doc(owner, turn).await,
