@@ -257,14 +257,7 @@ impl Core {
             Paint => answer(me.page_paint()),
             FollowOrg { org_id } => answer(me.page_org(org_id).await),
             CatchUp { after_cut } => answer(me.stream().catch_up_comms(after_cut)),
-            Heard { event, data } => {
-                // A core that hears by itself does this in `Orgs::server_event`.
-                if matches!(event.as_str(), "org:membership" | "org:role") {
-                    let me = me.clone();
-                    crate::rt::spawn(async move { me.page_membership().await });
-                }
-                answer(me.stream().comms_event(&ServerEvent { event, data }))
-            }
+            Heard { event, data } => answer(me.stream().comms_event(&ServerEvent { event, data })),
 
             Look { at } => answer(me.page_look(at).await?),
             OlderMessages => {
@@ -387,13 +380,6 @@ impl Core {
         if let Some(wanted) = self.page_data(|data| data.wanted_org.clone()) {
             self.orgs().set_current(&wanted);
         }
-    }
-
-    async fn page_membership(&self) {
-        // The token says what they belong to.
-        self.refresh_access_token().await;
-        self.page_reload_orgs().await;
-        self.requests().org_changed();
     }
 
     /// What the page asked for while the server was not there.

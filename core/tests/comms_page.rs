@@ -531,21 +531,40 @@ async fn whoever_was_a_viewer_writes_as_soon_as_the_server_lets_them() {
     assert_eq!(code(rig.act(say()).await), "viewer-read-only");
 }
 
-/// The desktop's stream is not the core's: it is told what was heard.
-///
-/// Catches: the core going on with the organizations of before, where one
-/// just joined has no name and cannot be entered.
+/// Catches: going on with the role of before when it changes while they are
+/// inside; refusing what the new one allows.
 #[tokio::test]
-async fn joining_an_organization_reaches_the_core_of_the_desktop_page() {
-    for event in ["org:membership", "org:role"] {
-        let rig = rig().await;
-        rig.follow(Some("o2")).await;
-        let org = |id: &str| json!({ "id": id, "name": id, "slug": id, "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" });
-        rig.answers.set("GET /api/v1/organizations/", json!([org("o1"), org("o2"), org("o3")]));
-        rig.act(CommsAction::Heard { event: event.into(), data: "{}".into() }).await.unwrap();
-        until("it is in the list", || rig.core.orgs().state().orgs.len() == 3).await;
-        assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o2"));
-    }
+async fn whoever_goes_from_viewer_to_member_can_write() {
+    let rig = rig().await;
+    let org = |role: &str| json!([{ "id": "o1", "name": "o1", "slug": "o1", "role": role, "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }]);
+    rig.answers.set("GET /api/v1/organizations/", org("viewer"));
+    rig.follow(Some("o1")).await;
+    rig.look(channel("a"), "o1").await.unwrap();
+    let role = || rig.core.orgs().state().current().map(|org| org.role.clone());
+    assert_eq!(role().as_deref(), Some("viewer"));
+    rig.answers.set("GET /api/v1/organizations/", org("member"));
+    rig.hear("org:role", json!({ "orgId": "o1", "role": "member" }));
+    until("the role is the new one", || role().as_deref() == Some("member")).await;
+    assert!(rig.core.chat().state().can_write);
+    rig.act(CommsAction::SendMessage { conversation: channel("a"), body: "hola".into(), reply_to_id: None }).await.unwrap();
+    assert_eq!(rig.asked("POST", "/api/v1/task-spaces/a/chat").await.len(), 1);
+}
+
+/// Catches: a request of the organization they have just joined that is not
+/// told of until another one changes.
+#[tokio::test]
+async fn a_request_of_an_organization_just_joined_is_told_of() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    rig.answers.set("GET /api/v1/requests", json!([{ "id": "r9", "code": "pa-9", "orgId": "o3", "kind": "decide", "status": "open", "canAnswer": true }]));
+    rig.act(CommsAction::CountRequests).await.unwrap();
+    let elsewhere = || rig.core.requests().state().elsewhere.into_iter().map(|there| there.org_name).collect::<Vec<_>>();
+    assert!(elsewhere().is_empty());
+    let mut orgs = rig.answers.0.lock().unwrap()["GET /api/v1/organizations/"].1.clone();
+    orgs.as_array_mut().unwrap().push(json!({ "id": "o3", "name": "Norte", "slug": "o3", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }));
+    rig.answers.set("GET /api/v1/organizations/", orgs);
+    rig.hear("org:membership", json!({ "orgId": "o3" }));
+    until("it is told of", || elsewhere() == ["Norte"]).await;
 }
 
 /// Catches: two organizations asked for while the list is on its way, and the
