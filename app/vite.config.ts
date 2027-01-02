@@ -22,6 +22,17 @@ export default defineConfig(async ({ mode }) => ({
     },
   },
 
+  // pdf.js's worker is an `.mjs`, and nginx has no type for that: it went out as
+  // `application/octet-stream`, which with `nosniff` no browser runs, and no PDF
+  // opened on the web. As `.js` it has its type, and is compressed too.
+  build: {
+    rollupOptions: {
+      output: {
+        assetFileNames: ({ names }) => `assets/[name]-[hash]${names[0]?.endsWith(".mjs") ? ".js" : "[extname]"}`,
+      },
+    },
+  },
+
   // Keep function and class names through minification.
   //
   // Without this a crash reports its component stack as `swt@…`, `iwt@…` — the
