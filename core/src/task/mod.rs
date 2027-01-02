@@ -11,6 +11,7 @@ mod edit;
 mod files;
 mod flow;
 mod git_panel;
+mod links;
 mod mention;
 mod new;
 mod pages;
@@ -22,6 +23,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+pub use links::{sheet_links, LinkRelation, LinkTarget, SheetLink, SheetLinkGroup, SheetLinks};
 pub use git_panel::{git_panel, is_github_url, GitBranchRow, GitCommitRow, GitPanel, GitPrRow};
 pub use actions::{is_pull_url, move_question, move_targets, MoveGroup, MoveTarget, Question, MAX_HANDOFF, MAX_TASK_TITLE};
 pub use compose::{compose, continue_list, ComposeAction, ComposeEdit};
@@ -47,7 +49,7 @@ pub use reported::{decision_href, describe_agent, reported_rows, sheet_decisions
 pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use types::{
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, GitSummary, OutboundMessage, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
-    TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
+    TaskComment, TaskDetail, TaskDocPage, TaskDocLink, CoverageSection, CoverageTask, DocCoverage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
 };
 
 use crate::dates::due_day;
@@ -283,21 +285,22 @@ pub(crate) fn is_task_id(written: &str) -> bool {
 
 impl Tasks {
     /// Abre la tarea que nombra un enlace: por su id, o por como se la
-    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `false`
-    /// si con ese nombre no hay ninguna. Lo usan los enlaces de un documento
-    /// y los de un mensaje.
-    pub async fn open_written(&self, written: &str) -> bool {
+    /// nombra fuera (`proteus-12`), que el servidor dice cuál es. `Ok(false)`
+    /// si el servidor contesta que con ese nombre no hay ninguna; un error es
+    /// que no se le pudo preguntar, y no quiere decir que no exista.
+    pub async fn open_written(&self, written: &str) -> Result<bool, ApiError> {
         if is_task_id(written) {
             self.open(written).await;
-            return true;
+            return Ok(true);
         }
         let named: String = written.bytes().map(|byte| if byte.is_ascii_alphanumeric() || byte == b'-' { (byte as char).to_string() } else { format!("%{byte:02X}") }).collect();
         match self.core.get::<TaskDetail>(&format!("/api/v1/tasks/by-ref/{named}")).await {
             Ok(detail) => {
                 self.open(&detail.task.id).await;
-                true
+                Ok(true)
             }
-            Err(_) => false,
+            Err(ApiError::Server { status: 400 | 404, .. }) => Ok(false),
+            Err(error) => Err(error),
         }
     }
 }
@@ -449,16 +452,36 @@ impl Tasks {
 
     /// Cambia campos de la tarea abierta.
     pub async fn update(&self, patch: TaskPatch) -> Result<(), ApiError> {
-        let task_id = self.open_id()?;
+        self.send_patch(&self.open_id()?, patch).await
+    }
+
+    async fn send_patch(&self, task_id: &str, patch: TaskPatch) -> Result<(), ApiError> {
         let body = patch_body(&patch)?;
         let detail: TaskDetail =
             self.core.call("PATCH", &format!("/api/v1/tasks/{task_id}"), Some(body)).await?;
         let list_id = detail.task.list_id.clone();
-        self.install(&task_id, detail);
+        self.install(task_id, detail);
         // Si cambió de lista, las columnas se fueron con la anterior.
-        self.ensure_columns(&task_id, &list_id).await;
-        self.tell_my_work(&task_id, false);
+        self.ensure_columns(task_id, &list_id).await;
+        self.tell_my_work(task_id, false);
         Ok(())
+    }
+
+    /// Cambia quién o qué lleva la tarea abierta. El servidor sólo recibe la
+    /// lista entera, así que los cambios van de uno en uno y sobre lo que
+    /// acaba de contestar: dos toques seguidos, o alguien asignando desde otro
+    /// sitio, no se pisan. `patch` contesta `None` si ya está como se quiere.
+    pub(super) async fn change_list(&self, patch: impl FnOnce(&TaskDetail) -> Option<TaskPatch>) -> Result<(), ApiError> {
+        let task_id = self.open_id()?;
+        let _turn = self.core.own().listing.lock().await;
+        let detail: TaskDetail = self.core.get(&format!("/api/v1/tasks/{task_id}")).await?;
+        match patch(&detail) {
+            Some(patch) => self.send_patch(&task_id, patch).await,
+            None => {
+                self.install(&task_id, detail);
+                Ok(())
+            }
+        }
     }
 
     /// Mueve la tarea abierta a otra columna.

@@ -287,6 +287,46 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			LastAuthorID:   "u2",
 			OtherReadAt:    &day,
 		},
+		// A private group: its row, a line cac left in it, and who is in it. Its
+		// events are in `service/core_contract_test.go`, taken from the hub.
+		"dm_group_summary.json": DMSummary{
+			ConversationID: "g1",
+			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",
+			Name:           "Mudanza",
+			Unread:         2,
+			LastMessageAt:  &day,
+			LastBody:       "yo llevo la caja",
+			LastAuthorID:   "u2",
+			Kind:           DMKindGroup,
+			MemberCount:    3,
+			LastAuthorName: "Luis Mora",
+		},
+		"dm_group_line.json": DMMessageResponse{
+			ID:             "s1",
+			ConversationID: "g1",
+			AuthorUserID:   "u2",
+			AuthorName:     "Luis Mora",
+			CreatedAt:      day,
+			UpdatedAt:      day,
+			Reactions:      []ReactionSummary{},
+			Kind:           DMLineSystem,
+			Event: &DMGroupEvent{
+				Action:       DMGroupRenamed,
+				People:       []DMGroupPerson{{ID: "u1", Name: "Ana Pérez"}},
+				Name:         "Mudanza",
+				PreviousName: "Plan",
+			},
+		},
+		"dm_group_info.json": DMGroupInfo{
+			ConversationID: "g1",
+			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",
+			Kind:           DMKindGroup,
+			Name:           "Mudanza",
+			CreatedAt:      day,
+			Members: []DMGroupMember{{
+				UserID: "u2", Username: "luis", Name: "Luis Mora", AddedByID: "u2", JoinedAt: day, Owner: true, LastReadAt: &day,
+			}},
+		},
 		// La comunicación: una línea de un canal y una de un directo, con su
 		// cita y sus reacciones, la última línea de un canal para su fila en la
 		// lista, a quién se puede escribir y el aviso de que el otro leyó.
@@ -330,8 +370,9 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			Body:         "Grabación lista",
 			CreatedAt:    day,
 		},
-		"user_summary.json":  UserSummary{ID: "u2", Username: "luis", Name: "Luis Mora", LastSeenAt: &day},
-		"dm_read_event.json": DMReadEvent{ConversationID: "c1", UserID: "u2", At: day},
+		"user_summary.json":           UserSummary{ID: "u2", Username: "luis", Name: "Luis Mora", LastSeenAt: &day},
+		"dm_read_event.json":          DMReadEvent{ConversationID: "c1", UserID: "u2", At: day},
+		"presence_changed_event.json": PresenceChangedData{UserID: "u2", LastSeenAt: day},
 		"server_response.json": ServerResponse{
 			ID:                "s1",
 			OrgID:             "35d32154-922f-47dc-a6d9-051d4e78ae8a",
@@ -374,6 +415,7 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 		"doc_points.json":     docPointsContract(),
 		"doc_point_wire.json": docPointWireContract(),
 		"day_brief.json":      briefContract(),
+		"doc_coverage.json":   coverageContract(),
 	}
 
 	dir := filepath.Join("..", "..", "..", "..", "core", "tests", "fixtures")
@@ -527,6 +569,19 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			PageID: "pg1", Title: "Architecture", OwnerKind: "space", OwnerID: "sp1",
 			Path: "Command and control", URL: "/tasks?doc=space:sp1&page=pg1",
 		}},
+		RequirementsWithoutText: 1,
+		Links: []TaskDocLink{{
+			ID: "l1", Rel: RelSatisfies, PageID: "pg1", SectionID: "sec1", OwnerKind: "space", OwnerID: "sp1",
+			Title: "Time clock requirements", Heading: "Overtime", Text: "Over 8 hours is paid double.",
+			TextTruncated: true, Path: "Command and control",
+			URL: "/tasks?doc=space:sp1&page=pg1&section=sec1", LinkedHash: "9f2c", LinkedAt: at,
+			Changed: true, ReviewedAt: &at, ReviewedBy: "Ana Pérez",
+		}, {
+			ID: "l2", Rel: RelPlannedIn, Tab: "runbook", SectionID: "sec2", OwnerKind: "space", OwnerID: "sp1",
+			Title: "runbook", Heading: "Rollout", Path: "Command and control",
+			URL: "/tasks?doc=space:sp1&tab=runbook&section=sec2", LinkedHash: "11aa", LinkedAt: at,
+			Removed: true, Inherited: true, FromTaskID: "t0", FromTaskRef: "command-and-control-1",
+		}},
 		OutboundMessages: []OutboundMessage{{
 			RequestCode:    "req-7k2m9x",
 			Destination:    "Basecamp thread",
@@ -540,6 +595,18 @@ func fullTaskDetail(day time.Time) TaskDetail {
 			SentURL:        "https://3.basecamp.com/1/buckets/2/messages/9#__recording_10",
 			SentAt:         &at,
 		}},
+	}
+}
+
+func coverageContract() DocCoverage {
+	task := CoverageTask{LinkID: "l1", Rel: RelSatisfies, TaskID: "t1", Ref: "command-and-control-12",
+		Title: "Overtime is counted", Status: ReportInProgress, Changed: true}
+	return DocCoverage{
+		PageID: "pg1", Tab: "runbook", Title: "Time clock requirements", Tasks: []CoverageTask{task},
+		Sections: []CoverageSection{
+			{SectionID: "sec1", Heading: "Overtime", Level: 2, Tasks: []CoverageTask{task}},
+			{SectionID: "sec2", Heading: "Holidays", Level: 2, Tasks: []CoverageTask{}},
+		},
 	}
 }
 

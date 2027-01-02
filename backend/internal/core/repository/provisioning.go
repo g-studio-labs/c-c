@@ -150,6 +150,9 @@ func (r *ProvisioningRepository) StartWithGrant(run *domain.ProvisioningRun, now
 		res := tx.Model(&domain.ProvisioningRequest{}).
 			Where("id = ? AND server_id = ? AND status = ? AND grant_expires_at > ? AND playbook = ? AND config_seq = ? AND run_id = ''",
 				run.RequestID, run.ServerID, domain.ProvisioningRequestApproved, now, run.Playbook, run.ConfigSeq).
+			// The grant dies when the server's config moves to another package
+			// or version. Same statement, so nothing slips between the two.
+			Where("package_hash = COALESCE((SELECT c.package_hash FROM server_config_versions c WHERE c.server_id = ? ORDER BY c.seq DESC LIMIT 1), '')", run.ServerID).
 			Updates(map[string]any{"status": domain.ProvisioningRequestRunning, "run_id": run.ID})
 		if res.Error != nil {
 			return res.Error

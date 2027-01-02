@@ -1,0 +1,34 @@
+name: playbooks
+
+# infra/ansible is published to cac as a package, and cac refuses one that looks like it carries a secret. The backend
+# suite holds that, but it only runs on main, where a red blocks every deploy: here it runs on the pull request.
+on:
+  pull_request:
+    paths:
+      - "infra/ansible/**"
+      - "backend/internal/core/domain/**"
+      - ".github/workflows/playbooks.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: playbooks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  publishable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          check-latest: true
+          cache-dependency-path: backend/go.sum
+      - run: go test ./internal/core/domain -run 'TestPackageOfThisRepositorysPlaybooks' -count=1 -v

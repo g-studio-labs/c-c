@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /**
  * Las reuniones periódicas de la org (#122).
@@ -63,7 +63,10 @@ describe("reuniones", () => {
     fireEvent.click(screen.getByRole("button", { name: /^(editar|edit)$/i }));
 
     // La diaria se enseña como los siete días marcados.
-    const day = (n: string) => screen.getByRole("button", { name: n });
+    // Se buscan dentro de su fila: por toda la ficha, cada búsqueda por nombre
+    // mide también los botones de alrededor, y eran catorce.
+    const week = within(screen.getByText("Mon").parentElement!);
+    const day = (n: string) => week.getByRole("button", { name: n });
     for (const d of ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]) {
       expect(day(d).getAttribute("aria-pressed")).toBe("true");
     }

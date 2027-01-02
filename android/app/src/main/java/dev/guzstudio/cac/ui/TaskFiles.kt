@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import dev.guzstudio.cac.core.safeFileName
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.data.CoreRepository
 import java.io.File
@@ -150,13 +151,15 @@ internal fun FileCard(name: String, detail: String?, onOpen: () -> Unit, modifie
 internal fun sharedFiles(context: Context): File = File(context.cacheDir, "shared")
 
 /** Downloads a file of the open task and hands it to whatever app opens it. False: it could not be opened. */
-internal suspend fun openTaskFile(context: Context, repository: CoreRepository, id: String, name: String): Boolean {
+internal suspend fun openTaskFile(context: Context, repository: CoreRepository, id: String, name: String): Boolean =
+    openDownloaded(context, id, name) { repository.core().taskFile(id) }
+
+/** The same for any file the server hands over; `folder` keeps two files of one name apart. */
+internal suspend fun openDownloaded(context: Context, folder: String, name: String, load: suspend () -> ByteArray): Boolean {
     val uri = runCatching {
-        val bytes = repository.core().taskFile(id)
+        val bytes = load()
         withContext(Dispatchers.IO) {
-            // The name was put by whoever uploaded it: only its own last part.
-            val safe = File(name).name.ifBlank { "file" }.takeUnless { it == ".." } ?: "file"
-            val file = File(File(sharedFiles(context), id).apply { mkdirs() }, safe)
+            val file = File(File(sharedFiles(context), safeFileName(folder)).apply { mkdirs() }, safeFileName(name))
             file.writeBytes(bytes)
             FileProvider.getUriForFile(context, "${context.packageName}.files", file)
         }

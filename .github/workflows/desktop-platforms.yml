@@ -139,6 +139,12 @@ jobs:
         if: runner.os == 'macOS'
         run: cargo test --locked --bin cac-desktop heic
 
+      # The crash that asked for this was on a Mac: these tests abort real
+      # processes there (command-and-control-795).
+      - name: Crash report tests (macOS)
+        if: runner.os == 'macOS'
+        run: cargo test --locked --bin cac-desktop crash_report
+
       - name: Build and smoke test
         shell: bash
         run: |

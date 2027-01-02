@@ -236,7 +236,7 @@ func searchDB(t *testing.T) (*gorm.DB, func()) {
 	nota.ID = "note-1"
 	msg := &domain.ChatMessage{SpaceID: "space-1", AuthorUserID: "u-bea", Body: "algo del canal"}
 	msg.ID = "msg-1"
-	conv := &domain.DMConversation{OrgID: "org-1", UserLoID: "u-bea", UserHiID: "u-carla"}
+	conv := domain.NewDMPair("org-1", "u-bea", "u-carla")
 	conv.ID = "conv-1"
 	dm := &domain.DMMessage{ConversationID: "conv-1", OrgID: "org-1", AuthorUserID: "u-bea", Body: "esto es secreto"}
 	dm.ID = "dm-1"
@@ -244,7 +244,7 @@ func searchDB(t *testing.T) (*gorm.DB, func()) {
 	// una org no puede enseñar la de la otra.
 	org2 := &domain.Organization{Name: "Dos", Slug: "dos"}
 	org2.ID = "org-2"
-	conv2 := &domain.DMConversation{OrgID: "org-2", UserLoID: "u-bea", UserHiID: "u-carla"}
+	conv2 := domain.NewDMPair("org-2", "u-bea", "u-carla")
 	conv2.ID = "conv-2"
 	dm2 := &domain.DMMessage{ConversationID: "conv-2", OrgID: "org-2", AuthorUserID: "u-bea", Body: "otro secreto"}
 	dm2.ID = "dm-2"

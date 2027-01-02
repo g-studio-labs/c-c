@@ -34,6 +34,7 @@ pub fn question_dialog(
     let theme = cx.theme();
     let (background, foreground, muted, soft, border, danger) =
         (theme.background, theme.foreground, theme.muted_foreground, theme.muted, theme.border, theme.danger);
+    let caution = theme.warning;
     let (rest, over) = if theme.is_dark() { (0.2, 0.3) } else { (0.1, 0.2) };
     let id = |piece: &str| SharedString::from(if piece.is_empty() { prefix.to_string() } else { format!("{prefix}-{piece}") });
     let answer = Rc::new(answer);
@@ -79,7 +80,24 @@ pub fn question_dialog(
                         .child(question.title)
                         .test_support(),
                 )
-                .child(div().id(id("body")).aria_label(question.body.clone()).text_color(muted).child(question.body).test_support()),
+                .child(div().id(id("body")).aria_label(question.body.clone()).text_color(muted).child(question.body).test_support())
+                .children(question.warning.map(|warning| {
+                    div()
+                        .id(id("warning"))
+                        .aria_label(warning.clone())
+                        .flex()
+                        .items_start()
+                        .gap_1p5()
+                        .px_2()
+                        .py_1p5()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(caution.opacity(0.4))
+                        .bg(caution.opacity(0.1))
+                        .child(Icon::new(Lucide::CircleAlert).size_3p5().flex_none().mt(px(3.)).text_color(caution))
+                        .child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(warning))
+                        .test_support()
+                })),
         )
         .child(
             div()

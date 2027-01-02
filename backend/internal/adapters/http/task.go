@@ -201,6 +201,14 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/{id}/messages/{messageId}/reactions", h.ReactDM)
 		r.Post("/{id}/read", h.MarkDMRead)
 		r.Post("/{id}/attachments", h.UploadDMAttachment)
+		// Private groups. None of these is on the token allowlist: who reads a
+		// conversation is decided by a person.
+		r.Post("/groups", h.CreateDMGroup)
+		r.Patch("/{id}", h.RenameDMGroup)
+		r.Get("/{id}/members", h.DMGroupMembers)
+		r.Post("/{id}/members", h.AddDMGroupMembers)
+		r.Delete("/{id}/members/{userId}", h.RemoveDMGroupMember)
+		r.Post("/{id}/leave", h.LeaveDMGroup)
 	})
 
 	r.Route("/api/v1/task-statuses", func(r chi.Router) {
@@ -220,6 +228,10 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/by-url", h.GetTaskByURL)
 		r.Get("/{id}", h.GetTask)
 		r.Get("/{id}/sources", h.TaskSources)
+		// Typed links to pages and sections (command-and-control-764).
+		r.Put("/{id}/links", h.SetTaskLink)
+		r.Delete("/{id}/links/{linkId}", h.DeleteTaskLink)
+		r.Post("/{id}/links/{linkId}/review", h.ReviewTaskLink)
 		// Lo de GitHub enlazado a la tarea, para que el panel se refresque solo
 		// con el evento `task:git` sin volver a pedir el detalle entero.
 		r.Get("/{id}/git", h.TaskGit)
@@ -333,6 +345,8 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Get("/{kind}/{ownerId}/pages", docH.PageTree) // ?trashed=1, la papelera
 		r.Post("/{kind}/{ownerId}/pages", docH.CreatePage)
 		r.Get("/{kind}/{ownerId}/pages/{pageId}", docH.GetPage)
+		r.Get("/{kind}/{ownerId}/pages/{pageId}/coverage", docH.Coverage)
+		r.Get("/{kind}/{ownerId}/tabs/{tab}/coverage", docH.Coverage)
 		r.Put("/{kind}/{ownerId}/pages/{pageId}", docH.SavePage)
 		r.Delete("/{kind}/{ownerId}/pages/{pageId}", docH.TrashPage)
 		r.Post("/{kind}/{ownerId}/pages/{pageId}/append", docH.AppendPage)

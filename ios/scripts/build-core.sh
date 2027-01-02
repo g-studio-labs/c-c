@@ -34,6 +34,7 @@ cargo build --locked --features bindgen --lib --bin uniffi-bindgen
 rm -rf "$out/swift" "$out/headers" "$out/CacMobile.xcframework"
 "$target_dir/debug/uniffi-bindgen" generate --library "$target_dir/debug/libcac_mobile.dylib" \
   --language swift --no-format --out-dir "$out/swift"
+python3 -I "$root/mobile/scripts/patch_swift.py" "$out/swift/cac_mobile.swift"
 
 mkdir -p "$out/headers"
 cp "$out"/swift/*.h "$out/headers/"

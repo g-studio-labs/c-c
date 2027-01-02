@@ -311,9 +311,11 @@ func (s *OrganizationService) RemoveMember(callerID, orgID, targetID string, sup
 	if err := s.guardLastAdmin(orgID, targetID); err != nil {
 		return err
 	}
-	if err := s.repo.RemoveMember(orgID, targetID); err != nil {
+	left, err := s.repo.RemoveMember(orgID, targetID)
+	if err != nil {
 		return err
 	}
+	NewDMService(s.repo.DMs(), s.hub).AnnounceLeft(targetID, left)
 	s.avisarDeMembresia(orgID, targetID, false)
 	return nil
 }

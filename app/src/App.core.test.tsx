@@ -10,6 +10,10 @@ vi.stubEnv("VITE_TARGET", "web");
 vi.mock("@/pages/SharedDoc", () => ({ default: () => <p>the shared page</p> }));
 vi.mock("@/pages/Login", () => ({ default: () => <p>the login</p> }));
 
+// Every page of the app is read here once: inside the first test, reading them
+// was most of its time and ran it out on a busy machine.
+await import("@/App");
+
 let answers: Record<string, unknown>;
 async function open(path: string) {
   const { default: App } = await import("@/App");

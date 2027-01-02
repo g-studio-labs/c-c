@@ -230,6 +230,7 @@ private fun Banners(repository: CoreRepository, call: Call, act: (suspend CacCor
     val audio by repository.calls.audio.collectAsStateWithLifecycle()
     if (call.state.recording != null) Banner(texts["calls:recordingNow"], alarm = true)
     if (audio.interrupted) Banner(texts.resource(R.string.call_interrupted), alarm = true)
+    if (call.state.cameraPaused) Banner(texts["common:voice.cameraPaused"], alarm = false)
     call.listenOnly?.let { Banner(it, alarm = true) }
     call.error?.let { Banner(it, alarm = true, action = texts["common:last.dismiss"]) { act { clearCallError() } } }
     for (lobby in call.lobbies) {

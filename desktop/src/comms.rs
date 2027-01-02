@@ -21,6 +21,8 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::backend::Backend;
+use crate::group_work::{Front, GroupWork};
+use crate::groups::{GroupSheetView, NewGroup};
 use crate::lang::{error_text, locale, tr};
 use crate::theme::Leading as _;
 
@@ -105,10 +107,13 @@ pub struct CommsView {
     /// Lo escrito para recortar la lista. Es de esta pantalla: qué casa con
     /// ello lo dice el core.
     filter: Entity<InputState>,
-    /// «Nueva conversación», abierta. La pinta quien tiene la ventana
-    /// entera, encima de todo.
-    pub(crate) picker: Option<Entity<NewConversation>>,
-    _on_picker: Option<Subscription>,
+    /// The dialog open («Nueva conversación», «Nuevo grupo» or a group's
+    /// sheet). Whoever has the whole window paints it on top of everything.
+    pub(crate) dialog: Option<AnyView>,
+    _on_dialog: Option<Subscription>,
+    /// What was asked of the groups: it outlives the dialog that asked.
+    pub(crate) group_work: Entity<GroupWork>,
+    _on_group_work: Subscription,
     /// Lo que salió mal al abrir la sala general.
     general_problem: Option<String>,
 }
@@ -116,7 +121,16 @@ pub struct CommsView {
 impl CommsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "nav:comms.filter");
-        Self { filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)), picker: None, _on_picker: None, general_problem: None }
+        let group_work = cx.new(GroupWork::new);
+        let on_group_work = cx.observe(&group_work, |_, _, cx| cx.notify());
+        Self {
+            filter: cx.new(|cx| InputState::new(window, cx).placeholder(placeholder)),
+            dialog: None,
+            _on_dialog: None,
+            group_work,
+            _on_group_work: on_group_work,
+            general_problem: None,
+        }
     }
 
     fn open_general(&mut self, cx: &mut Context<Self>) {
@@ -138,12 +152,29 @@ impl CommsView {
 
     pub(crate) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picker = cx.new(|cx| NewConversation::new(window, cx));
-        self._on_picker = Some(cx.subscribe(&picker, |this, _, _: &NewConversationClosed, cx| {
-            this.picker = None;
-            this._on_picker = None;
+        self.put_dialog(picker, None, cx);
+    }
+
+    fn open_new_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(org_id) = Backend::snapshot(cx).read(cx).comms.org_id.clone() else { return };
+        let dialog = cx.new(|cx| NewGroup::new(org_id.clone(), self.group_work.clone(), window, cx));
+        self.put_dialog(dialog, Some(Front::NewGroup(org_id)), cx);
+    }
+
+    pub(crate) fn open_group_sheet(&mut self, conversation_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let sheet = cx.new(|cx| GroupSheetView::new(conversation_id.clone(), self.group_work.clone(), window, cx));
+        self.put_dialog(sheet, Some(Front::Sheet(conversation_id)), cx);
+    }
+
+    fn put_dialog<D: Render + EventEmitter<DialogClosed>>(&mut self, dialog: Entity<D>, front: Option<Front>, cx: &mut Context<Self>) {
+        self.group_work.update(cx, |work, cx| work.set_front(front, cx));
+        self._on_dialog = Some(cx.subscribe(&dialog, |this, _, _: &DialogClosed, cx| {
+            this.dialog = None;
+            this._on_dialog = None;
+            this.group_work.update(cx, |work, cx| work.set_front(None, cx));
             cx.notify();
         }));
-        self.picker = Some(picker);
+        self.dialog = Some(dialog.into());
         cx.notify();
     }
 
@@ -163,6 +194,7 @@ impl CommsView {
         );
         let id = row_id(&row.conversation);
         let icon = match row.present {
+            None if row.members.is_some() => Icon::new(Lucide::Users).size_4().flex_none().into_any_element(),
             // Dice lo que `PresenceDot.tsx`: nunca «en línea», que el dato no lo sostiene.
             Some(present) => presence_dot(format!("{id}-presence"), present, row.seen_title.clone(), cx)
                 .aria_label(tr(cx, if present { "common:presence.activeRecently" } else { "common:presence.notActiveRecently" }))
@@ -189,7 +221,20 @@ impl CommsView {
                 Icon::new(if read { Lucide::CheckCheck } else { Lucide::Check }).size_3p5().text_color(if read { primary } else { muted }),
             )
         });
-        let name = div().min_w_0().flex_1().truncate().child(row.name.clone());
+        // A group says how many they are next to its name.
+        let members = row.members.map(|count| {
+            let label = cac_core::text_count(locale(cx), "common:count.members", count);
+            div()
+                .id(SharedString::from(format!("{id}-members")))
+                .flex_none()
+                .leading_xs()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(muted)
+                .aria_label(label)
+                .child(format!("· {count}"))
+                .test_support()
+        });
+        let name = div().min_w_0().flex_1().flex().items_baseline().gap_1().child(div().min_w_0().truncate().child(row.name.clone())).children(members);
         let text = if two_lines {
             let preview = row.preview.clone().unwrap_or_default();
             div()
@@ -368,6 +413,8 @@ impl Render for CommsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Leer el estado es lo que hace que la lista se repinte cuando cambia.
         let _ = Backend::snapshot(cx).read(cx).comms.org_id.is_some();
+        // Presence is re-read while this panel is on screen: repaint with it.
+        let _ = Backend::snapshot(cx).read(cx).comms.people_revision;
         let query = self.filter.read(cx).value().to_string();
         let panel = Backend::core(cx).comms().panel(&query, locale(cx), &chrono::Local::now());
         let theme = cx.theme();
@@ -401,6 +448,15 @@ impl Render for CommsView {
                 plain_row("comms-new-conversation", Lucide::UserPlus, tr(cx, "nav:comms.newConversation"), true, cx)
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx)))
+                    .test_support()
+                    .into_any_element(),
+            );
+        }
+        if panel.offers_new_group {
+            direct_extras.push(
+                plain_row("comms-new-group", Lucide::Users, tr(cx, "chat:groupNew"), true, cx)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.open_new_group(window, cx)))
                     .test_support()
                     .into_any_element(),
             );
@@ -521,7 +577,12 @@ fn guest_button(tabs: Entity<crate::channel_tabs::ChannelTabsView>, cx: &App) ->
 /// La conversación que se tiene delante: su cabecera —el nombre del canal
 /// con quién anda por aquí, o el de la persona— y, debajo, sus mensajes
 /// (`chat.rs`).
-pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate::channel_tabs::ChannelTabsView>, cx: &App) -> AnyElement {
+pub fn conversation(
+    panel: &Entity<CommsView>,
+    thread: &Entity<crate::chat::ChatView>,
+    tabs: &Entity<crate::channel_tabs::ChannelTabsView>,
+    cx: &App,
+) -> AnyElement {
     let theme = cx.theme();
     let (border, muted, success) = (theme.border, theme.muted_foreground, theme.success);
     let now = chrono::Utc::now();
@@ -529,7 +590,14 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
     // Sin conversación —una organización sin espacios— no hay cabecera, y se
     // dice lo que dice `Channels.tsx`.
     let Some(title) = title else {
-        let said = tr(cx, "nav:comms.nothingToRead");
+        // A group one is no longer in says so; whoever left it from here is
+        // only sent back to the list.
+        let closed = Backend::snapshot(cx).read(cx).comms.closed_group.clone();
+        let (id, said) = match closed.map(|closed| closed.phrase(locale(cx))) {
+            Some(Some(phrase)) => ("conversation-closed", phrase),
+            Some(None) => ("conversation-pick", tr(cx, "chat:pickConversation")),
+            None => ("conversation-not-yet", tr(cx, "nav:comms.nothingToRead")),
+        };
         return div()
             .id("conversation")
             .size_full()
@@ -537,7 +605,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
             .flex_col()
             .child(
                 div()
-                    .id("conversation-not-yet")
+                    .id(id)
                     .flex_1()
                     .min_h_0()
                     .flex()
@@ -556,6 +624,11 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
             .into_any_element();
     };
     let direct = title.direct;
+    let group = title.members.clone().and_then(|members| match &Backend::snapshot(cx).read(cx).comms.selected {
+        Some(Conversation::Direct { conversation_id }) => Some((conversation_id.clone(), members)),
+        _ => None,
+    });
+    let channel = !direct && group.is_none();
     let follow = {
         let comms = &Backend::snapshot(cx).read(cx).comms;
         match (&comms.selected, comms.selected_followed) {
@@ -566,7 +639,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
     };
     // Quién de la organización anda por aquí (`QuienAnda`): tres nombres y
     // cuántos más, con todos al pasar el ratón. Sólo en un canal.
-    let around = (!direct).then(|| Backend::core(cx).comms().around(now)).filter(|names| !names.is_empty());
+    let around = channel.then(|| Backend::core(cx).comms().around(now)).filter(|names| !names.is_empty());
     let around = around.and_then(|names| {
         let label = cac_core::around_label(&names)?;
         let everyone = cac_core::text_with(locale(cx), "chat:aroundTitle", &[("names", &names.join(", "))]);
@@ -586,7 +659,33 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
                 .test_support(),
         )
     });
-    let guest = (!direct && Backend::snapshot(cx).read(cx).comms.org_id.is_some()).then(|| guest_button(tabs.clone(), cx));
+    let guest = (channel && Backend::snapshot(cx).read(cx).comms.org_id.is_some()).then(|| guest_button(tabs.clone(), cx));
+    let is_group = group.is_some();
+    let members = group.map(|(conversation_id, members)| {
+        let panel = panel.clone();
+        let hint = tr(cx, "chat:groupPeople");
+        let (hover, ink) = (theme.accent, theme.foreground);
+        div()
+            .id("conversation-members")
+            .h_8()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1p5()
+            .rounded(px(8.))
+            .border_1()
+            .border_color(border)
+            .px(px(10.))
+            .leading_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover).text_color(ink))
+            .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+            .aria_label(members.clone())
+            .on_click(move |_, window, cx| panel.update(cx, |panel, cx| panel.open_group_sheet(conversation_id.clone(), window, cx)))
+            .child(members)
+            .test_support()
+    });
     let header = div()
         .id("conversation-header")
         .h(px(HEADER_HEIGHT))
@@ -598,6 +697,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
         .border_b_1()
         .border_color(border)
         .when(direct, |this| this.child(presence_dot("conversation-presence".into(), title.present, title.seen_title.clone(), cx)))
+        .when(is_group, |this| this.child(Icon::new(Lucide::Users).size_4().flex_none().text_color(muted)))
         .child(
             div()
                 .id("conversation-title")
@@ -609,6 +709,7 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
                 .child(title.title)
                 .test_support(),
         )
+        .children(members)
         .children(around)
         // La puerta de la voz, al lado del nombre como en `ChannelView.tsx`:
         // la conversación hablada es del canal, no otra pantalla.
@@ -621,16 +722,136 @@ pub fn conversation(thread: &Entity<crate::chat::ChatView>, tabs: &Entity<crate:
         .children(guest)
         .children(follow)
         // `ml-auto text-xs text-muted-foreground` (`DMThread.tsx`).
-        .when(direct, |this| this.child(div().id("conversation-private").ml_auto().flex_none().leading_xs().text_color(muted).child(tr(cx, "chat:private")).test_support()))
+        .when(!channel, |this| this.child(div().id("conversation-private").ml_auto().flex_none().leading_xs().text_color(muted).child(tr(cx, "chat:private")).test_support()))
         .test_support();
     // Un canal lleva sus pestañas, con la conversación dentro; un directo,
     // sólo la conversación.
-    let body: AnyElement = if direct { thread.clone().into_any_element() } else { tabs.clone().into_any_element() };
+    let body: AnyElement = if !channel { thread.clone().into_any_element() } else { tabs.clone().into_any_element() };
     div().id("conversation").size_full().flex().flex_col().child(header).child(div().flex_1().min_h_0().flex().flex_col().child(body)).test_support().into_any_element()
 }
 
-/// «Nueva conversación» se cerró: quien la tiene la quita.
-pub struct NewConversationClosed;
+/// The people a dialog offers: none is «there is nobody» only once loaded.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PeopleState {
+    Loading,
+    Loaded,
+    Failed,
+}
+
+impl PeopleState {
+    pub(crate) fn load<V: 'static>(cx: &mut Context<V>, put: fn(&mut V, PeopleState)) {
+        let people = Backend::ask(cx, |core| async move { core.comms().load_people().await });
+        cx.spawn(async move |this, cx| {
+            let state = if people.await.unwrap_or(false) { Self::Loaded } else { Self::Failed };
+            this.update(cx, |this, cx| {
+                put(this, state);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// Instead of the list, when it could not be read.
+pub(crate) fn people_failed<V: 'static>(retry: fn(&mut V, &mut Context<V>), cx: &mut Context<V>) -> AnyElement {
+    let said = tr(cx, "chat:peopleFailed");
+    div()
+        .id("people-failed")
+        .w_full()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2()
+        .leading_xs()
+        .text_color(cx.theme().danger)
+        .aria_label(said.clone())
+        .child(div().min_w_0().child(said))
+        .child(Button::new("people-retry").ghost().xsmall().label(tr(cx, "chat:retry")).on_click(cx.listener(move |this, _, _, cx| retry(this, cx))))
+        .test_support()
+        .into_any_element()
+}
+
+/// A dialog of this module closed: whoever holds it drops it.
+pub struct DialogClosed;
+
+/// The frame shared by the dialogs of communication: the veil, the card, its
+/// title and its cross. Clicking outside closes; `escape` says what Escape does.
+pub(crate) fn dialog_shell<V: 'static + EventEmitter<DialogClosed>>(
+    prefix: &'static str,
+    title: String,
+    body: Vec<AnyElement>,
+    focus: &FocusHandle,
+    escape: fn(&mut V, &mut Window, &mut Context<V>),
+    cx: &mut Context<V>,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let (background, foreground) = (theme.background, theme.foreground);
+    let id = |piece: &str| SharedString::from(format!("{prefix}{piece}"));
+    let card = div()
+        .id(id(""))
+        .test_support()
+        .relative()
+        .w(px(PICKER_WIDTH))
+        .max_w_full()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p_4()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(foreground.opacity(0.1))
+        .bg(background)
+        .text_color(foreground)
+        .shadow_lg()
+        // Un clic dentro no es un clic fuera.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .id(id("-title"))
+                .w_full()
+                .pr_6()
+                .truncate()
+                .text_size(px(16.))
+                .line_height(px(20.))
+                .font_weight(FontWeight::MEDIUM)
+                .aria_label(title.clone())
+                .child(title)
+                .test_support(),
+        )
+        .child(
+            div().absolute().top_2().right_2().child(
+                Button::new(id("-close"))
+                    .ghost()
+                    .xsmall()
+                    .icon(Icon::new(Lucide::X))
+                    .tooltip(tr(cx, "common:action.close"))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(DialogClosed))),
+            ),
+        )
+        .children(body);
+    div()
+        .id(id("-backdrop"))
+        .size_full()
+        .track_focus(focus)
+        // Tapa lo de debajo: mientras está abierto no se pulsa nada más.
+        .occlude()
+        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "escape" {
+                escape(this, window, cx);
+                cx.stop_propagation();
+            }
+        }))
+        // Fuera del diálogo se cierra, como el de la app de siempre.
+        .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(DialogClosed)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .bg(black().opacity(0.35))
+        .child(card)
+        .test_support()
+}
 
 /// Escribirle a alguien de la organización: un buscador y la gente
 /// (`NewConversation.tsx`). A quién se ofrece lo dice el core.
@@ -640,29 +861,24 @@ pub struct NewConversation {
     busy: bool,
     /// Por qué no se abrió, dicho en el diálogo.
     problem: Option<String>,
-    /// La gente ya llegó: hasta entonces no se dice «no hay nadie más».
-    loaded: bool,
+    people: PeopleState,
     focus: FocusHandle,
 }
 
-impl EventEmitter<NewConversationClosed> for NewConversation {}
+impl EventEmitter<DialogClosed> for NewConversation {}
 
 impl NewConversation {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = tr(cx, "common:last.findSomebody");
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         search.update(cx, |search, cx| search.focus(window, cx));
-        let people = Backend::ask(cx, |core| async move { core.comms().load_people().await });
-        cx.spawn(async move |this, cx| {
-            let _ = people.await;
-            this.update(cx, |this, cx| {
-                this.loaded = true;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-        Self { search, busy: false, problem: None, loaded: false, focus: cx.focus_handle() }
+        let mut dialog = Self { search, busy: false, problem: None, people: PeopleState::Loading, focus: cx.focus_handle() };
+        dialog.load_people(cx);
+        dialog
+    }
+
+    fn load_people(&mut self, cx: &mut Context<Self>) {
+        PeopleState::load(cx, |this, state| this.people = state);
     }
 
     /// Abre la conversación con esa persona. Si se abrió, el diálogo se
@@ -680,7 +896,7 @@ impl NewConversation {
             this.update(cx, |this, cx| {
                 this.busy = false;
                 match opened {
-                    Ok(_) => cx.emit(NewConversationClosed),
+                    Ok(_) => cx.emit(DialogClosed),
                     Err(error) => this.problem = Some(error_text(cx, &error, "chat:couldNotOpenConversation")),
                 }
                 cx.notify();
@@ -733,78 +949,31 @@ impl Render for NewConversation {
         let query = self.search.read(cx).value().to_string();
         let people = Backend::core(cx).comms().people(&query);
         let theme = cx.theme();
-        let (background, foreground, muted, danger) = (theme.background, theme.foreground, theme.muted_foreground, theme.danger);
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
         let list: Vec<AnyElement> = people.iter().map(|person| Self::render_person(person, cx).into_any_element()).collect();
-        let nobody = self.loaded && list.is_empty();
-        let dialog = div()
-            .id("new-conversation")
-            .test_support()
-            .relative()
-            .w(px(PICKER_WIDTH))
-            .max_w_full()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .p_4()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(foreground.opacity(0.1))
-            .bg(background)
-            .text_color(foreground)
-            .shadow_lg()
-            // Un clic dentro no es un clic fuera.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().w_full().text_size(px(16.)).line_height(px(16.)).font_weight(FontWeight::MEDIUM).child(tr(cx, "nav:comms.newConversation")))
-            .child(
-                div().absolute().top_2().right_2().child(
-                    Button::new("new-conversation-close")
-                        .ghost()
-                        .xsmall()
-                        .icon(Icon::new(Lucide::X))
-                        .tooltip(tr(cx, "common:action.close"))
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(NewConversationClosed))),
-                ),
-            )
-            .child(
-                div().w_full().flex().items_center().gap_1p5().child(
-                    div().min_w_0().flex_1().child(
-                        Input::new(&self.search)
-                            .id("new-conversation-search")
-                            .prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)),
-                    ),
-                )
-                .when(self.busy, |this| this.child(div().id("new-conversation-busy").flex_none().child(Spinner::new().color(muted)).test_support())),
-            )
-            .children(self.problem.clone().map(|problem| {
-                div().id("new-conversation-problem").w_full().leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support()
-            }))
-            .when(nobody, |this| {
-                this.child(div().id("new-conversation-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support())
-            })
-            .when(!list.is_empty(), |this| {
-                this.child(div().id("new-conversation-people").max_h(px(PICKER_LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().gap_0p5().children(list))
-            });
-        div()
-            .id("new-conversation-backdrop")
-            .size_full()
-            .track_focus(&self.focus)
-            // Tapa lo de debajo: mientras está abierto no se pulsa nada más.
-            .occlude()
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.emit(NewConversationClosed);
-                    cx.stop_propagation();
-                }
-            }))
-            // Fuera del diálogo se cierra, como el de la app de siempre.
-            .on_mouse_down(MouseButton::Left, cx.listener(|_, _, _, cx| cx.emit(NewConversationClosed)))
+        let nobody = self.people == PeopleState::Loaded && list.is_empty();
+        let failed = (self.people == PeopleState::Failed && list.is_empty()).then(|| people_failed(Self::load_people, cx));
+        let mut body: Vec<AnyElement> = vec![div()
+            .w_full()
             .flex()
             .items_center()
-            .justify_center()
-            .p_4()
-            .bg(black().opacity(0.35))
-            .child(dialog)
-            .test_support()
+            .gap_1p5()
+            .child(div().min_w_0().flex_1().child(
+                Input::new(&self.search).id("new-conversation-search").prefix(Icon::new(IconName::Search).size_3p5().text_color(muted)),
+            ))
+            .when(self.busy, |this| this.child(div().id("new-conversation-busy").flex_none().child(Spinner::new().color(muted)).test_support()))
+            .into_any_element()];
+        if let Some(problem) = self.problem.clone() {
+            body.push(div().id("new-conversation-problem").w_full().leading_xs().text_color(danger).aria_label(problem.clone()).child(problem).test_support().into_any_element());
+        }
+        body.extend(failed);
+        if nobody {
+            body.push(div().id("new-conversation-nobody").px_2().py_1().leading_xs().text_color(muted).child(tr(cx, "common:misc.nobodyElse")).test_support().into_any_element());
+        }
+        if !list.is_empty() {
+            body.push(div().id("new-conversation-people").max_h(px(PICKER_LIST_HEIGHT)).overflow_y_scroll().flex().flex_col().gap_0p5().children(list).into_any_element());
+        }
+        dialog_shell("new-conversation", tr(cx, "nav:comms.newConversation"), body, &self.focus, |_, _, cx| cx.emit(DialogClosed), cx)
     }
 }
 
@@ -1143,6 +1312,98 @@ mod tests {
         stop(cx);
     }
 
+    /// Somebody showing up lights their direct row at once, without waiting
+    /// for the next poll.
+    #[gpui_kit::test]
+    fn a_presence_event_lights_the_direct_row_on_screen(cx: &mut TestAppContext) {
+        let server = server();
+        let frame = format!("event: presence:changed\ndata: {{\"userId\":\"u2\",\"lastSeenAt\":\"{}\"}}\n\n", chrono::Utc::now().to_rfc3339());
+        let arrived = held_event(&server, &frame);
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        assert_eq!(label(window, "comms-direct-c1-presence", cx), "sin actividad reciente");
+        arrived.open();
+
+        wait_until(cx, "the direct lights up", |cx| label(window, "comms-direct-c1-presence", cx) == "activo hace poco");
+        stop(cx);
+    }
+
+    /// Somebody without a direct conversation shows up: the channel header is
+    /// the only place that says so.
+    #[gpui_kit::test]
+    fn a_presence_event_reaches_the_channel_header(cx: &mut TestAppContext) {
+        let server = server();
+        server.mount(get("/api/v1/users/search").respond_with(ok(json!([
+            { "id": "u7", "username": "eva", "name": "Eva Ríos", "lastSeenAt": "2020-01-01T00:00:00Z" },
+        ]))));
+        let frame = format!("event: presence:changed\ndata: {{\"userId\":\"u7\",\"lastSeenAt\":\"{}\"}}\n\n", chrono::Utc::now().to_rfc3339());
+        let arrived = held_event(&server, &frame);
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the people list has arrived", |cx| cx.update(|cx| !Backend::core(cx).comms().people("").is_empty()));
+        assert!(!on_screen(window, "conversation-around", cx));
+        arrived.open();
+
+        wait_until(cx, "the header says who is around", |cx| label(window, "conversation-around", cx) == "Eva Ríos");
+        stop(cx);
+    }
+
+    /// The first `times` questions for the people get `answer`; the rest never
+    /// hear back, and the poll waits there. Every answer repaints the window:
+    /// a test whose poll answers faster than it paints never finds the queue
+    /// empty and hangs.
+    fn people_answer(server: &FakeServer, times: u64, answer: ResponseTemplate) {
+        server.mount(get(PEOPLE).respond_with(answer).up_to_n_times(times));
+        server.mount(get(PEOPLE).respond_with(Gate::default().hold(ok(json!([])))));
+    }
+
+    const PEOPLE: &str = "/api/v1/users/search";
+
+    /// Breakage it catches: the workspace holding on to the watch after
+    /// leaving Communication, which polls for as long as the app is open.
+    #[gpui_kit::test]
+    fn leaving_communication_stops_asking_for_presence(cx: &mut TestAppContext) {
+        let server = server();
+        let first = Gate::default();
+        people_answer(&server, 1, first.hold(ok(json!([]))));
+        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(20));
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "it asks while on screen", |_| first.held() == 1);
+
+        click(window, "rail-work", cx);
+        wait_until(cx, "the tree is back", |cx| on_screen(window, "tree-everything", cx));
+        first.open();
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(server.hits(PEOPLE), 1, "it keeps asking from another module");
+
+        click(window, "rail-comms", cx);
+        wait_until(cx, "it asks again on coming back", |_| server.hits(PEOPLE) == 2);
+        stop(cx);
+    }
+
+    /// Breakage it catches: painting that asks for the people again, whose
+    /// answer repaints, and so on for as long as Communication is open.
+    #[gpui_kit::test]
+    fn painting_presence_does_not_ask_for_it_again(cx: &mut TestAppContext) {
+        let server = server();
+        // The poll and the chat may each ask once on entering.
+        people_answer(&server, 2, ok(json!([{ "id": "u7", "username": "eva", "name": "Eva Ríos" }])));
+        server.install(cx);
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the people list has arrived", |cx| cx.update(|cx| !Backend::core(cx).comms().people("").is_empty()));
+        for _ in 0..10 {
+            assert!(on_screen(window, "comms-panel", cx));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.hits(PEOPLE) <= 2, "painting asked for the people");
+        stop(cx);
+    }
+
     /// Un mensaje de un canal que se sigue sale como aviso del sistema, y
     /// pulsarlo lleva a su organización y a ese canal; un aviso que no es
     /// de esta app no mueve nada.
@@ -1428,6 +1689,22 @@ mod tests {
         assert!(!on_screen(window, "conversation-header", cx));
         assert_eq!(label(window, "conversation-not-yet", cx), "Todavía no hay nada que leer.");
         assert!(!on_screen(window, "comms-channels-count", cx) && !on_screen(window, "comms-directs-count", cx));
+        stop(cx);
+    }
+
+    #[gpui_kit::test]
+    fn a_direct_lights_up_without_opening_new_conversation(cx: &mut TestAppContext) {
+        let server = server();
+        people_answer(&server, 2, ok(json!([{ "id": "u2", "username": "luis", "name": "Luis Mora", "lastSeenAt": chrono::Utc::now().to_rfc3339() }])));
+        server.install_with(cx, |config| config.comms_presence_every = Duration::from_millis(20));
+        let window = open(cx);
+        enter(window, cx);
+        wait_until(cx, "the direct lights up from the people list", |cx| label(window, "comms-direct-c1-presence", cx) == "activo hace poco");
+        // `/dm/` keeps answering with an old mark. The third question for the
+        // people comes after re-reading it, and must find the dot still on.
+        wait_until(cx, "the directs were re-read", |_| server.hits(PEOPLE) == 3);
+        cx.run_until_parked();
+        assert_eq!(label(window, "comms-direct-c1-presence", cx), "activo hace poco");
         stop(cx);
     }
 }

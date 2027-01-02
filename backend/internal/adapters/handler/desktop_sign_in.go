@@ -25,11 +25,12 @@ const (
 	desktopInspectMaxPerIP = 60
 )
 
-// NewAuthHandlers: el login y la entrada de la nativa, con un solo limitador.
-// Es la única forma de armarlos juntos, para que no se separen.
-func NewAuthHandlers(auth *service.AuthService, desktop *service.DesktopSignInService) (AuthHandler, *DesktopSignInHandler) {
+// NewAuthHandlers: el login, la entrada de la nativa y las passkeys, con un
+// solo limitador. Es la única forma de armarlos juntos, para que no se separen.
+func NewAuthHandlers(auth *service.AuthService, desktop *service.DesktopSignInService, passkeys *service.PasskeyService) (AuthHandler, *DesktopSignInHandler, *PasskeyHandler) {
 	l := newLoginLimiter()
-	return &authHandler{authService: auth, limiter: l}, &DesktopSignInHandler{svc: desktop, limiter: l}
+	return &authHandler{authService: auth, limiter: l}, &DesktopSignInHandler{svc: desktop, limiter: l},
+		&PasskeyHandler{svc: passkeys, limiter: l}
 }
 
 // Start: `POST /auth/desktop/requests`.

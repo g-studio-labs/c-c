@@ -45,6 +45,16 @@ sealed interface Route : Serializable {
     /** A channel (`space`) or a direct conversation (`dm`). */
     data class Conversation(val kind: String, val id: String) : Route
 
+    /** One's own account. */
+    data object Account : Route {
+        private fun readResolve(): Any = Account
+    }
+
+    /** The organization one looks at: people and invitations. */
+    data object Org : Route {
+        private fun readResolve(): Any = Org
+    }
+
     /** The personal notes: their tree, or the one that is open in the core. */
     data object Notes : Route {
         private fun readResolve(): Any = Notes

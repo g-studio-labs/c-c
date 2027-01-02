@@ -23,18 +23,25 @@ pub(crate) struct KeptWriting {
     chat: HashMap<Conversation, DraftData>,
 }
 
+impl KeptWriting {
+    pub(crate) fn is_of(&self, owner: &str) -> bool {
+        self.person == owner
+    }
+}
+
 impl Core {
     /// Puts aside what `left` has not saved.
     pub(crate) fn keep_writing(&self, left: &Person) {
         let Some(held) = left.held() else { return };
-        // Lo último tecleado puede no estar aún en disco.
-        Core { inner: self.inner.clone(), tied: None }.save_drafts(&held.session.id);
         let docs = left.docs.lock().expect("docs lock").unsaved();
         let notes = left.notes.lock().expect("notes lock").unsaved();
         let chat = left.chat.lock().expect("chat lock").drafts.clone();
         if docs.is_some() || notes.is_some() || !chat.is_empty() {
-            self.inner.kept_writing.lock().expect("kept lock").push(KeptWriting { person: held.session.id, docs, notes, chat });
+            self.inner.kept_writing.lock().expect("kept lock").push(KeptWriting { person: held.session.id.clone(), docs, notes, chat });
         }
+        // Lo último tecleado puede no estar aún en disco. Ya apartado, que es
+        // de donde sale.
+        Core { inner: self.inner.clone(), tied: None }.save_drafts(&held.session.id);
     }
 
     /// Gives whoever has just come in what they left half written.

@@ -52,6 +52,7 @@
     "deafen": "Deafen — stop hearing and being heard",
     "cameraOff": "Turn your camera off",
     "cameraOn": "Turn your camera on",
+    "cameraPaused": "Your camera turned off when you left the app.",
     "noCameraConnected": "No camera is connected",
     "stopSharing": "Stop sharing your screen",
     "share": "Share your screen",
@@ -445,6 +446,7 @@
     "variables": "Variables"
   },
   "admin": {
+    "changeCutsPc": "If you have a connected computer, it is disconnected too, along with its phones.",
     "users": "Users",
     "user": "User",
     "usersLead": "Platform users. New users start with no organizations — they only see what they are invited to.",
@@ -720,6 +722,7 @@
     "eventsReadDetail": "Lets an agent listen live to what cac would tell your bell and to the Basecamp activity of your organizations, and catch up on anything it missed. It only reads what is yours: it writes nothing and opens no other permission."
   },
   "last": {
+    "sentUnknown": "We don't know whether it was sent; check before sending again",
     "webviewRecovered": "The page closed unexpectedly and was reloaded. It has been reported.",
     "hideChat": "Hide chat",
     "chat": "Chat",
@@ -1002,17 +1005,17 @@
     "rehearse": "Rehearse",
     "rehearseTemplate": "Rehearse the template",
     "rehearseTitle": "Rehearse “{{playbook}}” on {{server}}?",
-    "rehearseBody": "Runs {{files}} with --check --diff and version {{seq}} of the config: nothing changes on the server. It leaves one request per playbook with what would change and its flags; an admin approves it below, and then it runs from here or from the terminal.",
+    "rehearseBody": "Tries {{files}} with version {{seq}} of the configuration without changing anything on the server. It leaves one request per playbook with what would change and its warnings; an admin approves it below, and then it runs from here or from the terminal.",
     "rehearsed": "Rehearsal sent to cac: review the request below",
     "rehearseCancelled": "The rehearsal was cancelled",
     "noRisk": "“{{id}}” declares no risk in cac.playbooks.yml",
     "playbookNotInManifest": "“{{playbook}}” is not in your folder's manifest (missing a git pull?).",
     "riskChanged": "“{{playbook}}” no longer has the risk it was approved with in the manifest: ask again.",
-    "confirmGrant": "Runs with the approved authorization and version {{seq}} of the config, then its verification ({{verify}}). Secrets are read from 1Password here; cac keeps what was applied, never a value.",
+    "confirmGrant": "Runs with the approval already given and version {{seq}} of the configuration, then its verification ({{verify}}). Secrets are read from 1Password on this computer; cac keeps what was applied, never a value.",
     "confirmVerifyOnly": "“{{playbook}}” was already applied; this runs only its verification. It is read-only: nothing changes on the server.",
     "project": "Ansible project",
     "pick": "Pick folder",
-    "noAnsible": "ansible-playbook not found: create the project's venv (make create-venv).",
+    "noAnsible": "ansible-playbook not found on this computer. In the project folder, run make create-venv.",
     "noManifest": "This repo has no cac.playbooks.yml: its playbook folders are listed and variables are passed by hand.",
     "playbook": "Playbook",
     "target": "Against",
@@ -1043,12 +1046,31 @@
       "interrupted": "Interrupted"
     },
     "withConfig": "With config v{{seq}} from cac, against {{host}}.",
-    "noConfig": "This server has no config in cac yet: save it above.",
-    "missingVars": "The config is missing variables: {{names}}",
-    "missingSecrets": "The config is missing 1Password references: {{names}}",
+    "noConfig": "This server has no config in cac yet: save it under “Server configuration”.",
+    "missingVars": "The config is missing variables: {{names}}.",
+    "missingSecrets": "The config is missing 1Password references: {{names}}.",
     "configVersion": "config v{{seq}}",
     "fromTerminal": "terminal",
-    "applied": "What was applied"
+    "applied": "What was applied",
+    "cancelledHelp": "Stopped halfway: what it had done stays done. Rehearse again to see what is left.",
+    "riskHelp": {
+      "read": "Read only: the server doesn't change. A clean rehearsal is already authorized.",
+      "change": "Changes the server: an admin has to approve it.",
+      "destructive": "Can delete things: an admin approves it by typing the server's name."
+    },
+    "why": {
+      "busy": "A run is in progress.",
+      "noAnsible": "Ansible is missing on this computer.",
+      "noPlaybook": "First choose where the playbooks come from.",
+      "noConfig": "The server configuration isn't saved yet.",
+      "checking": "Checking the configuration…",
+      "missing": "The server configuration is missing data.",
+      "vars": "Still to fill in: {{names}}",
+      "extra": "Check the extra variables.",
+      "sudo": "The sudo password is missing."
+    },
+    "rehearsing": "Rehearsing…",
+    "notAFolder": "{{path}} is not a folder."
   },
   "provisionRequests": {
     "title": "Execution requests",
@@ -1103,13 +1125,13 @@
     "failures": "What failed",
     "showLog": "Show the end of the output",
     "hideLog": "Hide the output",
-    "acknowledge": "I saw the red flags and approve anyway",
+    "acknowledge": "I saw the red warnings and approve anyway",
     "typeServer": "Type “{{name}}” to confirm",
     "note": "Note (optional)",
     "approve": "Approve",
     "reject": "Reject",
     "approveTitle": "Approve {{playbook}} on {{server}}?",
-    "approveBody": "This authorizes a single run with config v{{seq}}, for {{minutes}} minutes, followed by its verification.",
+    "approveBody": "This authorizes a single run with version {{seq}} of the configuration, for {{minutes}} minutes, followed by its verification.",
     "approved": "Approved",
     "rejected": "Rejected",
     "adminDecides": "An admin of the organization approves or rejects it.",
@@ -1120,11 +1142,21 @@
     "requestId": "Id: {{id}}",
     "copyId": "Copy the id",
     "tokenHint": "In a terminal it needs CAC_TOKEN (Connect Claude Code) and Ansible on that machine.",
-    "blocked": {"permission": "Your account cannot run playbooks.", "manifest": "The chosen Ansible project is not v2: pick it in the Provisioning tab.", "ansible": "ansible-playbook not found: create the project venv (make create-venv).", "busy": "Another run is in progress."},
+    "blocked": {
+      "permission": "Your account cannot run playbooks.",
+      "manifest": "The chosen Ansible project is not v2: pick it in the Provisioning tab.",
+      "ansible": "ansible-playbook not found: create the project venv (make create-venv).",
+      "busy": "Another run is in progress."
+    },
     "verifyPending": "Applied; its verification ({{verify}}) has not run yet.",
     "runVerify": "Run the verification",
     "rollbackHint": "Proposed rollback: {{rollback}}. It is another request; it never runs by itself.",
-    "decisionNote": "{{name}}: {{note}}"
+    "decisionNote": "{{name}}: {{note}}",
+    "changedHelp": "Changes the rehearsal found: {{count}}. Nothing has changed yet.",
+    "approveBlocked": "To approve, confirm you saw the red warnings or type the server's name.",
+    "expiredHelp": "The authorization expired. Rehearse again to ask for a new one.",
+    "rejectTitle": "Reject {{playbook}} on {{server}}?",
+    "rejectBody": "The request is closed without running. To run it you will have to rehearse again."
   },
   "serverConfig": {
     "templateLead": "A template is the recipe several servers share: which stages are set up, in what order, and with which values. What belongs to each server (its domain, its IP, its keys) doesn't go here: it goes in each server's config.",
@@ -1194,7 +1226,12 @@
     "restoreTitle": "Restore version {{seq}}?",
     "restoreBody": "What version {{seq}} said is saved as a new version. Nothing is deleted.",
     "restoredNote": "Restored v{{seq}}",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "nothingToSave": "There are no changes to save.",
+    "required": "Required",
+    "optional": "Optional",
+    "byDefault": "default: {{value}}",
+    "secretVar": "{{names}}: the package declares it secret. Its value is not saved: put its op:// reference under Secrets."
   },
   "secrets": {
     "title": "Secrets on the server (1Password)",
@@ -1469,7 +1506,21 @@
     "forgotSend": "Send the link",
     "forgotSent": "If there is an account with that username or email, a link is on its way. Check spam too.",
     "backToSignIn": "Back to sign in",
-    "browserSignIn": "Sign in with your browser",
+    "onePasswordUse": "Use 1Password",
+    "onePasswordHint": "Once approved, cac can read that account until 1Password's permission expires.",
+    "onePasswordWaiting": "Approve in 1Password…",
+    "onePasswordAccounts": "Which 1Password account?",
+    "onePasswordLogins": "Which login?",
+    "onePasswordFilled": "Done. Check it and press “Sign in”.",
+    "onePasswordNone": "That account has no login for {{host}}. Save one in 1Password with the address {{host}} and try again.",
+    "onePasswordEmpty": "That item has no username and password. Fill it in 1Password and try again.",
+    "onePasswordRefused": "Not approved in 1Password. Try again and use your fingerprint.",
+    "onePasswordOff": "1Password is not answering. Open it and turn on Settings › Developer › “Integrate with 1Password CLI” (on Linux, also Security › “Unlock using system authentication”).",
+    "onePasswordLocked": "1Password is locked. Unlock it and try again.",
+    "onePasswordOffline": "1Password could not connect. Check your internet connection and try again.",
+    "onePasswordTimeout": "1Password did not answer in time. Try again.",
+    "onePasswordFailed": "Could not read from 1Password. Try again.",
+    "browserSignIn": "Sign in with a passkey (opens your browser)",
     "browserWaiting": "Continue in your browser to sign in.",
     "browserReopen": "Open it again",
     "loopbackDone": "Done. Go back to cac.",
@@ -1699,7 +1750,11 @@
     "download": "Download for {{os}}",
     "others": "Other platforms",
     "dismiss": "No, thanks",
-    "os": { "windows": "Windows", "mac": "macOS", "linux": "Linux" }
+    "os": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    }
   },
   "openInApp": {
     "title": "Open this in the desktop app?",
@@ -1711,7 +1766,11 @@
     "install": "install the app",
     "remember": "Remember my choice",
     "setting": "Open links in",
-    "choice": { "ask": "Ask", "app": "App", "web": "Web" }
+    "choice": {
+      "ask": "Ask",
+      "app": "App",
+      "web": "Web"
+    }
   },
   "zip": {
     "title": "ZIP archive",
@@ -1760,5 +1819,215 @@
     "oldTitle": "This browser is too old for cac",
     "oldBody": "cac needs Safari 17.4, Chrome or Edge 119, Firefox 128, or anything newer. Update your browser, or open cac in another one.",
     "oldPhone": "On an iPhone or iPad, Safari is updated with the system: Settings › General › Software Update."
+  },
+  "pc": {
+    "forgetAsk": "Only the access saved on this computer is deleted. In cac, the computer and its phones stay linked: once you connect this PC again you will see them here and can remove them. A phone can also be closed in “{{devices}}”, in this app or on the web. The computer is disconnected if you close there, from another session, the session you connected it with.",
+    "forgetConfirm": "Delete",
+    "linkedAt": "Linked {{date}}",
+    "keychainUnreadable": "Could not read the system keychain. Unlock it and try again.",
+    "fileUnreadable": "Could not read the file that keeps this computer's access.",
+    "damaged": "The saved access is damaged. Delete it to connect this computer again.",
+    "forget": "Delete the damaged access",
+    "why": "Write from your phone to the Claude sessions on this computer.",
+    "loading": "Checking whether this computer is already connected…",
+    "checkFailed": "Could not check whether this computer is already connected.",
+    "retry": "Try again",
+    "working": "One moment: waiting for cac.",
+    "waitingPhone": "Accepted. Waiting for the phone to sign in…",
+    "offline": "cac is not answering. Trying again.",
+    "title": "My PC",
+    "none": "No computer connected. Connect one from cac on your computer.",
+    "listening": "Listening: {{sessions}}",
+    "notListening": "No session is listening",
+    "pending": "Waiting: no session is listening",
+    "choose": "Which session?",
+    "offered": "Sent to {{session}}, not picked up",
+    "taken": "{{session}} is on it",
+    "orphaned": "{{session}} picked it up and closed",
+    "write": "Write to your PC",
+    "send": "Send",
+    "disconnect": "Disconnect",
+    "disconnectAsk": "Disconnect this computer from cac? Phones that signed in with its QR are signed out too.",
+    "limit": "Use it to ask for work. Anything irreversible is approved on the computer.",
+    "scan": "Scan your PC's QR",
+    "to": "To:",
+    "moveTo": "Move to another session",
+    "lastSeen": "Last seen at {{time}}",
+    "pasteLink": "Paste what the QR says",
+    "paste": "Or paste what the QR says",
+    "enterAs": "You will sign in as {{account}} and talk to «{{pc}}».",
+    "check": "Confirm on the computer that it shows the number {{check}}.",
+    "notMine": "That QR belongs to another account.",
+    "badQr": "That is not a cac QR.",
+    "linkFailed": "Could not link.",
+    "continue": "Continue",
+    "cancel": "Cancel",
+    "back": "Back",
+    "connect": "Connect this PC",
+    "connecting": "Connecting…",
+    "connected": "This computer is connected as «{{pc}}».",
+    "inKeychain": "Its access is in the system keychain.",
+    "inFile": "There is no system keychain: its access is in a file only you can read.",
+    "qrHint": "Scan it with cac on your phone. It expires in two minutes.",
+    "newQr": "New QR",
+    "qrExpired": "The QR expired.",
+    "wants": "«{{phone}}» wants to sign in. Does the phone show {{check}}?",
+    "allow": "Yes, let it in",
+    "deny": "No",
+    "linked": "The phone is linked.",
+    "denied": "It was not let in.",
+    "phones": "Linked phones",
+    "removePhone": "Remove",
+    "howTo": "In each Claude session that should get your messages: «listen to my PC»."
+  },
+  "passkey": {
+    "keptOnPasswordChange": "Your passkeys keep working. If someone else may have used your account, review them in your web profile.",
+    "signIn": "Sign in with a passkey",
+    "authorize": "Authorize with a passkey",
+    "cancelled": "The passkey request was closed before finishing.",
+    "title": "Passkeys",
+    "lead": "Sign in with your fingerprint, face, security key or password manager instead of typing the password. The password keeps working.",
+    "empty": "You have no passkeys yet.",
+    "add": "Add a passkey",
+    "addTitle": "Add a passkey",
+    "addLead": "First confirm it is you. Then your browser or password manager will ask where to save it.",
+    "name": "Name",
+    "namePlaceholder": "1Password, laptop…",
+    "confirm": "Your password",
+    "continue": "Continue",
+    "withPasskey": "Confirm with a passkey instead",
+    "rename": "Rename",
+    "renameNamed": "Rename {{name}}",
+    "remove": "Remove",
+    "removeNamed": "Remove {{name}}",
+    "removeTitle": "Remove “{{name}}”?",
+    "removeLead": "It will stop working for signing in. Your password manager may still keep it until you delete it there. Confirm it is you.",
+    "save": "Save",
+    "cancel": "Cancel",
+    "added": "Passkey saved",
+    "removed": "Passkey removed",
+    "created": "Added {{date}}",
+    "lastUsed": "Last used {{date}}",
+    "neverUsed": "Not used yet",
+    "loadFailed": "Could not load your passkeys",
+    "retry": "Try again"
+  },
+  "guide": {
+    "open": "Show guide",
+    "skip": "Skip guide",
+    "back": "Back",
+    "next": "Next",
+    "done": "Done",
+    "close": "Close",
+    "show": "Show me on the screen",
+    "step": "Step {{current}} of {{total}}",
+    "blocked": "The guide waits until the run ends.",
+    "example": "Example",
+    "sampleFailure": "Port 80 is already in use."
+  },
+  "provisionGuide": {
+    "what": {
+      "title": "Provisioning means setting up a server",
+      "body": "cac runs a recipe (an Ansible “playbook”) from your computer, and the recipe changes the server: it installs, configures and starts things.\ncac keeps who did it, when and how it ended."
+    },
+    "choose": {
+      "title": "Pick the package and the playbook",
+      "body": "A package is the folder of recipes stored in cac. This server stays on the version you pick until someone changes it.\nA playbook is one recipe: it only reads, or it changes the server."
+    },
+    "rehearse": {
+      "title": "Rehearse: nothing changes",
+      "body": "A rehearsal looks at what would change and leaves it in a request, with its warnings.\nRead the list of changes and the red marks before approving."
+    },
+    "approve": {
+      "title": "Approve and run",
+      "body": "If the playbook changes something, an admin approves it in person.\nThe authorization works once and lasts 15 minutes. After running, cac verifies it."
+    },
+    "failure": {
+      "title": "If something fails",
+      "body": "The request says which task failed and why. Fix the cause and rehearse again.\nUndoing is another request someone approves: it never runs by itself."
+    },
+    "phone": {
+      "title": "On a narrow screen, you review",
+      "body": "Here the guide shows how to review: requests, what a rehearsal would change and the history.\nRehearsing and running are explained in a wide window on a computer."
+    },
+    "phoneApprove": {
+      "title": "Approving from here",
+      "body": "If you are an admin, you can approve or reject a request after reading its rehearsal. Then someone runs it from their computer, within 15 minutes."
+    },
+    "tour": {
+      "source": {
+        "title": "Where playbooks come from",
+        "body": "Pick the package and the version. A folder on your computer is the advanced option."
+      },
+      "config": {
+        "title": "The server configuration",
+        "body": "Its variables and where each secret lives in 1Password. Fill in what is missing here."
+      },
+      "playbook": {
+        "title": "The recipe",
+        "body": "Which playbook will run, and whether it only reads or changes the server."
+      },
+      "rehearse": {
+        "title": "Rehearse",
+        "body": "A trial that changes nothing. If it is off, the reason is right below."
+      },
+      "output": {
+        "title": "The output",
+        "body": "What Ansible says while it runs."
+      },
+      "requests": {
+        "title": "Requests",
+        "body": "Read each rehearsal here, approve it and run it.",
+        "phoneBody": "Read each rehearsal here and, if you are an admin, approve or reject it."
+      },
+      "history": {
+        "title": "History",
+        "body": "What was already applied to this server, and how it ended."
+      }
+    }
+  },
+  "provisionSource": {
+    "title": "Playbooks",
+    "package": "Package",
+    "version": "Version",
+    "pickPackage": "Pick a package",
+    "latest": "latest",
+    "pinned": "Pinned: {{name}} v{{seq}}",
+    "newer": "There is a newer version (v{{seq}}). This server doesn't change until you pick it.",
+    "pin": "Use v{{seq}}",
+    "pinNone": "Use version",
+    "unpin": "Remove the package",
+    "pinTitle": "Use {{name}} v{{seq}} on {{server}}?",
+    "pinBody": "A new config version is saved. Nothing runs on the server.",
+    "unpinTitle": "Remove the package from {{server}}?",
+    "unpinBody": "Playbooks come from a folder on your computer again. Nothing runs on the server.",
+    "note": "Package {{name}} v{{seq}}",
+    "unpinNote": "No package",
+    "saved": "Saved",
+    "adminOnly": "Only an organization admin can change this.",
+    "busy": "Wait until the run ends.",
+    "pickFirst": "Pick a package first.",
+    "noVersions": "This package has no versions yet.",
+    "alreadyPinned": "This server already uses that version.",
+    "loading": "Reading packages…",
+    "loadFailed": "Packages could not be read.",
+    "retry": "Try again",
+    "emptyTitle": "Your organization has no packages yet",
+    "emptyBody": "Someone publishes the playbook folder from a terminal (cac-mcp provision publish) or asks an agent to. Meanwhile, use a folder on this computer, below.",
+    "folderAdvanced": "Use a folder on this computer (advanced)",
+    "folderLead": "Type the path and press Enter, or browse for it.",
+    "noPlaybooks": "The playbooks of this version could not be read.",
+    "choosePlaybooks": "Pick a package or a folder to see its playbooks.",
+    "prepares": "Before running, this computer downloads the pinned version and installs its dependencies (it needs Python 3). It can take a few minutes.",
+    "byToken": "This version was published by an agent or a terminal, not by a person in the app.",
+    "approvedOther": "What was approved is not the package of that configuration: request it again.",
+    "preparing": "Preparing…",
+    "preparingOutput": "Downloading the package and dependencies.",
+    "prepareCancelled": "Cancelled: nothing was run.",
+    "loadingVersions": "Reading the version…",
+    "manifestFailed": "This version's variables could not be read.",
+    "copyChanged": "The copy of the package is not what was published: nothing ran.",
+    "useFolder": "Use a folder on this computer (advanced)",
+    "serverUntouched": "The server isn't touched yet."
   }
 }

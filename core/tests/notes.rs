@@ -49,7 +49,7 @@ impl Stored {
     }
 
     fn note(&self) -> Value {
-        json!({ "id": self.id, "parentId": self.parent, "title": self.title, "body": self.body, "favorite": self.favorite, "bodyHash": self.hash() })
+        json!({ "id": self.id, "parentId": self.parent, "title": self.title, "body": self.body, "favorite": self.favorite, "bodyHash": if self.version == 0 { Value::Null } else { json!(self.hash()) } })
     }
 }
 
@@ -170,7 +170,8 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
             if world.fail_title_only && sent.get("body").is_none() && sent.get("title").is_some() {
                 return refused(500, "internal");
             }
-            let late = sent.get("body").is_some() && sent.get("baseHash").and_then(Value::as_str) != Some(world.notes[at].hash().as_str());
+            // Una nota sin texto guardado todavía (versión 0) no tiene con qué chocar.
+            let late = sent.get("body").is_some() && world.notes[at].version != 0 && sent.get("baseHash").and_then(Value::as_str) != Some(world.notes[at].hash().as_str());
             if late {
                 // Como el servidor de verdad: la nota se queda, lo escrito cuelga como hija.
                 world.next += 1;
@@ -238,6 +239,8 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
 }
 
 struct Rig {
+    /// Con esto, el siguiente guardado se aplica y su respuesta no llega.
+    lose: Arc<std::sync::atomic::AtomicBool>,
     server: MockServer,
     core: Core,
     world: Arc<Mutex<World>>,
@@ -271,6 +274,10 @@ impl Rig {
 /// Ana dentro y Notas delante: `a` (con `b` dentro y `c` dentro de `b`), `d`
 /// y `e`, todas con algo escrito.
 async fn rig() -> Rig {
+    rig_waiting(Config::new("").request_timeout).await
+}
+
+async fn rig_waiting(timeout: std::time::Duration) -> Rig {
     let server = MockServer::start().await;
     let mut world = World::default();
     world.add("a", None, 1, "Alfa", "Primera.");
@@ -280,13 +287,26 @@ async fn rig() -> Rig {
     world.add("e", None, 3, "Épsilon", "Quinta.");
     let world = Arc::new(Mutex::new(world));
     let seen = world.clone();
-    Mock::given(path_regex("^/api/v1/notes(/|$)")).respond_with(move |request: &Request| answer(&seen, request)).mount(&server).await;
+    let lose = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let losing = lose.clone();
+    Mock::given(path_regex("^/api/v1/notes(/|$)"))
+        .respond_with(move |request: &Request| {
+            let reply = answer(&seen, request);
+            if request.method.as_str() != "GET" && losing.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                return reply.set_delay(std::time::Duration::from_secs(30));
+            }
+            reply
+        })
+        .mount(&server)
+        .await;
     let storage = Arc::new(MemoryStorage::default());
-    let core = Core::new(Config::new(front(&server.uri())), storage.clone(), Arc::new(NoListener)).unwrap();
+    let mut config = Config::new(front(&server.uri()));
+    config.request_timeout = timeout;
+    let core = Core::new(config, storage.clone(), Arc::new(NoListener)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
     core.notes().enter().await;
-    Rig { server, core, world, storage }
+    Rig { lose, server, core, world, storage }
 }
 
 /// Entrar en Notas trae el árbol; abrir una trae su texto, y las listas que
@@ -1009,4 +1029,63 @@ async fn a_note_half_written_survives_the_app_being_closed() {
     core.notes().save("Untitled").await;
     let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(NoListener)).unwrap();
     assert!(!again.unsaved_notes());
+}
+
+/// El servidor guardó y la respuesta se perdió.
+///
+/// Roturas que atrapa: repetir solo el guardado (cuelga una copia «en
+/// conflicto»); volver a guardar desde la versión vieja (igual); perder lo
+/// que se siguió escribiendo.
+#[tokio::test]
+async fn saving_again_after_a_lost_answer_does_not_conflict_with_itself() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo nuevo.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+    assert!(notes.state().edit.is_some_and(|edit| edit.error.is_some()));
+    assert_eq!(rig.world.lock().unwrap().notes.len(), 5, "sin copia");
+
+    notes.draft_body("Lo nuevo. Y más.");
+    notes.save("Sin título").await;
+
+    let state = notes.state();
+    assert!(state.conflict.is_none() && state.edit.is_none(), "{:?}", state.edit);
+    let world = rig.world.lock().unwrap();
+    assert_eq!(world.notes.len(), 5);
+    assert_eq!(world.notes.iter().find(|note| note.id == "d").unwrap().body, "Lo nuevo. Y más.");
+}
+
+/// Una nota recién creada no tiene versión en el servidor.
+///
+/// Rotura que atrapa: repetir solo su primer guardado y dejar una copia «en
+/// conflicto».
+#[tokio::test]
+async fn the_first_text_of_a_new_note_is_sent_once() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    rig.world.lock().unwrap().notes.iter_mut().find(|note| note.id == "d").unwrap().version = 0;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo primero.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+
+    assert_eq!(rig.world.lock().unwrap().notes.len(), 5, "sin copia");
+    assert!(notes.state().conflict.is_none());
+}
+
+/// Rotura que atrapa: deshacer un cambio de nombre hecho desde otro aparato
+/// mientras el guardado estaba en duda.
+#[tokio::test]
+async fn a_rename_from_elsewhere_survives_saving_again() {
+    let rig = rig_waiting(std::time::Duration::from_secs(2)).await;
+    let notes = rig.core.notes();
+    rig.write("d", "Lo nuevo.").await;
+    rig.lose.store(true, std::sync::atomic::Ordering::SeqCst);
+    notes.save("Sin título").await;
+    rig.world.lock().unwrap().notes.iter_mut().find(|note| note.id == "d").unwrap().title = "Otro título".into();
+
+    notes.save("Sin título").await;
+
+    assert!(notes.state().edit.is_none());
+    assert_eq!(rig.world.lock().unwrap().notes.iter().find(|note| note.id == "d").unwrap().title, "Otro título");
 }

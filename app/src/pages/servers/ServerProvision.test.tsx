@@ -42,6 +42,7 @@ const { default: ServerProvision, live } = await import("./ServerProvision");
 const { POLL_MS } = await import("@/components/servers/ProvisioningRequests");
 const { useProvisionStore } = await import("@/store/provision.store");
 const { useAuthStore } = await import("@/store/auth.store");
+const { useGuideStore } = await import("@/store/guide.store");
 const enCommon = (await import("@/locales/en/common.json")).default;
 
 const manifest = {
@@ -83,6 +84,8 @@ const SECRET = "valor-secreto-del-token";
 const SUDO = "contraseña-de-sudo";
 
 beforeEach(() => {
+  // La guía es modal: con ella abierta no se ve nada de la página.
+  useGuideStore.setState({ seen: { "u-admin:provision": true } });
   channels.length = 0;
   live.backendRunId = null;
   useProvisionStore.setState({ prefs: { "srv-1": { projectDir: "/p", limit: "", playbookId: "" } }, inFlight: null, lines: [], history: {} });

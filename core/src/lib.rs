@@ -15,6 +15,7 @@ pub mod account;
 pub mod app_link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_sign_in;
+pub(crate) mod asked;
 pub mod ansi;
 pub mod image_zoom;
 pub mod call_card;
@@ -24,17 +25,23 @@ pub mod chat;
 pub mod chat_agents;
 pub mod chat_drafts;
 pub mod comms;
+pub mod coverage;
 pub mod comms_text;
 pub mod comms_wire;
 pub mod counters;
 pub mod dates;
+pub mod device_sessions;
+pub mod dm_group;
 pub mod error;
+#[cfg(feature = "servers")]
+pub mod package_download;
 pub mod doc_edit;
 pub mod editor_menu;
 pub mod doc_header;
 pub mod doc_links;
 pub mod doc_manage;
 pub mod doc_pages;
+pub mod doc_point_panel;
 pub mod doc_reading;
 pub mod doc_points;
 pub mod doc_responses;
@@ -65,6 +72,7 @@ pub mod org_github;
 pub mod org_integrations;
 pub mod org_skills;
 pub mod telemetry_config;
+pub mod linked_pc;
 pub mod list_board;
 pub mod org_meetings;
 pub mod orgs;
@@ -120,7 +128,9 @@ pub mod zip;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+pub use linked_pc::{LinkedPc, PcAccess, PcLinkState, PcLinkTicket, PcPhone};
 pub use tokens::{all_scopes_selected, normalize_agent_name, toggle_all_scopes, toggle_scope, AgentNameProblem, CreatedToken, PersonalToken, TokenAgent, TokenScope, TokenValue, DEFAULT_TOKEN_NAME, TOKEN_SCOPES};
+pub use device_sessions::{device_details, device_times, device_title, Device, DeviceSession};
 pub use account::{check_new_password, check_sign_in, gate, FormCheck, Gate, PasswordChanged, MIN_PASSWORD};
 pub use image_zoom::{wheel_factor, ArrowResult, Frame, ImageZoom, ZoomKey, ARROW_PAN, WHEEL_LINE_PIXELS, ZOOM_MAX, ZOOM_STEP};
 pub use chat::{
@@ -136,12 +146,13 @@ pub use channel_tabs::{
     ChatLinkItem, ChatMediaItem, PagedTab, Recording, RecordingPlace, RecordingPolicy, TabItem, TabPage, TabShows, CALL_TITLE_MAX, GUEST_TTLS, SEARCH_PAGE,
 };
 pub use comms::{
-    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, CommsRow, CommsRows, CommsSection, CommsState,
+    comms_panel, conversation_title, people_matching, resolve_conversation, step_to_unread, Channel, Comms, CommsPanel, PresenceWatch, CommsRow, CommsRows, CommsSection, CommsState,
     CommsViewer, Conversation, ConversationTitle,
 };
+pub use dm_group::{group_event_text, group_sheet, ClosedGroup, GroupEvent, GroupInfo, GroupMember, GroupMemberRow, GroupPerson, GroupSheet, GROUP_NAME_MAX_CHARS, GROUP_PEOPLE_MAX};
 pub use comms_text::{call_id_in, list_time, mentions_a_call, preview_line, presence_title, quote_text, seen_recently, was_read, LastLine};
 pub use comms_wire::{
-    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, ReactionSummary,
+    ChatFile, ChatLatest, ChatMessage, ChatMessageEvent, ChatUnread, DmMessage, DmMessageEvent, DmReadEvent, DmSummary, MessageAgent, MessageQuote, Person, PresenceChangedEvent, ReactionSummary,
     REACTION_EMOJIS, SYSTEM_KIND,
 };
 pub use counters::{count_badge, counted_label, rings_bell, Counters, CountersState, BELL_CAP, RAIL_CAP};
@@ -175,7 +186,7 @@ pub use error::ApiError;
 pub use events::{Listener, NoListener};
 pub use mywork::{
     can_drop, work_board, BoardAssignee, BoardCard, BoardColumn, BoardPr, BoardTag, BoardStatus, DropVerdict, BAD_TRANSITION, COLUMN_MISSING,
-    day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
+    agenda_groups, day_and_month, due_label, empty_reason, filter_options, in_scope, AssigneeOption, work_groups, DueLabel, FilterOptions, MyWork, MyWorkState, OpenTask,
     ScopeKind, TaskFilter, WorkGroup, WorkLens, WorkRow, WorkScope, NOBODY, PRIORITIES,
     today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
@@ -265,11 +276,13 @@ pub use tree::{doc_key, find_folder, list_pinned_line, folder_list_ids, node_nam
 pub use tree_rows::{filter_tree, tree_rows, tree_rows_matching, TreeRow};
 pub use storage::{FileStorage, RefreshTurn, RefreshTurnFuture, SharedStorage, Storage};
 pub use stream::{backoff, parse_frame, Connection, ConnectionState, FrameBuffer, ServerEvent, Stream};
+pub use coverage::{coverage_sheet, CoverageBlock, CoverageRow, CoverageSheet};
+pub use task::{LinkRelation, LinkTarget, SheetLink, SheetLinkGroup, SheetLinks};
 pub use task::{
     can_transition, canonical_priority, canonical_status, is_finished, clean_verdict_block, due_instant, flow_for, new_task_body, open_subtasks_block, patch_body,
     status_refusal, status_refusal_phrase, NEEDS_CLEAN_VERDICT, SUBTASKS_OPEN,
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, DueChange, Flow, GitSummary, NewTask, OutboundMessage, ReleaseRef, StatusOption, Task,
-    TaskAttachment, TaskBlocker, TaskCard, TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
+    TaskAttachment, TaskBlocker, TaskCard, TaskComment, CoverageSection, CoverageTask, DocCoverage, TaskDetail, TaskDocLink, TaskDocPage, TaskGitLink, TaskGitLinks, TaskPatch,
     TaskAgent, TaskState, TaskStatus, TaskTag, Tasks, UserSummary,
 };
 pub use task::{attachment_fits, attachment_path, citation, file_citation, image_type, is_image, multipart, named_image, safe_file_name, size_label, thumbnail_size,
@@ -289,7 +302,7 @@ pub use task::{
     remove_doc_page_link, safe_external_url, sheet_doc_pages, sheet_outbound_messages, SheetDocPage, SheetOutboundMessage,
 };
 pub use task::{reaches_no_one, decision_href, describe_agent, reported_rows, sheet_decisions, telemetry_view, ReportedRow, SheetDecision, TelemetryLine, TelemetryView, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
-pub use texts::{error_key, error_phrase, pick_locale, strip_tags, text, text_count, text_count_unit, text_with, Locale};
+pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, text, text_count, text_count_unit, text_with, Locale};
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
@@ -314,6 +327,8 @@ pub struct Config {
     /// Qué cliente es, tal como lo espera el login (`desktop`, `web`). El
     /// servidor decide con eso qué rutas le abre.
     pub client: Option<String>,
+    /// What this client says it is, for the owner's list of devices.
+    pub device: Option<Device>,
     /// El plazo de cada petición.
     pub request_timeout: Duration,
     /// Cuánto vale por reciente un documento que se acaba de leer: al
@@ -334,6 +349,9 @@ pub struct Config {
     /// Cada cuánto se pregunta quién anda por la voz de los canales, mientras
     /// alguien lo mira.
     pub voice_presence_every: Duration,
+    /// How often the people list and the direct conversations are re-read
+    /// while Communication is on screen, so presence dots stay current.
+    pub comms_presence_every: Duration,
     /// Cuánto suena un timbre que sale antes de rendirse. **Tiene que
     /// coincidir con `service.TimbreTTL` del backend**, que pone el
     /// `expiresAt` del que entra.
@@ -356,6 +374,7 @@ impl Config {
         Self {
             base_url: base_url.into().trim_end_matches('/').to_string(),
             client: None,
+            device: None,
             request_timeout: Duration::from_secs(12),
             doc_fresh_for: Duration::from_secs(5),
             stream_silence: Duration::from_secs(60),
@@ -363,6 +382,7 @@ impl Config {
             stream_backoff: Duration::from_secs(1),
             stream_grace: Duration::from_secs(45),
             voice_presence_every: Duration::from_secs(15),
+            comms_presence_every: Duration::from_secs(60),
             ring_for: Duration::from_secs(20),
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),
@@ -399,6 +419,8 @@ pub(crate) struct Inner {
     pub(crate) kept_writing: Mutex<Vec<kept_writing::KeptWriting>>,
     /// Lo escrito sin mandar, por persona y sitio: ver `drafts.rs`.
     pub(crate) drafts: Mutex<std::collections::HashMap<(String, String), CommentDraft>>,
+    /// Que escribir los borradores y borrarlos al salir no se crucen.
+    pub(crate) disk: Mutex<()>,
 }
 
 impl Core {
@@ -419,6 +441,7 @@ impl Core {
                 person: Mutex::default(),
                 kept_writing: Mutex::default(),
                 drafts: Mutex::default(),
+                disk: Mutex::default(),
             }),
             tied: None,
         };

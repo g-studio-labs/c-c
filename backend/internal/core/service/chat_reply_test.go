@@ -152,7 +152,7 @@ func TestADMReplyStaysInItsConversation(t *testing.T) {
 	}
 	// El repo y no el servicio: el servicio suma las reacciones, y esta base
 	// no tiene su tabla. La cita la pone la consulta.
-	msgs, err := repo.List(c.ID, time.Time{}, 50)
+	msgs, err := repo.List(c.ID, time.Time{}, time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

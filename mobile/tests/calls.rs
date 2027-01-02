@@ -130,7 +130,7 @@ fn a_call_follows_the_room_and_ends_with_the_session() {
     let call = core.call(Locale::En);
     assert_eq!(call.state.phase, VoicePhase::In);
     assert_eq!(call.room_name, "Product");
-    assert_eq!(engine.log(), ["join wss://rtc.test pass-1"]);
+    assert_eq!(engine.log(), ["join wss://rtc.test pass-1", "deaf false", "mic true"]);
     assert!(phone.changes.lock().unwrap().contains(&Changed::Call));
 
     core.call_engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Bob".into() });
@@ -143,11 +143,26 @@ fn a_call_follows_the_room_and_ends_with_the_session() {
     // My tile says «You», and its initials are still mine.
     assert_eq!(tiles.iter().map(|tile| tile.initials.as_str()).collect::<Vec<_>>(), ["AN", "BO"]);
     assert_eq!(call.state.recording.map(|recording| recording.by), Some("u2".into()));
-    assert_eq!(engine.log()[1..], ["mic false".to_string(), "camera true".to_string()]);
+    assert_eq!(engine.log()[3..], ["deaf false", "mic false", "camera true"]);
+
+    core.pause_call_camera();
+    assert!(core.call(Locale::En).state.camera_paused);
+    assert_eq!(engine.log().last(), Some(&"camera false".to_string()));
 
     block_on(core.logout());
     until("the engine is told to leave", || engine.log().contains(&"leave".to_string()));
     assert_eq!(core.call(Locale::En).state.phase, VoicePhase::Out);
+}
+
+/// Catches: the button joining the room of a ring that came in after the one
+/// on screen.
+#[test]
+fn a_ring_is_answered_with_the_card_that_was_on_screen() {
+    let engine = Arc::new(Engine::default());
+    let (_runtime, _server, _phone, core) = in_a_phone(engine);
+    let seen = cac_core::IncomingRing { ring_id: "r1".into(), space_id: "s1".into(), space_name: "Product".into(), ..Default::default() };
+    block_on(core.accept_call_ring(seen));
+    assert_eq!(core.call(Locale::En).state.space_id.as_deref(), Some("s1"));
 }
 
 /// Catches: an engine that cannot connect leaving the call open, or its reason

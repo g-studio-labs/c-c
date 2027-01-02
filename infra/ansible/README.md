@@ -24,6 +24,8 @@ Playbooks para dejar un servidor listo desde cero, por etapas:
    `baseline`, una política de Cilium que sólo le deja salir a internet, al DNS
    y al API, y una cuota. Su verify lanza un pod que tiene que llegar a internet
    y no a Postgres, Valkey ni cac.
+   **`runner-isolated-remove`** lo saca sin dejar jobs colgados: se niega si
+   hay alguno, drena, lo confirma con GitHub y desinstala sólo lo suyo.
    Y la **caja de compilación** (`build-box`, sin secretos): un namespace
    `build` con cuota y prioridad por debajo de todo, y un StatefulSet
    `rust-box` donde se compila y se prueba la app nativa, con su caché en un

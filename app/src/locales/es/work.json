@@ -71,6 +71,18 @@
     "spaceKeyInvalid": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra (hasta {{max}} caracteres). «cac» no se puede."
   },
   "myWork": {
+    "byDate": {
+      "overdue": "Atrasadas",
+      "today": "Hoy",
+      "week": "Esta semana",
+      "later": "Después",
+      "none": "Sin fecha",
+      "finished": "Terminadas"
+    },
+    "grouping": {
+      "space": "Por espacio",
+      "date": "Por fecha"
+    },
     "title": "Mi trabajo",
     "lens": {
       "assigned": "Asignado a mí",
@@ -213,6 +225,33 @@
       "pendingSend": "Aprobado, pendiente de envío",
       "sentLink": "Ver envío",
       "sentAt": "Enviado {{when}}"
+    },
+    "docLinks": {
+      "requirement": "Requisito",
+      "plan": "Plan",
+      "result": "Resultado",
+      "mentioned": "Solo mencionadas",
+      "title": "Páginas",
+      "link": "+ Enlazar página",
+      "mention": "Solo mención",
+      "linkAs": "Enlazar como",
+      "wholePage": "Toda la página",
+      "chooseSection": "¿Qué parte de «{{title}}»?",
+      "sectionChanged": "La sección cambió desde que se enlazó",
+      "pageChanged": "La página cambió desde que se enlazó",
+      "sectionRemoved": "Esta sección ya no existe",
+      "pageRemoved": "Esta página ya no existe",
+      "inherited": "Heredado del entregable",
+      "inheritedFrom": "Del entregable {{ref}}",
+      "reviewedBy": "Revisado por {{who}}, {{when}}",
+      "review": "Marcar como revisado",
+      "missing": "Este entregable no tiene requisito enlazado",
+      "addRequirement": "Enlazar requisito",
+      "change": "Cambiar tipo",
+      "remove": "Quitar",
+      "errLink": "No se pudo enlazar la página",
+      "errRemove": "No se pudo quitar el enlace",
+      "errReview": "No se pudo marcar como revisado"
     },
     "docPages": {
       "title": "Páginas enlazadas",
@@ -470,6 +509,20 @@
     "errSet": "No se pudo cambiar el punto."
   },
   "docs": {
+    "coverage": {
+      "show": "Quién la cumple",
+      "title": "Tareas que la cumplen",
+      "close": "Cerrar",
+      "wholePage": "Toda la página",
+      "none": "Ninguna tarea",
+      "uncovered_one": "{{count}} sección sin ninguna tarea",
+      "uncovered_other": "{{count}} secciones sin ninguna tarea",
+      "allCovered": "Todas las secciones tienen tarea",
+      "noSections": "No tiene secciones",
+      "changed": "cambió desde que se enlazó",
+      "error": "No se pudo saber qué tareas la cumplen",
+      "loading": "Cargando…"
+    },
     "overview": "Resumen",
     "runbook": "Runbook",
     "decisions": "Decisiones",
@@ -542,6 +595,7 @@
     "loadTheirsTitle": "¿Descartar tu texto y cargar el que hay guardado?",
     "overwriteTitle": "¿Guardar tu texto encima del que hay?",
     "overwriteWhy": "Lo que hay guardado ahora se sustituye por lo tuyo. La versión anterior queda en el historial.",
+    "createUnknown": "No sabemos si se creó; revisa la lista antes de guardar otra vez",
     "errCreatePage": "No se pudo crear la página",
     "pages": "Páginas",
     "home": "Portada",

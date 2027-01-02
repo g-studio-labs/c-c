@@ -96,10 +96,11 @@ func requestError(w http.ResponseWriter, err error) {
 	case errors.Is(err, domain.ErrInPersonOnly), errors.Is(err, domain.ErrGrantRequired),
 		errors.Is(err, domain.ErrNotYourRequest):
 		SendErrorResponse(w, http.StatusForbidden, "Forbidden", err.Error())
-	case errors.Is(err, domain.ErrRequestNotFound), errors.Is(err, repository.ErrConfigVersionNotFound):
+	case errors.Is(err, domain.ErrRequestNotFound), errors.Is(err, repository.ErrConfigVersionNotFound),
+		errors.Is(err, repository.ErrPackageNotFound), errors.Is(err, repository.ErrPackageVersionNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", err.Error())
 	case errors.Is(err, domain.ErrRequestState), errors.Is(err, domain.ErrRequestExpired),
-		errors.Is(err, domain.ErrGrantMismatch):
+		errors.Is(err, domain.ErrGrantMismatch), errors.Is(err, domain.ErrPackageMismatch):
 		SendErrorResponse(w, http.StatusConflict, "Conflict", err.Error())
 	default:
 		SendErrorResponse(w, http.StatusInternalServerError, "Provisioning request failed", err.Error())

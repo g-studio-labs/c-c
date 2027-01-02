@@ -52,6 +52,7 @@
     "deafen": "Ensordecer — dejar de oír y de que te oigan",
     "cameraOff": "Apagar tu cámara",
     "cameraOn": "Encender tu cámara",
+    "cameraPaused": "Tu cámara se apagó al salir de la app.",
     "noCameraConnected": "No hay ninguna cámara conectada",
     "stopSharing": "Dejar de compartir la pantalla",
     "share": "Compartir tu pantalla",
@@ -445,6 +446,7 @@
     "variables": "Variables"
   },
   "admin": {
+    "changeCutsPc": "Si tienes una computadora conectada, también se desconecta, junto con sus teléfonos.",
     "users": "Usuarios",
     "user": "Usuario",
     "usersLead": "Usuarios de la plataforma. Los nuevos empiezan sin ninguna organización — sólo ven aquello a lo que se les invita.",
@@ -720,6 +722,7 @@
     "eventsReadDetail": "Que un agente escuche en directo lo que cac le diría a tu campana y la actividad de Basecamp de tus organizaciones, y lo recupere si se perdió. Sólo lee lo tuyo: no escribe nada ni abre ningún otro permiso."
   },
   "last": {
+    "sentUnknown": "No sabemos si se envió; revisa antes de repetir",
     "webviewRecovered": "La página se cerró inesperadamente y se volvió a cargar. Ya quedó reportado.",
     "hideChat": "Ocultar el chat",
     "chat": "Chat",
@@ -1002,17 +1005,17 @@
     "rehearse": "Ensayar",
     "rehearseTemplate": "Ensayar la plantilla",
     "rehearseTitle": "¿Ensayar «{{playbook}}» en {{server}}?",
-    "rehearseBody": "Corre {{files}} con --check --diff y la versión {{seq}} de la config: no cambia nada en el servidor. Queda una petición por playbook con lo que cambiaría y sus banderas; la aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
+    "rehearseBody": "Prueba {{files}} con la versión {{seq}} de la configuración, sin cambiar nada en el servidor. Queda un pedido por playbook con lo que cambiaría y sus avisos; lo aprueba un admin abajo y después se corre desde aquí o desde la terminal.",
     "rehearsed": "Ensayo enviado a cac: revisa la petición abajo",
     "rehearseCancelled": "Se canceló el ensayo",
     "noRisk": "«{{id}}» no declara su riesgo en cac.playbooks.yml",
     "playbookNotInManifest": "«{{playbook}}» no está en el manifiesto de tu carpeta (¿falta un git pull?).",
     "riskChanged": "«{{playbook}}» ya no tiene en el manifiesto el riesgo con el que se aprobó: hay que pedirlo otra vez.",
-    "confirmGrant": "Corre con la autorización aprobada y la versión {{seq}} de la config, y después su verificación ({{verify}}). Los secretos se leen de 1Password aquí; en cac queda lo aplicado, nunca un valor.",
+    "confirmGrant": "Corre con la aprobación ya dada y la versión {{seq}} de la configuración, y después su verificación ({{verify}}). Los secretos se leen de 1Password en esta computadora; en cac queda lo aplicado, nunca un valor.",
     "confirmVerifyOnly": "«{{playbook}}» ya se aplicó; esto corre sólo su verificación. Es de lectura: no cambia nada en el servidor.",
     "project": "Proyecto de Ansible",
     "pick": "Elegir carpeta",
-    "noAnsible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).",
+    "noAnsible": "No se encuentra ansible-playbook en esta computadora. En la carpeta del proyecto, corre make create-venv.",
     "noManifest": "Este repo no tiene cac.playbooks.yml: se listan los playbooks de sus carpetas y se pasan variables a mano.",
     "playbook": "Playbook",
     "target": "Contra qué",
@@ -1043,12 +1046,31 @@
       "interrupted": "Interrumpido"
     },
     "withConfig": "Con la config v{{seq}} de cac, contra {{host}}.",
-    "noConfig": "Este servidor no tiene config en cac todavía: guárdala arriba.",
-    "missingVars": "Faltan variables en la config: {{names}}",
-    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}",
+    "noConfig": "Este servidor no tiene config en cac todavía: guárdala en «Configuración del servidor».",
+    "missingVars": "Faltan variables en la config: {{names}}.",
+    "missingSecrets": "Faltan referencias de 1Password en la config: {{names}}.",
     "configVersion": "config v{{seq}}",
     "fromTerminal": "terminal",
-    "applied": "Lo aplicado"
+    "applied": "Lo aplicado",
+    "cancelledHelp": "Se paró a medias: lo que alcanzó a hacer quedó hecho. Vuelve a ensayar para ver qué falta.",
+    "riskHelp": {
+      "read": "Solo lee: no cambia el servidor. Un ensayo limpio ya queda autorizado.",
+      "change": "Cambia el servidor: un admin tiene que aprobarlo.",
+      "destructive": "Puede borrar cosas: un admin lo aprueba escribiendo el nombre del servidor."
+    },
+    "why": {
+      "busy": "Hay una corrida en curso.",
+      "noAnsible": "Falta Ansible en esta computadora.",
+      "noPlaybook": "Primero elige de dónde salen los playbooks.",
+      "noConfig": "Falta guardar la configuración del servidor.",
+      "checking": "Revisando la configuración…",
+      "missing": "Faltan datos en la configuración del servidor.",
+      "vars": "Falta llenar: {{names}}",
+      "extra": "Revisa las variables extra.",
+      "sudo": "Falta la contraseña de sudo."
+    },
+    "rehearsing": "Ensayando…",
+    "notAFolder": "{{path}} no es una carpeta."
   },
   "provisionRequests": {
     "title": "Peticiones de ejecución",
@@ -1103,13 +1125,13 @@
     "failures": "Qué falló",
     "showLog": "Ver el final de la salida",
     "hideLog": "Ocultar la salida",
-    "acknowledge": "Vi las banderas rojas y apruebo igual",
+    "acknowledge": "Vi los avisos rojos y apruebo igual",
     "typeServer": "Escribe «{{name}}» para confirmar",
     "note": "Nota (opcional)",
     "approve": "Aprobar",
     "reject": "Rechazar",
     "approveTitle": "¿Aprobar {{playbook}} en {{server}}?",
-    "approveBody": "Se autoriza una sola ejecución con la config v{{seq}}, durante {{minutes}} minutos, y después su verificación.",
+    "approveBody": "Se autoriza una sola ejecución con la versión {{seq}} de la configuración, durante {{minutes}} minutos, y después su verificación.",
     "approved": "Aprobada",
     "rejected": "Rechazada",
     "adminDecides": "La aprueba o rechaza un admin de la organización.",
@@ -1120,11 +1142,21 @@
     "requestId": "Id: {{id}}",
     "copyId": "Copiar el id",
     "tokenHint": "En una terminal necesita CAC_TOKEN (Conectar Claude Code) y Ansible en esa máquina.",
-    "blocked": {"permission": "Tu cuenta no puede correr playbooks.", "manifest": "El proyecto Ansible elegido no es v2: elígelo en la pestaña Provisioning.", "ansible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).", "busy": "Hay otra ejecución en curso."},
+    "blocked": {
+      "permission": "Tu cuenta no puede correr playbooks.",
+      "manifest": "El proyecto Ansible elegido no es v2: elígelo en la pestaña Provisioning.",
+      "ansible": "No se encuentra ansible-playbook: crea el venv del proyecto (make create-venv).",
+      "busy": "Hay otra ejecución en curso."
+    },
     "verifyPending": "Aplicada; falta correr su verificación ({{verify}}).",
     "runVerify": "Correr la verificación",
     "rollbackHint": "Rollback propuesto: {{rollback}}. Es otra petición; no corre solo.",
-    "decisionNote": "{{name}}: {{note}}"
+    "decisionNote": "{{name}}: {{note}}",
+    "changedHelp": "El ensayo encontró cambios: {{count}}. Todavía no cambió nada.",
+    "approveBlocked": "Para aprobar, marca que viste los avisos rojos o escribe el nombre del servidor.",
+    "expiredHelp": "La autorización venció. Ensaya otra vez para pedir una nueva.",
+    "rejectTitle": "¿Rechazar {{playbook}} en {{server}}?",
+    "rejectBody": "El pedido se cierra sin correr. Para correrlo habrá que ensayar de nuevo."
   },
   "serverConfig": {
     "templateLead": "Una plantilla es la receta que comparten varios servidores: qué etapas se montan, en qué orden, y con qué valores. Lo propio de cada servidor (su dominio, su IP, sus llaves) no va aquí: va en la config de cada uno.",
@@ -1194,7 +1226,12 @@
     "restoreTitle": "¿Restaurar la versión {{seq}}?",
     "restoreBody": "Se guarda como versión nueva lo que decía la {{seq}}. Ninguna se borra.",
     "restoredNote": "Restaurada la v{{seq}}",
-    "cancel": "Cancelar"
+    "cancel": "Cancelar",
+    "nothingToSave": "No hay cambios que guardar.",
+    "required": "Obligatoria",
+    "optional": "Opcional",
+    "byDefault": "por omisión: {{value}}",
+    "secretVar": "{{names}}: el paquete lo declara secreto. No se guarda su valor: pon su referencia op:// en Secretos."
   },
   "secrets": {
     "title": "Secrets en el servidor (1Password)",
@@ -1469,7 +1506,21 @@
     "forgotSend": "Mandar el enlace",
     "forgotSent": "Si hay una cuenta con ese usuario o correo, te llegó un enlace. Mira también en spam.",
     "backToSignIn": "Volver a entrar",
-    "browserSignIn": "Entrar con el navegador",
+    "onePasswordUse": "Usar 1Password",
+    "onePasswordHint": "Al aprobar, cac puede leer esa cuenta hasta que venza el permiso de 1Password.",
+    "onePasswordWaiting": "Aprueba en 1Password…",
+    "onePasswordAccounts": "¿Cuál cuenta de 1Password?",
+    "onePasswordLogins": "¿Cuál inicio de sesión?",
+    "onePasswordFilled": "Listo. Revisa y oprime «Entrar».",
+    "onePasswordNone": "No hay un inicio de sesión para {{host}} en esa cuenta. Guárdalo en 1Password con la dirección {{host}} y vuelve a intentar.",
+    "onePasswordEmpty": "Ese elemento no tiene usuario y contraseña. Complétalo en 1Password y vuelve a intentar.",
+    "onePasswordRefused": "No se aprobó en 1Password. Vuelve a intentar y pon tu huella.",
+    "onePasswordOff": "1Password no contesta. Ábrelo y enciende Ajustes › Desarrollador › «Integrar con 1Password CLI» (en Linux, también Seguridad › «Desbloquear con la autenticación del sistema»).",
+    "onePasswordLocked": "1Password está bloqueado. Desbloquéalo y vuelve a intentar.",
+    "onePasswordOffline": "1Password no pudo conectarse. Revisa tu conexión a internet y vuelve a intentar.",
+    "onePasswordTimeout": "1Password no contestó a tiempo. Vuelve a intentar.",
+    "onePasswordFailed": "No se pudo leer de 1Password. Vuelve a intentar.",
+    "browserSignIn": "Entrar con passkey (se abre el navegador)",
     "browserWaiting": "Sigue en el navegador para entrar.",
     "browserReopen": "Abrir otra vez",
     "loopbackDone": "Listo. Vuelve a cac.",
@@ -1699,7 +1750,11 @@
     "download": "Descargar para {{os}}",
     "others": "Otras plataformas",
     "dismiss": "No, gracias",
-    "os": { "windows": "Windows", "mac": "macOS", "linux": "Linux" }
+    "os": {
+      "windows": "Windows",
+      "mac": "macOS",
+      "linux": "Linux"
+    }
   },
   "openInApp": {
     "title": "¿Abrir esto en la app de escritorio?",
@@ -1711,7 +1766,11 @@
     "install": "instala la app",
     "remember": "Recordar mi elección",
     "setting": "Abrir enlaces en",
-    "choice": { "ask": "Preguntar", "app": "App", "web": "Web" }
+    "choice": {
+      "ask": "Preguntar",
+      "app": "App",
+      "web": "Web"
+    }
   },
   "zip": {
     "title": "Archivo ZIP",
@@ -1760,5 +1819,215 @@
     "oldTitle": "Este navegador es demasiado antiguo para cac",
     "oldBody": "cac necesita Safari 17.4, Chrome o Edge 119, Firefox 128 o cualquiera más nuevo. Actualiza tu navegador o abre cac en otro.",
     "oldPhone": "En un iPhone o iPad, Safari se actualiza con el sistema: Ajustes › General › Actualización de software."
+  },
+  "pc": {
+    "forgetAsk": "Solo se borra el acceso guardado en esta computadora. En cac, la computadora y sus teléfonos siguen vinculados: al volver a conectar esta PC los verás aquí y podrás quitarlos. Un teléfono también se cierra en «{{devices}}», en esta app o en la web. La computadora se desconecta si ahí cierras, desde otra sesión, la sesión con la que la conectaste.",
+    "forgetConfirm": "Borrar",
+    "linkedAt": "Vinculado el {{date}}",
+    "keychainUnreadable": "No se pudo leer el llavero del sistema. Desbloquéalo y reintenta.",
+    "fileUnreadable": "No se pudo leer el archivo donde está el acceso de esta computadora.",
+    "damaged": "El acceso guardado está dañado. Bórralo para volver a conectar esta computadora.",
+    "forget": "Borrar el acceso dañado",
+    "why": "Sirve para escribirle desde tu teléfono a las sesiones de Claude de esta computadora.",
+    "loading": "Comprobando si esta computadora ya está conectada…",
+    "checkFailed": "No se pudo comprobar si esta computadora ya está conectada.",
+    "retry": "Reintentar",
+    "working": "Un momento: esperando respuesta de cac.",
+    "waitingPhone": "Aceptado. Esperando a que el teléfono entre…",
+    "offline": "No hay respuesta de cac. Se vuelve a intentar.",
+    "title": "Mi PC",
+    "none": "Ninguna computadora conectada. Conéctala desde cac en tu computadora.",
+    "listening": "Escuchando: {{sessions}}",
+    "notListening": "Ninguna sesión escuchando",
+    "pending": "En espera: ninguna sesión escuchando",
+    "choose": "¿A cuál sesión?",
+    "offered": "Entregado a {{session}}, sin tomar",
+    "taken": "{{session}} lo está viendo",
+    "orphaned": "{{session}} lo tomó y se cerró",
+    "write": "Escribe a tu PC",
+    "send": "Enviar",
+    "disconnect": "Desconectar",
+    "disconnectAsk": "¿Desconectar esta computadora de cac? Los teléfonos que entraron con su QR salen también.",
+    "limit": "Sirve para pedir trabajo. Lo irreversible se aprueba en la computadora.",
+    "scan": "Escanear el QR de tu PC",
+    "to": "Para:",
+    "moveTo": "Pasar a otra sesión",
+    "lastSeen": "Visto por última vez a las {{time}}",
+    "pasteLink": "Pegar lo que dice el QR",
+    "paste": "O pega aquí lo que dice el QR",
+    "enterAs": "Vas a entrar como {{account}} y hablar con «{{pc}}».",
+    "check": "Confirma en la computadora que ve el número {{check}}.",
+    "notMine": "Ese QR es de otra cuenta.",
+    "badQr": "Ese no es un QR de cac.",
+    "linkFailed": "No se pudo vincular.",
+    "continue": "Continuar",
+    "cancel": "Cancelar",
+    "back": "Volver",
+    "connect": "Conectar esta PC",
+    "connecting": "Conectando…",
+    "connected": "Esta computadora quedó conectada como «{{pc}}».",
+    "inKeychain": "El acceso quedó en el llavero del sistema.",
+    "inFile": "No hay llavero del sistema: el acceso quedó en un archivo que solo tú lees.",
+    "qrHint": "Escanéalo con cac en tu teléfono. Vence en dos minutos.",
+    "newQr": "Otro QR",
+    "qrExpired": "El QR venció.",
+    "wants": "«{{phone}}» quiere entrar. ¿Ves el número {{check}} en el teléfono?",
+    "allow": "Sí, dejar entrar",
+    "deny": "No",
+    "linked": "El teléfono quedó vinculado.",
+    "denied": "No se dejó entrar.",
+    "phones": "Teléfonos vinculados",
+    "removePhone": "Quitar",
+    "howTo": "En cada sesión de Claude que quiera recibir tus mensajes: «escucha mi PC»."
+  },
+  "passkey": {
+    "keptOnPasswordChange": "Tus passkeys siguen sirviendo para entrar. Si alguien más pudo usar tu cuenta, revísalas en tu perfil de la web.",
+    "signIn": "Entrar con passkey",
+    "authorize": "Autorizar con passkey",
+    "cancelled": "Se cerró el pedido de la passkey antes de terminar.",
+    "title": "Passkeys",
+    "lead": "Entra con tu huella, tu cara, una llave de seguridad o tu gestor de contraseñas en vez de escribir la contraseña. La contraseña sigue funcionando.",
+    "empty": "Todavía no tienes passkeys.",
+    "add": "Agregar una passkey",
+    "addTitle": "Agregar una passkey",
+    "addLead": "Primero confirma que eres tú. Después tu navegador o tu gestor de contraseñas preguntará dónde guardarla.",
+    "name": "Nombre",
+    "namePlaceholder": "1Password, portátil…",
+    "confirm": "Tu contraseña",
+    "continue": "Continuar",
+    "withPasskey": "Mejor confirmar con una passkey",
+    "rename": "Cambiar nombre",
+    "renameNamed": "Cambiar el nombre de {{name}}",
+    "remove": "Quitar",
+    "removeNamed": "Quitar {{name}}",
+    "removeTitle": "¿Quitar «{{name}}»?",
+    "removeLead": "Dejará de servir para entrar. Tu gestor de contraseñas puede seguir guardándola hasta que la borres ahí. Confirma que eres tú.",
+    "save": "Guardar",
+    "cancel": "Cancelar",
+    "added": "Passkey guardada",
+    "removed": "Passkey quitada",
+    "created": "Agregada el {{date}}",
+    "lastUsed": "Usada por última vez el {{date}}",
+    "neverUsed": "Todavía sin usar",
+    "loadFailed": "No se pudieron cargar tus passkeys",
+    "retry": "Reintentar"
+  },
+  "guide": {
+    "open": "Ver guía",
+    "skip": "Saltar guía",
+    "back": "Atrás",
+    "next": "Siguiente",
+    "done": "Listo",
+    "close": "Cerrar",
+    "show": "Enséñame en la pantalla",
+    "step": "Paso {{current}} de {{total}}",
+    "blocked": "La guía espera a que termine la corrida.",
+    "example": "Ejemplo",
+    "sampleFailure": "El puerto 80 ya está en uso."
+  },
+  "provisionGuide": {
+    "what": {
+      "title": "Aprovisionar es dejar un servidor configurado",
+      "body": "cac corre una receta (un «playbook» de Ansible) desde tu computadora y la receta cambia el servidor: instala, configura y arranca cosas.\nQueda escrito quién lo hizo, cuándo y cómo acabó."
+    },
+    "choose": {
+      "title": "Elige el paquete y el playbook",
+      "body": "Un paquete es la carpeta de recetas guardada en cac. Este servidor se queda en la versión que elijas hasta que alguien la cambie.\nUn playbook es una receta: solo lee, o cambia el servidor."
+    },
+    "rehearse": {
+      "title": "Ensaya: no cambia nada",
+      "body": "El ensayo mira qué cambiaría y lo deja en un pedido, con sus avisos.\nLee la lista de cambios y las marcas rojas antes de aprobar."
+    },
+    "approve": {
+      "title": "Aprueba y corre",
+      "body": "Si el playbook cambia algo, un admin lo aprueba en persona.\nLa autorización sirve una vez y dura 15 minutos. Después de correr, cac lo verifica."
+    },
+    "failure": {
+      "title": "Si algo falla",
+      "body": "El pedido dice qué tarea falló y por qué. Corrige la causa y vuelve a ensayar.\nDeshacer es otro pedido que alguien aprueba: nunca corre solo."
+    },
+    "phone": {
+      "title": "Con la pantalla angosta, a revisar",
+      "body": "Aquí la guía enseña a revisar: los pedidos, lo que cambiaría el ensayo y el historial.\nCómo ensayar y correr se explica en una ventana ancha de la computadora."
+    },
+    "phoneApprove": {
+      "title": "Aprobar desde aquí",
+      "body": "Si eres admin, puedes aprobar o rechazar un pedido después de leer su ensayo. Luego alguien lo corre desde su computadora, antes de 15 minutos."
+    },
+    "tour": {
+      "source": {
+        "title": "De dónde salen los playbooks",
+        "body": "Elige el paquete y la versión. La carpeta de tu computadora es la opción avanzada."
+      },
+      "config": {
+        "title": "La configuración del servidor",
+        "body": "Sus variables y dónde está cada secreto en 1Password. Si falta algo, aquí se llena."
+      },
+      "playbook": {
+        "title": "La receta",
+        "body": "Qué playbook se va a correr, y si solo lee o cambia el servidor."
+      },
+      "rehearse": {
+        "title": "Ensayar",
+        "body": "Prueba sin cambiar nada. Si está apagado, debajo dice por qué."
+      },
+      "output": {
+        "title": "La salida",
+        "body": "Lo que va diciendo Ansible mientras corre."
+      },
+      "requests": {
+        "title": "Los pedidos",
+        "body": "Aquí se lee cada ensayo, se aprueba y se corre.",
+        "phoneBody": "Aquí se lee cada ensayo y, si eres admin, se aprueba o se rechaza."
+      },
+      "history": {
+        "title": "El historial",
+        "body": "Lo que ya se aplicó a este servidor, y cómo acabó."
+      }
+    }
+  },
+  "provisionSource": {
+    "title": "Playbooks",
+    "package": "Paquete",
+    "version": "Versión",
+    "pickPackage": "Elige un paquete",
+    "latest": "la última",
+    "pinned": "Fijado: {{name}} v{{seq}}",
+    "newer": "Hay una versión nueva (v{{seq}}). Este servidor no cambia hasta que la elijas.",
+    "pin": "Usar la v{{seq}}",
+    "pinNone": "Usar versión",
+    "unpin": "Quitar el paquete",
+    "pinTitle": "¿Usar {{name}} v{{seq}} en {{server}}?",
+    "pinBody": "Se guarda una versión nueva de la config. No corre nada en el servidor.",
+    "unpinTitle": "¿Quitar el paquete de {{server}}?",
+    "unpinBody": "Los playbooks vuelven a salir de una carpeta de tu computadora. No corre nada en el servidor.",
+    "note": "Paquete {{name}} v{{seq}}",
+    "unpinNote": "Sin paquete",
+    "saved": "Guardado",
+    "adminOnly": "Solo un admin de la organización puede cambiar esto.",
+    "busy": "Espera a que termine la corrida.",
+    "pickFirst": "Elige un paquete primero.",
+    "noVersions": "Este paquete todavía no tiene versiones.",
+    "alreadyPinned": "Este servidor ya usa esa versión.",
+    "loading": "Leyendo paquetes…",
+    "loadFailed": "No se pudieron leer los paquetes.",
+    "retry": "Reintentar",
+    "emptyTitle": "Tu organización no tiene paquetes todavía",
+    "emptyBody": "Alguien publica la carpeta de playbooks desde una terminal (cac-mcp provision publish) o se lo pide a un agente. Mientras, usa una carpeta de esta computadora, aquí abajo.",
+    "folderAdvanced": "Usar una carpeta de esta computadora (avanzado)",
+    "folderLead": "Escribe la ruta y pulsa Enter, o búscala.",
+    "noPlaybooks": "No se pudieron leer los playbooks de esta versión.",
+    "choosePlaybooks": "Elige un paquete o una carpeta para ver sus playbooks.",
+    "prepares": "Antes de correr, esta computadora baja la versión fijada e instala sus dependencias (hace falta Python 3). Puede tardar unos minutos.",
+    "byToken": "Esta versión la publicó un agente o una terminal, no una persona desde la app.",
+    "approvedOther": "Lo aprobado no es el paquete de esa configuración: pide de nuevo.",
+    "preparing": "Preparando…",
+    "preparingOutput": "Bajando el paquete y sus dependencias.",
+    "prepareCancelled": "Cancelado: no se corrió nada.",
+    "loadingVersions": "Leyendo la versión…",
+    "manifestFailed": "No se pudieron leer las variables de esta versión.",
+    "copyChanged": "La copia del paquete no es lo publicado: no corrió nada.",
+    "useFolder": "Usar una carpeta de esta computadora (avanzado)",
+    "serverUntouched": "El servidor todavía no se toca."
   }
 }

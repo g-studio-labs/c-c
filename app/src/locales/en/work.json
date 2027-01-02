@@ -71,6 +71,18 @@
     "spaceKeyInvalid": "Use lowercase letters, numbers and hyphens, starting each word with a letter (up to {{max}} characters). “cac” is taken."
   },
   "myWork": {
+    "byDate": {
+      "overdue": "Overdue",
+      "today": "Today",
+      "week": "This week",
+      "later": "Later",
+      "none": "No date",
+      "finished": "Finished"
+    },
+    "grouping": {
+      "space": "By space",
+      "date": "By date"
+    },
     "title": "My work",
     "lens": {
       "assigned": "Assigned to me",
@@ -213,6 +225,33 @@
       "pendingSend": "Approved, pending send",
       "sentLink": "See sent message",
       "sentAt": "Sent {{when}}"
+    },
+    "docLinks": {
+      "requirement": "Requirement",
+      "plan": "Plan",
+      "result": "Result",
+      "mentioned": "Only mentioned",
+      "title": "Pages",
+      "link": "+ Link page",
+      "mention": "Just a mention",
+      "linkAs": "Link as",
+      "wholePage": "The whole page",
+      "chooseSection": "Which part of “{{title}}”?",
+      "sectionChanged": "The section changed since it was linked",
+      "pageChanged": "The page changed since it was linked",
+      "sectionRemoved": "This section no longer exists",
+      "pageRemoved": "This page no longer exists",
+      "inherited": "Inherited from the deliverable",
+      "inheritedFrom": "From deliverable {{ref}}",
+      "reviewedBy": "Reviewed by {{who}}, {{when}}",
+      "review": "Mark as reviewed",
+      "missing": "This deliverable has no requirement linked",
+      "addRequirement": "Link requirement",
+      "change": "Change type",
+      "remove": "Remove",
+      "errLink": "Could not link the page",
+      "errRemove": "Could not remove the link",
+      "errReview": "Could not mark it as reviewed"
     },
     "docPages": {
       "title": "Linked pages",
@@ -470,6 +509,20 @@
     "errSet": "The point could not be changed."
   },
   "docs": {
+    "coverage": {
+      "show": "Who meets it",
+      "title": "Tasks that meet it",
+      "close": "Close",
+      "wholePage": "The whole page",
+      "none": "No task",
+      "uncovered_one": "{{count}} section with no task",
+      "uncovered_other": "{{count}} sections with no task",
+      "allCovered": "Every section has a task",
+      "noSections": "It has no sections",
+      "changed": "changed since linked",
+      "error": "Could not tell which tasks meet it",
+      "loading": "Loading…"
+    },
     "overview": "Overview",
     "runbook": "Runbook",
     "decisions": "Decisions",
@@ -542,6 +595,7 @@
     "loadTheirsTitle": "Discard your text and load what is saved?",
     "overwriteTitle": "Save your text over what is there?",
     "overwriteWhy": "What is saved now is replaced by yours. The earlier version stays in the history.",
+    "createUnknown": "We don’t know whether it was created; check the list before saving again",
     "errCreatePage": "Could not create the page",
     "pages": "Pages",
     "home": "Home",

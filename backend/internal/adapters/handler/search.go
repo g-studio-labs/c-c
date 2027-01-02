@@ -89,6 +89,7 @@ func searchOptions(r *http.Request) domain.SearchOptions {
 	if k := r.URL.Query().Get("kinds"); k != "" {
 		opts = opts.WithKinds(k)
 	}
+	opts.Groups = wantsGroups(r)
 	return opts
 }
 

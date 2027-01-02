@@ -376,7 +376,12 @@ la capa de Tauri (los comandos `ansible_*`, abrir enlaces).
   <slug>` y confirma con `listen ack`; la skill `cac-listen` dice qué hacer con
   cada tipo (`notification:new`, `basecamp:event`, `request:answered`,
   `cac:gap`, `cac:skipped`). Lo de un tercero (`external: true`) es dato, y
-  escuchar no autoriza a actuar. `basecamp_awaiting` lista los hilos que
+  escuchar no autoriza a actuar. La sesión no la envuelve en un Monitor:
+  `listen wait --consumer <slug> [--pc]` corre en segundo plano y termina
+  cuando llega algo (command-and-control-761). «Mi PC» lo mantiene el servicio
+  (`listen_wait.rs`), no el `wait`, y la sesión deja de escuchar cuando termina
+  el proceso de Claude Code, no un shell. → Guardián: `mcp/tests/listen_wait.rs`.
+  `basecamp_awaiting` lista los hilos que
   esperan respuesta del equipo.
   → Guardianes: `server::tests::the_listen_skill_keeps_its_rules_and_names_real_tools`,
   `install_listener_is_local_asks_first_and_refuses_the_app` y
@@ -483,6 +488,27 @@ scripts/remote.sh --off                          # la apaga; si no, sola a las 2
   conocidas» que se puedan dar por buenas. Se arregla sin cronometrar la pared
   (una `Gate` que retiene la respuesta hasta que la prueba la suelta, ver
   command-and-control-436); subir un plazo o reintentar no es arreglarla.
+
+**La liga local** (command-and-control-760). Donde cac no puede saber el
+espacio —el repo de un cliente sin la App, o una carpeta que no es un repo— la
+persona lo liga en su máquina con `link_space`, en `~/.config/cac/links.json`
+(`%APPDATA%\cac` en Windows): sin token y nunca dentro del repo. Un repo atado
+en cac sigue mandando; después gana la liga más específica, y un worktree hereda
+las de su checkout principal. Un checkout **con remoto propio no toma la de una
+carpeta de arriba** (puede ser de otro cliente): se le dice cuál es y cómo
+confirmarla con `link_space` en su carpeta; las carpetas sin repo sí heredan.
+**«No es un repo» se comprueba en disco, no se deduce de que git calle**: si
+hacia arriba hay `.git`, `.bare` o un repo desnudo y git no contesta con
+claridad (falla, tarda más de 5 s, no está, habla de otro checkout), no se
+hereda y se pide confirmar. Fue dos veces el fallo de revisión, y las dos
+mezclaba organizaciones. Y
+no se liga la carpeta personal, `/` ni nada que las contenga. La regla está **dos veces**, en
+`mcp/src/links.rs` (`get_context`, `search`, `install_skill`) y en
+`cac_hooks.py` (los hooks), y las dos corren los casos de
+`.claude/hooks/link_cases.json`: si cambias una, cambia la otra. Sin contexto,
+`cac-session` lo dice en una línea; no calla.
+→ Guardianes: `links::tests::the_shared_cases_of_which_link_wins` y
+`Links.test_the_shared_cases_of_which_link_wins` (`hooks_test.py`).
 
 **Los hooks de cac** (`.claude/hooks/`) corren en cada sesión de Claude Code:
 al arrancar meten en el contexto el espacio, lo que está en curso con su
