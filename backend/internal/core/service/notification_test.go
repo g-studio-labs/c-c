@@ -2,7 +2,9 @@ package service
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -78,6 +80,59 @@ func TestTheUnreadCountIsNotLimitedByThePage(t *testing.T) {
 	}
 	if feed.Unread != 12 {
 		t.Errorf("but the badge counts all twelve, got %d", feed.Unread)
+	}
+}
+
+// What the badge counts can be read: with a page of newer ones already read,
+// the older unread come too, and only the person's and the organization's.
+//
+// Breaks it catches: a bell that says 72 over a list with nothing unread
+// (command-and-control-803), the same notice twice, and somebody else's.
+func TestUnreadOlderThanThePageAreInTheInbox(t *testing.T) {
+	db, cleanup := inboxDB(t)
+	defer cleanup()
+	svc := NewNotificationService(repository.NewNotificationRepository(db))
+
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	add := func(user, org, title string, read bool) {
+		at = at.Add(time.Minute)
+		n := domain.Notification{UserID: user, OrgID: org, Kind: "ci:run", Title: title}
+		n.CreatedAt = at
+		if read {
+			n.ReadAt = &at
+		}
+		if err := db.Create(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	titles := func(limit int) string {
+		feed, err := svc.Feed("u-ana", "org-1", limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, item := range feed.Items {
+			out = append(out, item.Title)
+		}
+		return strings.Join(out, " ")
+	}
+
+	for i := 1; i <= 6; i++ {
+		add("u-ana", "org-1", fmt.Sprintf("old%d", i), false)
+	}
+	add("u-ana", "org-1", "seen", true)
+	add("u-ana", "org-2", "elsewhere", false)
+	add("u-bea", "org-1", "bea", false)
+	for i := 1; i <= 3; i++ {
+		add("u-ana", "org-1", fmt.Sprintf("read%d", i), true)
+	}
+	add("u-ana", "org-1", "new", false)
+
+	if got, want := titles(4), "new read3 read2 read1 old6 old5 old4"; got != want {
+		t.Errorf("a page of four gave %q, want %q", got, want)
+	}
+	if got, want := titles(50), "new read3 read2 read1 seen old6 old5 old4 old3 old2 old1"; got != want {
+		t.Errorf("a page that holds everything gave %q, want %q", got, want)
 	}
 }
 
