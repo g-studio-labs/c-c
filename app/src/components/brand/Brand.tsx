@@ -14,8 +14,13 @@ import { useId } from "react";
  * person sees both at once.
  */
 
-/** The racks alone: no background, so it sits on whatever surface it's given. */
-export function BrandMark({ className }: { className?: string }) {
+/**
+ * The racks alone: no background, so it sits on whatever surface it's given.
+ *
+ * `plain` leaves the vents out. Under some 32px a vent is about one pixel tall
+ * and, instead of a line, it is a smudge over the whole rack.
+ */
+export function BrandMark({ className, plain = false }: { className?: string; plain?: boolean }) {
   // Two of these can be on screen at once (sidebar and login), and duplicate
   // ids in a document make the second mask resolve to the first.
   const vents = useId();
@@ -27,32 +32,34 @@ export function BrandMark({ className }: { className?: string }) {
       role="img"
       aria-label="Command & Control"
     >
-      <mask id={vents}>
-        <rect x="202" y="220" width="620" height="560" fill="#fff" />
-        {/* Black is a hole: the vents let the surface behind show through, so
-            the mark works on any background instead of needing a variant per
-            theme. */}
-        <g fill="#000">
-          <rect x="234" y="464" width="106" height="28" rx="14" />
-          <rect x="234" y="520" width="106" height="28" rx="14" />
-          <rect x="234" y="652" width="106" height="28" rx="14" />
-          <rect x="234" y="708" width="106" height="28" rx="14" />
-
-          <rect x="459" y="364" width="106" height="28" rx="14" />
-          <rect x="459" y="420" width="106" height="28" rx="14" />
-          <rect x="459" y="652" width="106" height="28" rx="14" />
-          <rect x="459" y="708" width="106" height="28" rx="14" />
-
-          <rect x="684" y="264" width="106" height="28" rx="14" />
-          <rect x="684" y="320" width="106" height="28" rx="14" />
-          <rect x="684" y="652" width="106" height="28" rx="14" />
-          <rect x="684" y="708" width="106" height="28" rx="14" />
-        </g>
-      </mask>
+      {!plain && (
+        <mask id={vents}>
+          <rect x="202" y="220" width="620" height="560" fill="#fff" />
+          {/* Black is a hole: the vents let the surface behind show through, so
+              the mark works on any background instead of needing a variant per
+              theme. */}
+          <g fill="#000">
+            <rect x="234" y="464" width="106" height="28" rx="14" />
+            <rect x="234" y="520" width="106" height="28" rx="14" />
+            <rect x="234" y="652" width="106" height="28" rx="14" />
+            <rect x="234" y="708" width="106" height="28" rx="14" />
+  
+            <rect x="459" y="364" width="106" height="28" rx="14" />
+            <rect x="459" y="420" width="106" height="28" rx="14" />
+            <rect x="459" y="652" width="106" height="28" rx="14" />
+            <rect x="459" y="708" width="106" height="28" rx="14" />
+  
+            <rect x="684" y="264" width="106" height="28" rx="14" />
+            <rect x="684" y="320" width="106" height="28" rx="14" />
+            <rect x="684" y="652" width="106" height="28" rx="14" />
+            <rect x="684" y="708" width="106" height="28" rx="14" />
+          </g>
+        </mask>
+      )}
 
       {/* currentColor, so the racks follow the text colour of wherever this is
           placed and one file serves light and dark. */}
-      <g fill="currentColor" mask={`url(#${vents})`}>
+      <g fill="currentColor" mask={plain ? undefined : `url(#${vents})`}>
         <rect x="202" y="420" width="170" height="360" rx="24" />
         <rect x="427" y="320" width="170" height="460" rx="24" />
         <rect x="652" y="220" width="170" height="560" rx="24" />

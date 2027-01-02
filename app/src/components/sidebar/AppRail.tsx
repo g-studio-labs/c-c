@@ -99,7 +99,7 @@ export default function AppRail({
       aria-label={t("nav:rail.label")}
       className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-sidebar-border py-2"
     >
-      <BrandMark className="mb-2 h-5 w-auto" />
+      <BrandMark plain className="mb-2 h-5 w-auto" />
       {modules.map((m, i) => {
         const active = onModuleRoute && m.key === activeModule;
         const badge = badgeOf(m);
