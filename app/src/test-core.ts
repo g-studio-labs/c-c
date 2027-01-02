@@ -72,6 +72,8 @@ export class CacCore {
   }
 }
 
+export const giveBackTurn = () => void asked.push(["giveBackTurn"]);
+
 export default async function load() {
   if (answers.load instanceof Error) throw answers.load;
 }

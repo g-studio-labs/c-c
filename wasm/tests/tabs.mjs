@@ -72,6 +72,14 @@ try {
   assert.deepEqual(await run(second, `return [core.myWork().tasks.length, core.orgs().orgs.length]`), [0, 0]);
   console.log("ok: someone else in one tab leaves nothing of the one before in the other");
 
+  // A core that broke halfway through renewing drops nothing by itself.
+  await server("expire");
+  await run(first, `window.renewing = core.request("GET", "/api/v1/tasks/", undefined, true); await 0`);
+  const held = `(await navigator.locks.query()).held.filter(({ name }) => name === "cac-core:refresh").length`;
+  assert.equal(await run(first, `for (let i = 0; i < 20 && !(${held}); i++) await new Promise((r) => setTimeout(r, 20)); const before = ${held}; giveBackTurn(); await new Promise((r) => setTimeout(r, 50)); return [before, ${held}].join()`), "1,0");
+  await run(first, `await window.renewing`);
+  console.log("ok: the turn of a broken tab goes back to the others");
+
   // A tab that holds the turn and never gives it back.
   await run(first, `navigator.locks.request("cac-core:refresh", () => new Promise(() => {})); await 0`);
   await server("expire");

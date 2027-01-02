@@ -1811,6 +1811,8 @@
     "removeZip": "Remove ZIP"
   },
   "start": {
+    "brokeTitle": "cac stopped in this tab",
+    "brokeBody": "What you see may be out of date and will not be saved. Copy what you were writing and reload the page.",
     "loading": "Loading cac",
     "failedTitle": "cac couldn't load",
     "failedBody": "Part of the app didn't download. Check your connection and try again. Nothing you had is lost.",

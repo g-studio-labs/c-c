@@ -1811,6 +1811,8 @@
     "removeZip": "Quitar ZIP"
   },
   "start": {
+    "brokeTitle": "cac se detuvo en esta pestaña",
+    "brokeBody": "Lo que ves puede no estar al día y no se va a guardar. Copia lo que estabas escribiendo y recarga la página.",
     "loading": "Cargando cac",
     "failedTitle": "cac no pudo cargar",
     "failedBody": "Una parte de la aplicación no se descargó. Revisa tu conexión y vuelve a intentarlo. No se pierde nada de lo que tenías.",

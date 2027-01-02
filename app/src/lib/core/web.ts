@@ -1,5 +1,6 @@
 import type { CacCore, CoreEvent } from "cac-web";
 
+import { watchForBreakage } from "./broken";
 import type { CoreBridge, CoreStates, OrgsView, Reply, SessionView, WorkState } from "./bridge";
 
 /** `wasm/`: compiled by `wasm/build.sh`, one for the whole page. */
@@ -38,8 +39,9 @@ async function plain(method: string, path: string, body: string | undefined, ret
 export const webBridge: CoreBridge = {
   async init(url) {
     if (core) return;
-    const { default: load, CacCore } = await import("cac-web");
+    const { default: load, CacCore, giveBackTurn } = await import("cac-web");
     await load();
+    watchForBreakage(giveBackTurn);
     core = new CacCore(url || window.location.origin, (event: CoreEvent) =>
       heard.get(event.kind)?.(event.state as never),
     );

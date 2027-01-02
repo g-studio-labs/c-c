@@ -2,8 +2,9 @@
 <meta charset="utf-8" />
 <title>cac-core in a tab</title>
 <script type="module">
-  import init, { CacCore } from "/static/pkg/cac_web.js";
+  import init, { CacCore, giveBackTurn } from "/static/pkg/cac_web.js";
   await init();
+  window.giveBackTurn = giveBackTurn;
   window.heard = [];
   window.core = new CacCore(`${location.origin}/tabs`, (event) => window.heard.push(event));
 </script>

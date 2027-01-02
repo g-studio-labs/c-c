@@ -171,11 +171,24 @@ fn locks() -> Option<LockManager> {
 
 /// The browser keeps a lock until the promise of its callback settles, or
 /// until the tab dies.
-struct Held(Function);
+struct Held;
+
+thread_local! {
+    static HELD: RefCell<Option<Function>> = const { RefCell::new(None) };
+}
 
 impl Drop for Held {
     fn drop(&mut self) {
-        let _ = self.0.call0(&JsValue::UNDEFINED);
+        give_back_turn();
+    }
+}
+
+/// For the page to call when the core breaks: nothing is dropped then, and the
+/// lock of a tab that stays open would leave every other one without renewing.
+#[wasm_bindgen(js_name = giveBackTurn)]
+pub fn give_back_turn() {
+    if let Some(settle) = HELD.take() {
+        let _ = settle.call0(&JsValue::UNDEFINED);
     }
 }
 
@@ -202,7 +215,8 @@ impl SharedStorage for LocalStorage {
                         if let Some(sender) = sender.borrow_mut().take() {
                             // If nobody waits any more it drops here, and the
                             // lock goes back at once.
-                            let _ = sender.send(Box::new(Held(settle)));
+                            HELD.set(Some(settle));
+                            let _ = sender.send(Box::new(Held));
                         }
                     })
                 }

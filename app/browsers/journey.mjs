@@ -162,6 +162,14 @@ const supported = {
     assert.ok(card.unreadable && loose.unreadable, `the pixels of the card: ${JSON.stringify(card)}; of a canvas with nothing of ours: ${JSON.stringify(loose)}`);
     note(`the pixels of the PDF were NOT checked: here no canvas can be read, not even one with nothing of ours (${loose.unreadable}). What was checked is that pdf.js finished and what it asked to draw.`);
   },
+  // As `wasm-bindgen` leaves it: a promise nobody catches.
+  async "the core breaks: it is told, with a way to reload"() {
+    await browser.run(`void Promise.reject(new WebAssembly.RuntimeError("made-up break"))`);
+    await seen("the notice", `${anyOf("brokeTitle")}.some((text) => document.body.innerText.includes(text))`);
+    await shot("core-broke");
+    await browser.click(`[...document.querySelectorAll("[data-sonner-toast] button")].find((one) => ${anyOf("reload", "crash")}.includes(one.textContent.trim()))`);
+    await seen("still inside after reloading", `${INSIDE} && !(${anyOf("brokeTitle")}.some((text) => document.body.innerText.includes(text)))`);
+  },
   async "leaving leaves nothing behind, here and in the other tab"() {
     const second = await browser.newTab();
     await browser.open(`${server.url}/app/my-work`);
@@ -189,7 +197,7 @@ const supported = {
   },
   async "the page complained about nothing"() {
     const { log } = await control("state");
-    assert.deepEqual(log.filter(({ kind }) => kind !== "warn"), []);
+    assert.deepEqual(log.filter(({ kind, text }) => kind !== "warn" && !text.includes("made-up break")), []);
   },
 };
 
