@@ -18,9 +18,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useConfirm } from "@/components/ConfirmDialog";
-import { api } from "@/lib/api";
-import type { APIResponse } from "@/types/auth";
-import type { AccessToken, CreateTokenResult } from "@/types/token";
+import { askOrg } from "@/lib/core/org";
+import type { AccessToken } from "@/types/token";
+
+/** The only time the value of a token is seen. */
+interface MintedToken {
+  value: string;
+}
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "https://cac.guz-studio.dev";
 
@@ -70,14 +74,13 @@ export default function ConnectMcpDialog({
   // Which token is being re-permissioned, and the set being edited.
   const [editing, setEditing] = useState<string | null>(null);
   const [editScopes, setEditScopes] = useState<string[]>([]);
-  const [minted, setMinted] = useState<CreateTokenResult | null>(null);
+  const [minted, setMinted] = useState<MintedToken | null>(null);
   const [exePath, setExePath] = useState<string>("");
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await api.get<APIResponse<AccessToken[]>>("/api/v1/auth/tokens");
-      setTokens(res.success && res.data ? res.data : []);
+      setTokens(await askOrg<AccessToken[]>({ ask: "tokens" }));
     } catch {
       /* the dialog still works for minting */
     } finally {
@@ -95,16 +98,7 @@ export default function ConnectMcpDialog({
 
   const mint = async () => {
     try {
-      const res = await api.post<APIResponse<CreateTokenResult>>(
-        "/api/v1/auth/tokens",
-        {
-          name: name.trim() || "Claude Code",
-          scopes,
-        },
-        true,
-      );
-      if (!res.success || !res.data) throw new Error(res.error ?? t("common:last.failed"));
-      setMinted(res.data);
+      setMinted(await askOrg<MintedToken>({ ask: "createToken", name: name.trim() || "Claude Code", scopes }));
       load();
     } catch (e) {
       toast.error(t("common:admin.errCreateToken"), {
@@ -117,11 +111,7 @@ export default function ConnectMcpDialog({
     try {
       // The secret is untouched — this is what the token may do, not who it is,
       // so nothing anywhere has to be re-pasted.
-      const res = await api.patch<APIResponse<AccessToken>>(
-        `/api/v1/auth/tokens/${tok.id}`,
-        { scopes: editScopes },
-      );
-      if (!res.success) throw new Error(res.error ?? t("common:last.failed"));
+      await askOrg({ ask: "setTokenScopes", id: tok.id, scopes: editScopes });
       setEditing(null);
       load();
       toast.success(t("common:last.permsUpdated", { name: tok.name }));
@@ -141,7 +131,7 @@ export default function ConnectMcpDialog({
     });
     if (!ok) return;
     try {
-      await api.delete<APIResponse<unknown>>(`/api/v1/auth/tokens/${tok.id}`);
+      await askOrg({ ask: "revokeToken", id: tok.id });
       setTokens((prev) => prev.filter((x) => x.id !== tok.id));
     } catch (e) {
       toast.error(t("common:admin.errRevoke"), {

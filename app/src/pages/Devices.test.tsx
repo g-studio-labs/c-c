@@ -3,11 +3,10 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 
 import { ConfirmProvider } from "@/components/ConfirmDialog";
 
-const get = vi.fn<(p: string) => Promise<unknown>>();
-const remove = vi.fn<(p: string) => Promise<unknown>>(async () => ({ success: true }));
-vi.mock("@/lib/api", () => ({
-  api: { get: (p: string) => get(p), delete: (p: string) => remove(p) },
-}));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
+const get = vi.fn<() => Promise<unknown>>();
+const close = vi.fn<(question: unknown) => Promise<unknown>>(async () => null);
 const renewPush = vi.fn<(userId: string) => Promise<void>>(async () => {});
 vi.mock("@/lib/push", () => ({ renewPush: (userId: string) => renewPush(userId) }));
 vi.mock("@/lib/platform", async (original) => ({ ...(await original<object>()), isWebBuild: true }));
@@ -19,9 +18,8 @@ const { useAuthStore } = await import("@/store/auth.store");
 const device = (id: string, over: Record<string, unknown> = {}) => ({
   id,
   kind: "web",
-  deviceName: "Firefox",
-  deviceOs: "linux",
-  version: "152",
+  title: "Firefox",
+  details: "Web · Linux · 152",
   signedInAt: "2026-12-21T02:00:00Z",
   lastUsedAt: "2026-12-22T10:00:00Z",
   current: false,
@@ -38,10 +36,9 @@ const answer = async (name: RegExp) => {
 describe("devices", () => {
   beforeEach(() => {
     get.mockReset();
-    get.mockResolvedValue({
-      data: [device("here", { current: true }), device("there", { deviceName: "Chrome" })],
-    });
-    remove.mockClear();
+    get.mockResolvedValue([device("here", { current: true }), device("there", { title: "Chrome" })]);
+    ask.mockImplementation((question: { ask: string }) => (question.ask === "devices" ? get() : close(question)));
+    close.mockClear();
     renewPush.mockClear();
     useAuthStore.setState({ session: { id: "u-ana", username: "ana" } } as never);
   });
@@ -56,30 +53,16 @@ describe("devices", () => {
     expect(other!.textContent).toContain("Web · Linux · 152");
   });
 
-  it("does not say Android twice", async () => {
-    get.mockResolvedValue({
-      data: [device("a", { kind: "android", deviceName: "Pixel", deviceOs: "android", version: "1" })],
-    });
-    show();
-    expect((await rows())[0]!.textContent).toContain("PixelAndroid · 1");
-  });
-
-  it("names a session that told nothing as unknown", async () => {
-    get.mockResolvedValue({ data: [device("old", { kind: "", deviceName: "", deviceOs: "", version: "" })] });
-    show();
-    expect((await rows())[0]!.textContent).toMatch(/unknown device|dispositivo desconocido/i);
-  });
-
   it("asks before closing one, and reads the list again", async () => {
     show();
     const [, other] = await rows();
     fireEvent.click(within(other!).getByRole("button"));
     await answer(/cancel/i);
-    expect(remove).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
 
     fireEvent.click(within(other!).getByRole("button"));
     await answer(/^(sign out|cerrar sesión)$/i);
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("/api/v1/auth/sessions/there"));
+    await waitFor(() => expect(close).toHaveBeenCalledWith({ ask: "closeDevice", id: "there" }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   });
 
@@ -88,7 +71,7 @@ describe("devices", () => {
     await rows();
     fireEvent.click(screen.getByRole("button", { name: /all other devices|las demás sesiones/i }));
     await answer(/all other devices|las demás sesiones/i);
-    await waitFor(() => expect(remove).toHaveBeenCalledWith("/api/v1/auth/sessions"));
+    await waitFor(() => expect(close).toHaveBeenCalledWith({ ask: "closeOtherDevices" }));
   });
 
   it("says that the list failed and asks again", async () => {
@@ -111,11 +94,11 @@ describe("devices", () => {
     expect(renewPush).not.toHaveBeenCalled();
     await answer(confirmName);
     await waitFor(() => expect(renewPush).toHaveBeenCalledWith("u-ana"));
-    expect(remove.mock.invocationCallOrder[0]).toBeLessThan(renewPush.mock.invocationCallOrder[0]!);
+    expect(close.mock.invocationCallOrder[0]).toBeLessThan(renewPush.mock.invocationCallOrder[0]!);
   });
 
   it("does not send it again when nothing was closed", async () => {
-    remove.mockImplementationOnce(async () => {
+    close.mockImplementationOnce(async () => {
       throw new Error("nope");
     });
     show();

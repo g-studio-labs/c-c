@@ -13,6 +13,16 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**2-ene, la web sobre el core: Organización y cuenta**
+(command-and-control-818, parte de la 714): usuarios, invitaciones,
+organizaciones y sus permisos, skills, GitHub, perfil, contraseña, dispositivos,
+tokens, passkeys, avisos push, ⌘K e incidentes los pide y los guarda `cac-core`,
+en la web y en la app de Tauri, por una sola puerta (`OrgAsk`,
+`core/src/org_asks.rs`). Los stores de React sólo copian lo que dice. Se quedan
+en la página las ceremonias del navegador (WebAuthn y suscribirse a push) y las
+páginas sin sesión (bienvenida, contraseña nueva). En la rama local
+`web-core-org`, sin publicar.
+
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe
 para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin

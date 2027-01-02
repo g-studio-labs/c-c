@@ -6,12 +6,13 @@
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
 pub mod events;
+pub mod org;
 pub mod storage;
 
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cac_core::{ApiError, Config, ConnectionState, Core, MyWorkState, OrgsState, Session, WorkLens, WorkScope};
+use cac_core::{ApiError, Config, ConnectionState, Core, MyWorkState, Session, WorkLens, WorkScope};
 use js_sys::{Function, Reflect};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -165,9 +166,9 @@ impl CacCore {
         to_js::<ConnectionState>(&self.core.stream().state())
     }
 
-    #[wasm_bindgen(unchecked_return_type = "OrgsState")]
+    #[wasm_bindgen(unchecked_return_type = "OrgsView")]
     pub fn orgs(&self) -> JsValue {
-        to_js::<OrgsState>(&self.core.orgs().state())
+        to_js(&self.core.orgs_view())
     }
 
     #[wasm_bindgen(js_name = loadOrgs)]

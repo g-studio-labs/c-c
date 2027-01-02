@@ -74,7 +74,7 @@ export default function OrganizationSettings() {
   const superadmin = useAuthStore((s) => !!s.session?.superadmin);
   const confirm = useConfirm();
 
-  const listMembers = useOrgsStore((s) => s.listMembers);
+  const loadRoster = useOrgsStore((s) => s.roster);
   const resendAccountLink = useOrgsStore((s) => s.resendAccountLink);
 
   // Otro enlace para quien no terminó el registro. Si el correo no sale, el
@@ -94,14 +94,12 @@ export default function OrganizationSettings() {
         });
       }
     } catch (e) {
-      const code = codigoDe(e) || (e instanceof Error ? e.message : "");
-      toast.error(phraseFor(code, t("errors:account-failed")));
+      toast.error(phraseFor(codigoDe(e), t("errors:account-failed")));
     }
   };
-  const addMember = useOrgsStore((s) => s.addMember);
+  const addOrInvite = useOrgsStore((s) => s.addOrInvite);
   const updateMemberRole = useOrgsStore((s) => s.updateMemberRole);
   const removeMember = useOrgsStore((s) => s.removeMember);
-  const listOrgInvitations = useOrgsStore((s) => s.listOrgInvitations);
 
   const [members, setMembers] = useState<OrgMember[]>([]);
   const [invites, setInvites] = useState<Invitation[]>([]);
@@ -127,8 +125,8 @@ export default function OrganizationSettings() {
   const [loading, setLoading] = useState(false);
 
   const orgId = current?.id;
-  const canManage = superadmin || current?.role === "admin";
-  const canWriteSkills = canManage || current?.role === "member";
+  const rights = useOrgsStore((s) => (current ? s.rights[current.id] : undefined));
+  const canManage = !!rights?.manage;
   const myId = useAuthStore((s) => s.session?.id);
   const iAmAMember = members.some((m) => m.userId === myId);
 
@@ -136,7 +134,7 @@ export default function OrganizationSettings() {
   const joinSelf = async () => {
     if (!orgId || !myId) return;
     try {
-      await addMember(orgId, { userId: myId, role: "admin" });
+      await addOrInvite(orgId, { userId: myId, role: "admin" });
       toast.success(t("common:crash.joined", { org: current?.name }));
       refresh();
     } catch (e) {
@@ -150,12 +148,9 @@ export default function OrganizationSettings() {
     if (!orgId) return;
     setLoading(true);
     try {
-      const [m, i] = await Promise.all([
-        listMembers(orgId),
-        canManage ? listOrgInvitations(orgId) : Promise.resolve([]),
-      ]);
-      setMembers(m);
-      setInvites(i);
+      const { members, invitations } = await loadRoster(orgId);
+      setMembers(members);
+      setInvites(invitations);
     } catch (e) {
       toast.error(t("org:errLoad"), {
         description: e instanceof Error ? e.message : String(e),
@@ -163,7 +158,7 @@ export default function OrganizationSettings() {
     } finally {
       setLoading(false);
     }
-  }, [orgId, canManage, listMembers, listOrgInvitations]);
+  }, [orgId, canManage, loadRoster]);
 
   useEffect(() => {
     refresh();
@@ -252,7 +247,7 @@ export default function OrganizationSettings() {
             the invitation list is not the first thing between you and the
             member you came to find. */}
         <nav ref={tabBar.ref} className="relative mb-4 flex gap-4 border-b text-sm">
-          {PESTANAS.filter((p) => p.key !== "invites" || canManage).map((p) => (
+          {PESTANAS.filter((p) => rights?.tabs.includes(p.key)).map((p) => (
             <button
               key={p.key}
               onClick={() => setPestana(p.key)}
@@ -454,7 +449,7 @@ export default function OrganizationSettings() {
 
         {pestana === "meetings" && <OrgMeetings canManage={canManage} />}
 
-        {pestana === "skills" && <OrgSkills canWrite={canWriteSkills} />}
+        {pestana === "skills" && <OrgSkills canWrite={!!rights?.writeSkills} />}
 
       </div>
     </div>

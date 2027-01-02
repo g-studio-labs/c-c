@@ -67,8 +67,7 @@ export default function OrgCreateAccount({
       setEmail("");
       onDone();
     } catch (e) {
-      const code = codigoDe(e) || (e instanceof Error ? e.message : "");
-      toast.error(phraseFor(code, t("errors:account-failed")));
+      toast.error(phraseFor(codigoDe(e), t("errors:account-failed")));
     } finally {
       setBusy(false);
     }

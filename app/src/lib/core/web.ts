@@ -71,10 +71,13 @@ export const webBridge: CoreBridge = {
     taskEvent: async () => {},
   },
 
-  orgs: {
-    state: () => (core?.orgs() ?? { orgs: [], currentOrgId: null, loading: false, error: null }) as OrgsView,
-    load: async () => (await up).loadOrgs(),
-    setCurrent: (orgId) => void core?.setCurrentOrg(orgId),
+  org: {
+    ask: async (question) => (await up).askOrg(question),
+    state: async () => {
+      const core = await up;
+      return { orgs: core.orgs() as OrgsView, users: core.users(), invitations: core.invitations(), orgSkills: core.orgSkills() };
+    },
+    lookAt: async (orgId) => void core?.setCurrentOrg(orgId),
   },
 
   stream: {

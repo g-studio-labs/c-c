@@ -20,7 +20,7 @@ vi.mock("@/store/orgs.store", () => ({
       revokeInvitation: vi.fn(),
       resendInvitation: resend,
       listOrgInvitations: list,
-      addMember: vi.fn(),
+      addOrInvite: vi.fn(),
     }),
 }));
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => vi.fn().mockResolvedValue(true) }));

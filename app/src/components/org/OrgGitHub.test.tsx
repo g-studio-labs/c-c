@@ -16,8 +16,10 @@ import { MemoryRouter } from "react-router-dom";
  * 5. Quien no es admin lo ve, pero no lo cambia.
  */
 
-const { api } = vi.hoisted(() => ({ api: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }));
-vi.mock("@/lib/api", () => ({ api }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
+/** What the core answers to each question; the one missing answers nothing. */
+const answers: Record<string, unknown> = {};
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn() }));
 // Abrir fuera pasa por `lib/platform` (escritorio o navegador); aquí se mira
 // que se pida, no cómo se abre.
@@ -33,8 +35,7 @@ const repo = (over: Record<string, unknown> = {}) => ({
 });
 
 const estado = (over: Record<string, unknown> = {}) => ({
-  success: true,
-  data: { configured: true, installations: [{ id: "i-1", installationId: 5, accountLogin: "dwit", orgId: "org-1" }], repos: [repo()], ...over },
+  configured: true, installations: [{ id: "i-1", installationId: 5, accountLogin: "dwit", orgId: "org-1" }], repos: [repo()], unbound: [], ...over,
 });
 
 beforeEach(() => {
@@ -46,33 +47,32 @@ beforeEach(() => {
       { id: "sp-x", orgId: "org-2", name: "Ajeno", color: "", folders: [], lists: [] },
     ],
   } as never);
-  api.get.mockReset();
-  api.post.mockReset();
-  api.patch.mockReset();
+  for (const name of Object.keys(answers)) delete answers[name];
+  ask.mockReset().mockImplementation(async (question: { ask: string }) => answers[question.ask]);
   openUrl.mockReset();
 });
 afterEach(cleanup);
 
 describe("la pestaña GitHub", () => {
   it("sin la App en el servidor lo dice, y no ofrece conectar", async () => {
-    api.get.mockResolvedValue(estado({ configured: false }));
+    answers.gitHub = estado({ configured: false });
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByText(/(no tiene la github app|doesn't have the github app)/i)).toBeTruthy());
     expect(screen.queryByRole("button", { name: /(conectar|connect)/i })).toBeNull();
   });
 
   it("conectar abre en el navegador la URL del backend", async () => {
-    api.get.mockResolvedValue(estado({ installations: [], repos: [] }));
-    api.post.mockResolvedValue({ success: true, data: { url: "https://github.com/apps/cac/installations/new?state=s" } });
+    answers.gitHub = estado({ installations: [], repos: [] });
+    answers.gitHubLink = "https://github.com/apps/cac/installations/new?state=s";
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
     fireEvent.click(await screen.findByRole("button", { name: /^(conectar github|connect github)$/i }));
     await waitFor(() => expect(openUrl).toHaveBeenCalledWith("https://github.com/apps/cac/installations/new?state=s"));
-    expect(api.post).toHaveBeenCalledWith("/api/v1/organizations/org-1/github/link", {}, true);
+    expect(ask).toHaveBeenCalledWith({ ask: "gitHubLink", orgId: "org-1" });
   });
 
   it("un repo se enlaza sólo a un espacio de esta org con tareas", async () => {
-    api.get.mockResolvedValue(estado());
-    api.patch.mockResolvedValue({ success: true, data: repo({ spaceId: "sp-1" }) });
+    answers.gitHub = estado();
+    answers.updateRepo = repo({ spaceId: "sp-1" });
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
     const select = await screen.findByLabelText(/dwit\/api/);
     fireEvent.click(select);
@@ -87,13 +87,13 @@ describe("la pestaña GitHub", () => {
 
     await pick(select, "Producto");
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith("/api/v1/organizations/org-1/github/repos/r-1", { spaceId: "sp-1", bareRefs: false }, true),
+      expect(ask).toHaveBeenCalledWith({ ask: "updateRepo", orgId: "org-1", repo: repo(), change: { spaceId: "sp-1" } }),
     );
     await waitFor(() => expect((screen.getByRole("checkbox", { name: /bare #12/ }) as HTMLInputElement).disabled).toBe(false));
   });
 
   it("quien no es admin lo ve pero no lo cambia", async () => {
-    api.get.mockResolvedValue(estado({ repos: [repo({ spaceId: "sp-1" })] }));
+    answers.gitHub = estado({ repos: [repo({ spaceId: "sp-1" })] });
     render(<MemoryRouter><OrgGitHub canManage={false} /></MemoryRouter>);
     const select = await screen.findByLabelText(/dwit\/api/);
     expect(select.hasAttribute("disabled") || select.getAttribute("aria-disabled") === "true" || select.hasAttribute("data-disabled")).toBe(true);
@@ -110,7 +110,7 @@ describe("la pestaña GitHub", () => {
  */
 describe("los docs de un repo", () => {
   it("sin atar no hay casilla de docs", async () => {
-    api.get.mockResolvedValue(estado());
+    answers.gitHub = estado();
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
     await screen.findByLabelText(/dwit\/api/);
     expect(screen.queryByRole("checkbox", { name: /Documentation/ })).toBeNull();
@@ -118,23 +118,19 @@ describe("los docs de un repo", () => {
 
   it("apagarlos lo manda, y «Sincronizar» pide la copia", async () => {
     const atado = repo({ spaceId: "sp-1", showDocs: true, docsSyncedAt: null, docsState: "" });
-    api.get.mockResolvedValue(estado({ repos: [atado] }));
-    api.patch.mockResolvedValue({ success: true, data: { ...atado, showDocs: false } });
-    api.post.mockResolvedValue({ success: true, data: { ...atado, docsState: "ok", docsSyncedAt: "2026-10-13T10:00:00Z" } });
+    answers.gitHub = estado({ repos: [atado] });
+    answers.updateRepo = { ...atado, showDocs: false };
+    answers.syncRepoDocs = { ...atado, docsState: "ok", docsSyncedAt: "2026-10-13T10:00:00Z" };
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
 
     fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith("/api/v1/organizations/org-1/github/repos/r-1/docs/sync", {}, true),
+      expect(ask).toHaveBeenCalledWith({ ask: "syncRepoDocs", orgId: "org-1", repoId: "r-1" }),
     );
 
     fireEvent.click(screen.getByRole("checkbox", { name: /Documentation/ }));
     await waitFor(() =>
-      expect(api.patch).toHaveBeenCalledWith(
-        "/api/v1/organizations/org-1/github/repos/r-1",
-        { spaceId: "sp-1", bareRefs: false, showDocs: false },
-        true,
-      ),
+      expect(ask).toHaveBeenCalledWith({ ask: "updateRepo", orgId: "org-1", repo: answers.syncRepoDocs, change: { showDocs: false } }),
     );
   });
 });
@@ -146,15 +142,13 @@ describe("los docs de un repo", () => {
  */
 describe("muchos repos", () => {
   it("se buscan por nombre, y los atados van primero", async () => {
-    api.get.mockResolvedValue(
-      estado({
+    answers.gitHub = estado({
         repos: [
           repo({ id: "r-a", fullName: "dwit/aaa" }),
           repo({ id: "r-z", fullName: "dwit/zzz", spaceId: "sp-1", showDocs: true }),
           repo({ id: "r-m", fullName: "dwit/mmm" }),
         ],
-      }),
-    );
+      });
     render(<MemoryRouter><OrgGitHub canManage /></MemoryRouter>);
     await screen.findByLabelText(/dwit\/aaa/);
     const names = () => [...document.querySelectorAll("li .font-mono")].map((n) => n.textContent);
@@ -180,22 +174,21 @@ describe("una instalación sin org", () => {
 
   it("se ata preguntando antes y enseñando sus repos", async () => {
     const { ConfirmProvider } = await import("@/components/ConfirmDialog");
-    api.get.mockResolvedValue(estado(huerfana));
-    api.post.mockResolvedValue({ success: true });
+    answers.gitHub = estado(huerfana);
     render(<ConfirmProvider><MemoryRouter><OrgGitHub canManage /></MemoryRouter></ConfirmProvider>);
     fireEvent.click(await screen.findByRole("button", { name: /^(atar a esta organización|link to this organization)$/i }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toContain("CrossfireTheChilamGroup/crossfire");
-    expect(api.post).not.toHaveBeenCalled();
+    expect(ask).not.toHaveBeenCalledWith(expect.objectContaining({ ask: "adoptInstallation" }));
     const botones = Array.from(dialog.querySelectorAll("button")).filter((b) => /^(atar a esta organización|link to this organization)$/i.test(b.textContent ?? ""));
     fireEvent.click(botones[botones.length - 1]);
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith("/api/v1/organizations/org-1/github/installations/9/adopt", {}, true),
+      expect(ask).toHaveBeenCalledWith({ ask: "adoptInstallation", orgId: "org-1", installationId: 9 }),
     );
   });
 
   it("quien no administra no ve la sección", async () => {
-    api.get.mockResolvedValue(estado(huerfana));
+    answers.gitHub = estado(huerfana);
     render(<MemoryRouter><OrgGitHub canManage={false} /></MemoryRouter>);
     await screen.findByLabelText(/dwit\/api/);
     expect(screen.queryByText(/CrossfireTheChilamGroup/)).toBeNull();

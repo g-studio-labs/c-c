@@ -8,9 +8,11 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cac_core::{Config, Core, FileStorage, Listener, MyWorkState, Session, WorkLens, WorkScope};
+use cac_core::{Config, Core, FileStorage, Listener, InvitationsState, MyWorkState, OrgSkillsState, OrgsState, Session, UsersState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::org_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
 pub const SESSION_EVENT: &str = "core://session";
@@ -69,11 +71,31 @@ impl Listener for Forward {
         // lleva también el token, y así los dos salen de la misma foto.
         if let Ok(core) = self.app.state::<CoreSlot>().get() {
             let _ = self.app.emit(SESSION_EVENT, view(core));
+            // What may be done in each organization depends on who it is.
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
         }
     }
 
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
+    }
+
+    fn orgs_changed(&self, _: OrgsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
+        }
+    }
+
+    fn users_changed(&self, state: UsersState) {
+        let _ = self.app.emit(org_bridge::USERS_EVENT, state);
+    }
+
+    fn invitations_changed(&self, state: InvitationsState) {
+        let _ = self.app.emit(org_bridge::INVITATIONS_EVENT, state);
+    }
+
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        let _ = self.app.emit(org_bridge::ORG_SKILLS_EVENT, state);
     }
 }
 

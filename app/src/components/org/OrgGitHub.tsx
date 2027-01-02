@@ -5,7 +5,8 @@ import { BookOpen, ExternalLink, Github, Loader2, RefreshCw, Search, Workflow } 
 import { desde } from "@/lib/desde";
 import { openExternal } from "@/lib/platform";
 import { useT } from "@/lib/i18n";
-import { api } from "@/lib/api";
+import { codigoDe } from "@/lib/api";
+import { askOrg, type GitHubRepo, type GitHubStatus, type GitHubUnbound } from "@/lib/core/org";
 import { phraseFor } from "@/lib/server-errors";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useRepoDocs } from "@/store/repo-docs.store";
@@ -13,8 +14,7 @@ import { useTasksStore } from "@/store/tasks.store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { APIResponse } from "@/types/auth";
-import type { GitHubRepo, GitHubStatus, GitHubUnboundInstallation } from "@/types/github";
+import type { RepoChange } from "cac-web";
 import Picker from "@/components/ui/picker";
 import { useOptionalConfirm } from "@/components/ConfirmDialog";
 
@@ -39,17 +39,14 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
   const fetchRepoDocs = useRepoDocs((s) => s.fetchSpace);
   const confirm = useOptionalConfirm();
 
-  const base = `/api/v1/organizations/${orgId}/github`;
-
   const load = useCallback(async () => {
     if (!orgId) return;
     try {
-      const res = await api.get<APIResponse<GitHubStatus>>(`${base}/`, true);
-      if (res?.success && res.data) setStatus(res.data);
+      setStatus(await askOrg<GitHubStatus>({ ask: "gitHub", orgId }));
     } catch (e) {
-      toast.error(phraseFor(e instanceof Error ? e.message : String(e), t("org:github.loadFailed")));
+      toast.error(phraseFor(codigoDe(e), t("org:github.loadFailed")));
     }
-  }, [orgId, base, t]);
+  }, [orgId, t]);
 
   useEffect(() => {
     void load();
@@ -60,37 +57,35 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
   const spaces = tree.filter((s) => s.orgId === orgId && s.kind !== "general");
 
   const connect = async () => {
+    if (!orgId) return;
     setBusy(true);
     try {
-      const res = await api.post<APIResponse<{ url: string }>>(`${base}/link`, {}, true);
-      if (!res?.success || !res.data) throw new Error(res?.error ?? "github-off");
-      await openExternal(res.data.url);
+      await openExternal(await askOrg<string>({ ask: "gitHubLink", orgId }));
       toast.info(t("org:github.finishInBrowser"));
     } catch (e) {
-      toast.error(phraseFor(e instanceof Error ? e.message : String(e), t("org:github.connectFailed")));
+      toast.error(phraseFor(codigoDe(e), t("org:github.connectFailed")));
     } finally {
       setBusy(false);
     }
   };
 
-  const update = async (repo: GitHubRepo, patch: Partial<Pick<GitHubRepo, "spaceId" | "bareRefs" | "showDocs">>) => {
-    const next = { spaceId: repo.spaceId, bareRefs: repo.bareRefs, showDocs: repo.showDocs, ...patch };
+  const update = async (repo: GitHubRepo, change: RepoChange) => {
+    if (!orgId) return;
     try {
-      const res = await api.patch<APIResponse<GitHubRepo>>(`${base}/repos/${repo.id}`, next, true);
-      if (!res?.success || !res.data) throw new Error(res?.error ?? "github");
-      const saved = res.data;
+      const saved = await askOrg<GitHubRepo>({ ask: "updateRepo", orgId, repo, change });
       setStatus((s) => (s ? { ...s, repos: s.repos.map((r) => (r.id === saved.id ? saved : r)) } : s));
       // El panel de Documentación, al día con lo que se acaba de cambiar.
       for (const sp of new Set([repo.spaceId, saved.spaceId])) if (sp) void fetchRepoDocs(sp, true).catch(() => {});
     } catch (e) {
-      toast.error(phraseFor(e instanceof Error ? e.message : String(e), t("org:github.saveFailed")));
+      toast.error(phraseFor(codigoDe(e), t("org:github.saveFailed")));
     }
   };
 
   // Una instalación sin org (sólo la ve un superadmin): se ata a esta org
   // preguntando antes, con su cuenta y sus repos a la vista, porque una vez
   // atada no se la lleva otra org.
-  const adopt = async (inst: GitHubUnboundInstallation) => {
+  const adopt = async (inst: GitHubUnbound) => {
+    if (!orgId) return;
     if (confirm) {
       const ok = await confirm({
         title: t("org:github.adoptTitle", { account: inst.accountLogin || inst.installationId }),
@@ -101,11 +96,11 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
     }
     setBusy(true);
     try {
-      await api.post(`${base}/installations/${inst.installationId}/adopt`, {}, true);
+      await askOrg({ ask: "adoptInstallation", orgId, installationId: inst.installationId });
       toast.success(t("org:github.adopted", { account: inst.accountLogin }));
       await load();
     } catch (e) {
-      toast.error(phraseFor(e instanceof Error ? e.message : String(e), t("org:github.adoptFailed")));
+      toast.error(phraseFor(codigoDe(e), t("org:github.adoptFailed")));
     } finally {
       setBusy(false);
     }
@@ -113,11 +108,10 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
 
   // Los docs del repo, a mano: por si se perdió un push.
   const syncDocs = async (repo: GitHubRepo) => {
+    if (!orgId) return;
     setSyncing(repo.id);
     try {
-      const res = await api.post<APIResponse<GitHubRepo>>(`${base}/repos/${repo.id}/docs/sync`, {}, true);
-      if (!res?.success || !res.data) throw new Error(res?.error ?? "github");
-      const saved = res.data;
+      const saved = await askOrg<GitHubRepo>({ ask: "syncRepoDocs", orgId, repoId: repo.id });
       setStatus((s) => (s ? { ...s, repos: s.repos.map((r) => (r.id === saved.id ? saved : r)) } : s));
       if (saved.spaceId) void fetchRepoDocs(saved.spaceId, true).catch(() => {});
       toast.success(t("work:repoDocs.synced_ok"));
@@ -168,12 +162,12 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
         )}
       </div>
 
-      {canManage && (status.unbound?.length ?? 0) > 0 && (
+      {canManage && status.unbound.length > 0 && (
         <div className="space-y-2 rounded-md border border-dashed p-3">
           <p className="text-sm font-medium">{t("org:github.unboundTitle")}</p>
           <p className="text-xs text-muted-foreground">{t("org:github.unboundLead")}</p>
           <ul className="space-y-1.5">
-            {status.unbound!.map((inst) => (
+            {status.unbound.map((inst) => (
               <li key={inst.installationId} className="flex flex-wrap items-center gap-2 text-sm">
                 <Github className="size-3.5" />
                 <span className="font-medium">{inst.accountLogin || inst.installationId}</span>

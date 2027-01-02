@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, Trash2, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,20 +13,15 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import Picker from "@/components/ui/picker";
 import { useT } from "@/lib/i18n";
+import { codigoDe } from "@/lib/api";
 import {
-  createOrgSkill,
-  searchOrgDecisions,
-  slugifySkillName,
-  updateOrgSkill,
-  validateSkillFilePath,
-  validateSkillSlug,
-} from "@/lib/org-skills";
+  askOrg,
+  type OrgSkillDecisionCandidate,
+  type OrgSkillDetail,
+  type OrgSkillFile,
+  type OrgSkillInput,
+} from "@/lib/core/org";
 import type { SpaceTree } from "@/types/task";
-import type {
-  DecisionSearchCandidate,
-  OrgSkillDetail,
-  OrgSkillFile,
-} from "@/types/org-skill";
 
 interface OrgSkillDialogProps {
   open: boolean;
@@ -34,7 +29,6 @@ interface OrgSkillDialogProps {
   orgId: string;
   spaces: SpaceTree[];
   initial?: OrgSkillDetail | null;
-  onSaved: (skill: OrgSkillDetail) => void;
 }
 
 export default function OrgSkillDialog({
@@ -43,7 +37,6 @@ export default function OrgSkillDialog({
   orgId,
   spaces,
   initial,
-  onSaved,
 }: OrgSkillDialogProps) {
   const { t } = useT();
   const isEditing = !!initial;
@@ -51,6 +44,8 @@ export default function OrgSkillDialog({
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [slugEdited, setSlugEdited] = useState(false);
+  // The name the last slug was asked for: the answers come back later.
+  const named = useRef("");
   const [description, setDescription] = useState("");
   const [body, setBody] = useState("");
   const [spaceId, setSpaceId] = useState("");
@@ -58,7 +53,7 @@ export default function OrgSkillDialog({
   const [decisionIds, setDecisionIds] = useState<string[]>([]);
   const [decisionTitles, setDecisionTitles] = useState<Record<string, string>>({});
   const [decisionQuery, setDecisionQuery] = useState("");
-  const [decisionHits, setDecisionHits] = useState<DecisionSearchCandidate[]>([]);
+  const [decisionHits, setDecisionHits] = useState<OrgSkillDecisionCandidate[]>([]);
   const [manualDecisionId, setManualDecisionId] = useState("");
   const [files, setFiles] = useState<OrgSkillFile[]>([]);
   const [changeNote, setChangeNote] = useState("");
@@ -66,6 +61,7 @@ export default function OrgSkillDialog({
 
   useEffect(() => {
     if (!open) return;
+    named.current = "";
     if (initial) {
       setName(initial.name);
       setSlug(initial.slug);
@@ -110,7 +106,7 @@ export default function OrgSkillDialog({
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      searchOrgDecisions(orgId, q)
+      askOrg<OrgSkillDecisionCandidate[]>({ ask: "searchDecisions", orgId, query: q })
         .then((hits) => {
           if (!cancelled) setDecisionHits(hits);
         })
@@ -127,7 +123,10 @@ export default function OrgSkillDialog({
   const handleNameChange = (value: string) => {
     setName(value);
     if (!isEditing && !slugEdited) {
-      setSlug(slugifySkillName(value));
+      named.current = value;
+      void askOrg<string>({ ask: "skillSlug", name: value }).then((made) => {
+        if (named.current === value) setSlug(made);
+      });
     }
   };
 
@@ -160,64 +159,30 @@ export default function OrgSkillDialog({
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isEditing) {
-      const slugErr = validateSkillSlug(slug);
-      if (slugErr) {
-        toast.error(
-          slugErr === "reserved-slug"
-            ? t("org:skills.errReservedSlug")
-            : t("org:skills.errInvalidSlug"),
-        );
-        return;
-      }
-    }
-    if (!name.trim() || !description.trim() || !body.trim()) {
-      toast.error(t("org:skills.errRequiredFields"));
-      return;
-    }
-    const seenPaths = new Set<string>();
-    for (const f of files) {
-      if (validateSkillFilePath(f.path)) {
-        toast.error(t("org:skills.errInvalidFilePath"));
-        return;
-      }
-      const p = f.path.trim();
-      if (seenPaths.has(p)) {
-        toast.error(t("org:skills.errDuplicateFile"));
-        return;
-      }
-      seenPaths.add(p);
-    }
-
+    const input: OrgSkillInput = {
+      slug,
+      name,
+      description,
+      body,
+      spaceId,
+      decisionIds,
+      files,
+      enabled,
+      changeNote,
+    };
     setSaving(true);
     try {
-      const cleanFiles = files.map((f) => ({ path: f.path, content: f.content }));
-      const saved = isEditing
-        ? await updateOrgSkill(orgId, initial!.id, {
-            name: name.trim(),
-            description: description.trim(),
-            body,
-            spaceId,
-            decisionIds,
-            files: cleanFiles,
-            enabled,
-            changeNote: changeNote.trim(),
-          })
-        : await createOrgSkill(orgId, {
-            slug: slug.trim(),
-            name: name.trim(),
-            description: description.trim(),
-            body,
-            spaceId,
-            decisionIds,
-            files: cleanFiles,
-            enabled,
-            changeNote: changeNote.trim(),
-          });
+      await askOrg(
+        initial ? { ask: "updateSkill", orgId, id: initial.id, input } : { ask: "createSkill", orgId, input },
+      );
       toast.success(isEditing ? t("org:skills.updated") : t("org:skills.created"));
-      onSaved(saved);
       onOpenChange(false);
     } catch (err) {
+      // A rule of the form that is broken is the whole message.
+      if (err instanceof Error && codigoDe(err).startsWith("org:")) {
+        toast.error(err.message);
+        return;
+      }
       toast.error(t("org:skills.errSave"), {
         description: err instanceof Error ? err.message : String(err),
       });
@@ -260,6 +225,7 @@ export default function OrgSkillDialog({
                 disabled={isEditing}
                 onChange={(e) => {
                   setSlugEdited(true);
+                  named.current = "";
                   setSlug(e.target.value.toLowerCase());
                 }}
                 placeholder={t("org:skills.slugPlaceholder")}
@@ -384,8 +350,8 @@ export default function OrgSkillDialog({
                   <li key={hit.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5">
                     <span className="min-w-0 flex-1 truncate">
                       <span className="font-medium">{hit.title}</span>
-                      {hit.where && (
-                        <span className="ml-1.5 text-muted-foreground">{hit.where}</span>
+                      {hit.place && (
+                        <span className="ml-1.5 text-muted-foreground">{hit.place}</span>
                       )}
                     </span>
                     <Button

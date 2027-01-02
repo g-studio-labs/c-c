@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cac_core::{ConnectionState, Core, Listener, MyWorkState, OrgsState, ServerEvent, Session};
+use cac_core::{ConnectionState, Core, InvitationsState, Listener, MyWorkState, OrgSkillsState, OrgsState, OrgsView, ServerEvent, Session, UsersState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -32,7 +32,10 @@ impl SessionView {
 #[serde(tag = "kind", content = "state", rename_all = "camelCase")]
 pub enum CoreEvent {
     Session(SessionView),
-    Orgs(OrgsState),
+    Orgs(OrgsView),
+    Users(UsersState),
+    Invitations(InvitationsState),
+    OrgSkills(OrgSkillsState),
     MyWork(MyWorkState),
     Connection(ConnectionState),
     /// An event of the server, as it came. What it changes in the core comes
@@ -77,9 +80,20 @@ impl Listener for Forward {
         // Read again and not taken from the argument, so that the token and
         // the person come from the same picture.
         self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Session(SessionView::of(core))));
+        // What may be done in each depends on who it is.
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
     }
-    fn orgs_changed(&self, state: OrgsState) {
-        self.send(|_| Some(CoreEvent::Orgs(state)));
+    fn orgs_changed(&self, _: OrgsState) {
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
+    }
+    fn users_changed(&self, state: UsersState) {
+        self.send(|_| Some(CoreEvent::Users(state)));
+    }
+    fn invitations_changed(&self, state: InvitationsState) {
+        self.send(|_| Some(CoreEvent::Invitations(state)));
+    }
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        self.send(|_| Some(CoreEvent::OrgSkills(state)));
     }
     fn my_work_changed(&self, state: MyWorkState) {
         self.send(|_| Some(CoreEvent::MyWork(state)));
