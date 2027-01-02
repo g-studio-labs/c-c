@@ -1,7 +1,9 @@
 import { create } from "zustand";
 
 import { core, type SessionView } from "@/lib/core/bridge";
+import { connectCommsToCore } from "@/lib/core/comms";
 import { sit } from "@/lib/core/seat";
+import "@/store/comms-mirror";
 import { legacySession, useAuthStore } from "@/store/auth.store";
 import { useConnectionStore } from "@/store/connection.store";
 import { connectMyWorkToCore } from "@/store/mywork.store";
@@ -55,6 +57,7 @@ export async function startCoreSession(): Promise<void> {
   // «Mi trabajo» también vive en el core. Si esto falla la app arranca igual:
   // la pantalla se queda sin lista, no sin sesión.
   await connectMyWorkToCore().catch(() => {});
+  await connectCommsToCore().catch(() => {});
 }
 
 export const useCoreStart = create<{ status: "starting" | "ready" | "failed" }>(() => ({ status: "starting" }));

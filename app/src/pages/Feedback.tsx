@@ -28,7 +28,7 @@ export default function Feedback() {
   const loading = usePostsStore((s) => s.loading);
   const nextCursor = usePostsStore((s) => s.nextCursor);
   const open = usePostsStore((s) => s.open);
-  const { load, loadMore, openPost, markSeen, setViewing } = usePostsStore.getState();
+  const { enter, leave, loadMore, openPost } = usePostsStore.getState();
   const superadmin = useAuthStore((s) => !!s.session?.superadmin);
   const org = useOrgsStore((s) => s.currentOrg());
   const [composing, setComposing] = useState(false);
@@ -37,10 +37,9 @@ export default function Feedback() {
   const canPublish = canFeedback || superadmin;
 
   useEffect(() => {
-    setViewing(true);
-    void load().then(() => markSeen()).catch(() => {});
-    return () => setViewing(false);
-  }, [load, markSeen, setViewing]);
+    void enter().catch(() => {});
+    return leave;
+  }, [enter, leave]);
 
   // El enlace de un aviso: abre esa publicación y se quita de la URL, para que
   // cerrarla no la vuelva a abrir.

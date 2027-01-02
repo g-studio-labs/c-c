@@ -21,11 +21,12 @@ vi.mock("@/store/dm.store", () => {
     open: vi.fn(),
     openWith: vi.fn(),
     close: vi.fn(),
+    show: vi.fn(),
   });
   return {
     useDMStore: Object.assign(
       (sel?: (x: Record<string, unknown>) => unknown) => (sel ? sel(s()) : s()),
-      { setState: vi.fn(), getState: () => ({ conversations: [], fetchConversations: async () => {} }) },
+      { setState: vi.fn(), getState: () => ({ conversations: [] }) },
     ),
   };
 });

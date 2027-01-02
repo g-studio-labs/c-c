@@ -12,7 +12,7 @@ import { quoteText } from "@/lib/quote";
  * en vez de enseñar su markdown.
  */
 export function previewLine(
-  last: { body: string; kind?: "user" | "system"; authorName?: string; agentName?: string; mine: boolean },
+  last: { body: string; kind?: string; authorName?: string; agentName?: string; mine: boolean },
   labels: { you: string; callEnded: string },
   withAuthor: boolean,
 ): string {

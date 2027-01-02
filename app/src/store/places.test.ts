@@ -90,7 +90,7 @@ describe("volver a una org", () => {
 
   it("cerrar al cambiar de org no olvida; cerrar a propósito, sí", async () => {
     useDMStore.setState({ conversations: [{ conversationId: "c-1", orgId: "org-a", userId: "u", username: "u", unread: 0 }] });
-    await useDMStore.getState().open("c-1");
+    void useDMStore.getState().open("c-1");
     expect(placeOf("org-a").dm).toBe("c-1");
 
     useOrgsStore.setState({ currentOrgId: "org-b" });
@@ -98,7 +98,7 @@ describe("volver a una org", () => {
     expect(placeOf("org-a").dm).toBe("c-1");
 
     useOrgsStore.setState({ currentOrgId: "org-a" });
-    await useDMStore.getState().open("c-1");
+    void useDMStore.getState().open("c-1");
     useDMStore.getState().close();
     expect(placeOf("org-a").dm).toBeUndefined();
   });

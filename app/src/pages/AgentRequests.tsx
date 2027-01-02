@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import RequestCard from "@/components/requests/RequestCard";
@@ -7,9 +7,7 @@ import { Button } from "@/components/ui/button";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { enterOrg } from "@/lib/ir-en-org";
-import { inOrg, inOtherOrgs } from "@/lib/requests";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
-import { useOrgsStore } from "@/store/orgs.store";
 
 /**
  * «Por atender»: lo que los agentes esperan de una persona, con su botón
@@ -22,29 +20,14 @@ import { useOrgsStore } from "@/store/orgs.store";
  */
 export default function AgentRequests() {
   const { t } = useT();
-  const { scope, loading, loaded, error, setScope, load } = useAgentRequestsStore();
-  const orgId = useOrgsStore((s) => s.currentOrgId);
-  const orgs = useOrgsStore((s) => s.orgs);
-  const allOpen = useAgentRequestsStore((s) => s.open);
-  const allClosed = useAgentRequestsStore((s) => s.closed);
-  const mineOpen = useAgentRequestsStore((s) => s.mineOpen);
-  const open = useMemo(() => inOrg(allOpen, orgId), [allOpen, orgId]);
-  const closed = useMemo(() => inOrg(allClosed, orgId), [allClosed, orgId]);
-  // Sin el nombre de la org no se avisa: un id no dice nada.
-  const elsewhere = useMemo(
-    () => inOtherOrgs(mineOpen, orgId).flatMap((e) => {
-      const name = orgs.find((o) => o.id === e.orgId)?.name;
-      return name ? [{ ...e, name }] : [];
-    }),
-    [mineOpen, orgId, orgs],
-  );
+  const { scope, loading, loaded, failed, open, closed, elsewhere, setScope, load } = useAgentRequestsStore();
   const [params] = useSearchParams();
   const highlight = params.get("open")?.toLowerCase() ?? null;
   const [showResolved, setShowResolved] = useState(false);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load(highlight).catch(() => {});
+  }, [load, highlight]);
 
   // El enlace se atiende una sola vez, la primera vez que su pedido aparece:
   // si ya estaba resuelto, se abre «Resueltos», y se trae a la vista. Que
@@ -119,7 +102,7 @@ export default function AgentRequests() {
         </div>
       </header>
 
-      {elsewhere.map(({ orgId: other, count, name }) => (
+      {elsewhere.map(({ orgId: other, count, orgName: name }) => (
         <button
           key={other}
           type="button"
@@ -131,7 +114,7 @@ export default function AgentRequests() {
         </button>
       ))}
 
-      {error && <p className="text-sm text-destructive">{t("work:requests.errLoad")}</p>}
+      {failed && <p className="text-sm text-destructive">{t("work:requests.errLoad")}</p>}
 
       <section aria-label={t("work:requests.openLabel")} className="flex flex-col gap-3">
         {loaded && open.length === 0 && (

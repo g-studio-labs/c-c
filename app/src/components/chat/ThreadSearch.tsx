@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
-
 import Markdown from "@/components/markdown/Markdown";
+import { useTabPage } from "@/components/chat/tab-page";
 import { TabState } from "@/components/chat/TabState";
 import { LoadOlder } from "@/components/chat/MediaTab";
-import { api } from "@/lib/api";
 import { fecha, horaCorta } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
 import type { ChatMessage } from "@/store/chat.store";
-
-const PAGE = 30;
 
 /**
  * Lo que se dijo en este canal y contiene lo que buscas.
@@ -25,40 +21,7 @@ const PAGE = 30;
  */
 export default function ThreadSearch({ spaceId, query }: { spaceId: string; query: string }) {
   const { t } = useT();
-  const [items, setItems] = useState<ChatMessage[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-
-  const load = useCallback(
-    async (before?: string) => {
-      setLoading(true);
-      try {
-        const params = new URLSearchParams({ q: query.trim(), limit: String(PAGE) });
-        if (before) params.set("before", before);
-        const r = await api.get<{ data: ChatMessage[] }>(
-          `/api/v1/task-spaces/${spaceId}/chat?${params.toString()}`,
-        );
-        // El servidor devuelve la página en el orden del hilo —lo más viejo
-        // primero, que es como se pinta—; en una bySpace de aciertos manda lo más
-        // reciente, así que se le da la vuelta.
-        const page = [...(r.data ?? [])].reverse();
-        setItems((prev) => (before ? [...prev, ...page] : page));
-        setHasMore(page.length === PAGE);
-        setError(false);
-      } catch {
-        setError(true);
-        setHasMore(false);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [spaceId, query],
-  );
-
-  useEffect(() => {
-    void load(undefined);
-  }, [load]);
+  const { items, loading, error, hasMore, more } = useTabPage<ChatMessage>(spaceId, "search", query);
 
   if (items.length === 0) {
     return <TabState loading={loading} error={error} empty={t("chat:noHits")} />;
@@ -83,7 +46,7 @@ export default function ThreadSearch({ spaceId, query }: { spaceId: string; quer
         </article>
       ))}
       {hasMore && (
-        <LoadOlder loading={loading} onClick={() => void load(items[items.length - 1]?.createdAt)} />
+        <LoadOlder loading={loading} onClick={more} />
       )}
     </div>
   );

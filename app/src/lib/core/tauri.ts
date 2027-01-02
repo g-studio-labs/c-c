@@ -11,6 +11,7 @@ let base = "";
 const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   session: "core://session",
   myWork: "core://mywork",
+  comms: "core://comms",
 };
 
 export const tauriBridge: CoreBridge = {
@@ -54,4 +55,6 @@ export const tauriBridge: CoreBridge = {
     setDueLocal: (taskId, dueAt) => call("mywork_set_due_local", { taskId, dueAt }),
     taskEvent: (taskId, isNew) => call("mywork_task_event", { taskId, new: isNew }),
   },
+
+  comms: (action) => call<unknown>("comms", { action }),
 };

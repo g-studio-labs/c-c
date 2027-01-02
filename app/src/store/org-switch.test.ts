@@ -73,17 +73,17 @@ describe("al cambiar de organización", () => {
 });
 
 describe("abrir un directo lo sella con su org", () => {
-  it("la de la lista de conversaciones, si no se dice", async () => {
+  it("la de la lista de conversaciones, si no se dice", () => {
     useDMStore.setState({
       conversations: [{ conversationId: "c-9", orgId: "org-a", userId: "u", username: "u", unread: 0 }],
     });
-    await useDMStore.getState().open("c-9");
+    void useDMStore.getState().open("c-9");
     expect(useDMStore.getState().conversationOrgId).toBe("org-a");
   });
 
-  it("la que se le da, si se dice", async () => {
+  it("la que se le da, si se dice", () => {
     useDMStore.setState({ conversations: [] });
-    await useDMStore.getState().open("c-9", "org-b");
+    void useDMStore.getState().open("c-9", "org-b");
     expect(useDMStore.getState().conversationOrgId).toBe("org-b");
   });
 });

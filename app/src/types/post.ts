@@ -9,8 +9,8 @@ export interface Post {
   id: string;
   kind: PostKind;
   audience: PostAudience;
-  orgId?: string;
-  orgName?: string;
+  orgId?: string | null;
+  orgName?: string | null;
   authorId: string;
   authorName: string;
   title: string;
@@ -26,9 +26,9 @@ export interface Post {
   /** Sólo un superadmin fija. */
   canPin: boolean;
   pinned: boolean;
-  editedAt?: string;
+  editedAt?: string | null;
   /** `mcp`: la publicó un agente con el token de su autor. */
-  via?: string;
+  via?: string | null;
   /** Redactado y sin publicar: sólo lo ve su autor. */
   draft: boolean;
   /** Es un borrador tuyo y lo puedes publicar. */
@@ -44,7 +44,7 @@ export interface PostComment {
   createdAt: string;
   canDelete: boolean;
   reactions: Reaction[];
-  via?: string;
+  via?: string | null;
 }
 
 export interface PostDetail extends Post {

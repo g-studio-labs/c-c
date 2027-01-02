@@ -35,7 +35,7 @@ afterEach(() => {
   usePlacesStore.setState({ byOrg: {} });
 });
 
-const base = { open: vi.fn(), openWith: vi.fn(), close: vi.fn() };
+const base = { open: vi.fn(), openWith: vi.fn(), close: vi.fn(), show: vi.fn() };
 
 describe("el directo abierto y la org en pantalla", () => {
   it("uno de otra org no se pinta", () => {

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { tocaLaCampana } from "@/hooks/use-report-events";
 import { useBackupsStore } from "@/store/backups.store";
 import type { Backup } from "@/types/backups";
 
@@ -15,12 +14,6 @@ import type { Backup } from "@/types/backups";
 const fuente = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
 
 describe("los eventos de los backups", () => {
-  it("sólo un backup fallido relee la campana", () => {
-    expect(tocaLaCampana("backup:status", JSON.stringify({ status: "failed" }))).toBe(true);
-    expect(tocaLaCampana("backup:status", JSON.stringify({ status: "succeeded" }))).toBe(false);
-    expect(tocaLaCampana("backup:log", JSON.stringify({ lines: [] }))).toBe(false);
-  });
-
   it("el repartidor los lleva a la pestaña", () => {
     const f = fuente();
     expect(f).toContain("useBackupsStore.getState().onStatus(");

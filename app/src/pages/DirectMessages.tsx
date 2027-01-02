@@ -51,6 +51,14 @@ export default function DirectMessages() {
   const c = params.get("c");
   const u = params.get("u");
 
+  // What arrives is read, and not announced, only with it in front.
+  const show = useDMStore((s) => s.show);
+  useEffect(() => {
+    if (!isOpen) return;
+    show(true);
+    return () => show(false);
+  }, [isOpen, conversationId, show]);
+
   // Lo ya atendido, para no reabrir en cada repintado — y sobre todo para no
   // volver a abrirlo si alguien cierra el hilo con la dirección todavía puesta.
   const handled = useRef<string | null>(null);

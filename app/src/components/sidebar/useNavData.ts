@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 
+import { act } from "@/lib/core/comms";
 import { useAuthStore } from "@/store/auth.store";
-import { useChatStore } from "@/store/chat.store";
-import { useInboxStore } from "@/store/inbox.store";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useTasksStore } from "@/store/tasks.store";
 
@@ -23,17 +22,12 @@ export function useNavData() {
   const currentOrgId = useOrgsStore((s) => s.currentOrgId);
   const fetchTree = useTasksStore((s) => s.fetchTree);
   const fetchDocIndex = useTasksStore((s) => s.fetchDocIndex);
-  const fetchUnread = useChatStore((s) => s.fetchUnread);
-  // From the server, not from what this session happened to witness. That is
-  // the whole point: the badge means "since you last read it" rather than
-  // "since you last launched me".
-  const loadInbox = useInboxStore((s) => s.load);
 
   useEffect(() => {
     if (!authed) return;
     fetchTree();
     fetchDocIndex();
-    fetchUnread().catch(() => {});
-    loadInbox(currentOrgId).catch(() => {});
-  }, [authed, currentOrgId, fetchTree, fetchDocIndex, fetchUnread, loadInbox]);
+    // The bell, what is unread and the requests: the core asks for them.
+    act({ do: "followOrg", orgId: currentOrgId }).catch(() => {});
+  }, [authed, currentOrgId, fetchTree, fetchDocIndex]);
 }

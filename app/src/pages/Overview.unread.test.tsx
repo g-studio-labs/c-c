@@ -18,23 +18,22 @@ vi.mock("@/lib/api", () => ({ api, apiUrl: (p: string) => `http://localhost${p}`
 vi.mock("@/hooks/use-servers", () => ({ useServers: () => ({ servers: [] }) }));
 
 const { default: Overview } = await import("./Overview");
+const { useChatStore } = await import("@/store/chat.store");
+const { useDMStore } = await import("@/store/dm.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
 
 beforeEach(() => {
   api.get.mockImplementation(async (url: string) => {
     if (url.startsWith("/api/v1/task-spaces"))
       return { success: true, data: [{ id: "sp-1", orgId: "org-1", name: "Uno", folders: [], lists: [] }] };
-    if (url.startsWith("/api/v1/chat/unread"))
-      return { success: true, data: [{ spaceId: "sp-1", count: 2 }, { spaceId: "sp-2", count: 5 }] };
-    if (url.startsWith("/api/v1/dm"))
-      return {
-        success: true,
-        data: [
-          { conversationId: "c-1", orgId: "org-1", userId: "u-2", username: "bea", unread: 1 },
-          { conversationId: "c-2", orgId: "org-2", userId: "u-3", username: "carla", unread: 4 },
-        ],
-      };
     return { success: true, data: [] };
+  });
+  useChatStore.setState({ unreadBySpace: { "sp-1": 2, "sp-2": 5 } });
+  useDMStore.setState({
+    conversations: [
+      { conversationId: "c-1", orgId: "org-1", userId: "u-2", username: "bea", unread: 1 },
+      { conversationId: "c-2", orgId: "org-2", userId: "u-3", username: "carla", unread: 4 },
+    ],
   });
   useOrgsStore.setState({ orgs: [{ id: "org-1", name: "Uno" }], currentOrgId: "org-1" } as never);
 });

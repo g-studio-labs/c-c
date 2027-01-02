@@ -11,17 +11,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * no encuentra no dice «no está cargado», dice «no está».
  *
  * Los mutantes que matan: filtrar `items` en la app en vez de mandar `q`;
- * mandar la consulta sin `before`/sin el id del espacio; o arrastrar la
+ * mandar la consulta sin el id del espacio; o arrastrar la
  * consulta al cambiar de pestaña, que da cero aciertos sin explicar por qué.
  */
 
 const ME = "11111111-1111-4111-8111-111111111111";
 
-const get = vi.fn();
-vi.mock("@/lib/api", () => ({
-  api: { get: (...a: unknown[]) => get(...a), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
-  apiUrl: (p: string) => `http://localhost${p}`,
-}));
+vi.mock("@/lib/core/comms", () => import("@/test-comms"));
 vi.mock("@/store/auth.store", () => ({
   useAuthStore: Object.assign(
     (sel: (s: Record<string, unknown>) => unknown) => sel({ session: { id: ME } }),
@@ -37,9 +33,9 @@ vi.mock("@/store/chat.store", () => ({
         { id: "m1", authorUserId: ME, authorName: "yo", kind: "user", body: "lo que hay cargado", createdAt: new Date().toISOString(), updatedAt: "" },
       ],
       loading: false, hasMore: false, loadingOlder: false, spaceId: "sp-1",
-      following: [], fetch: vi.fn().mockResolvedValue(undefined),
-      fetchOlder: vi.fn(), markRead: vi.fn(), post: vi.fn(),
-      fetchFollowing: vi.fn().mockResolvedValue(undefined), setFollowing: vi.fn(),
+      following: [], open: vi.fn().mockResolvedValue(undefined), close: vi.fn(),
+      fetchOlder: vi.fn(), post: vi.fn(),
+      setFollowing: vi.fn(),
     }),
 }));
 vi.mock("@/store/tasks.store", () => ({
@@ -68,12 +64,14 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({ default: () => <div /> 
 
 const { default: ChannelView } = await import("@/components/chat/ChannelView");
 
-/** Las URLs que se le han pedido al servidor desde que empezó la prueba. */
-const asked = () => get.mock.calls.map((c) => String(c[0]));
+const { doneOf, forget, replies } = await import("@/test-comms");
+
+/** Lo que se le ha pedido al core desde que empezó la prueba. */
+const asked = () => doneOf("openTab").map(({ tab, spaceId, query }) => [tab, spaceId, query]);
 
 beforeEach(() => {
-  get.mockReset();
-  get.mockResolvedValue({ data: [] });
+  forget();
+  replies.openTab = () => ({ rows: [], hasMore: false });
 });
 afterEach(cleanup);
 
@@ -87,9 +85,7 @@ describe("buscar dentro de un canal", () => {
     render(<ChannelView spaceId="sp-1" spaceName="portento" />);
     typeInSearch("despliegue");
 
-    await waitFor(() =>
-      expect(asked().some((u) => u.includes("/task-spaces/sp-1/chat?") && u.includes("q=despliegue"))).toBe(true),
-    );
+    await waitFor(() => expect(asked()).toEqual([["search", "sp-1", "despliegue"]]));
     // Y lo cargado deja de pintarse: lo que se ve son los aciertos, no el hilo
     // con unas líneas escondidas.
     expect(screen.queryByText("lo que hay cargado")).toBeNull();
@@ -97,29 +93,24 @@ describe("buscar dentro de un canal", () => {
 
   it("la pestaña de multimedia busca en la suya, no en el hilo", async () => {
     render(<ChannelView spaceId="sp-1" spaceName="portento" />);
-    get.mockResolvedValue({ data: { items: [] } });
     fireEvent.click(screen.getByRole("tab", { name: /Media/ }));
     typeInSearch("factura");
 
-    await waitFor(() =>
-      expect(asked().some((u) => u.includes("/chat/media") && u.includes("q=factura"))).toBe(true),
-    );
-    expect(asked().some((u) => u.includes("/chat?") && u.includes("q=factura"))).toBe(false);
+    await waitFor(() => expect(asked()).toContainEqual(["media", "sp-1", "factura"]));
+    expect(asked().some(([tab]) => tab === "search")).toBe(false);
   });
 
   it("cambiar de pestaña no arrastra la consulta", async () => {
     render(<ChannelView spaceId="sp-1" spaceName="portento" />);
     typeInSearch("despliegue");
-    await waitFor(() => expect(asked().some((u) => u.includes("q=despliegue"))).toBe(true));
+    await waitFor(() => expect(asked()).toContainEqual(["search", "sp-1", "despliegue"]));
 
-    get.mockResolvedValue({ data: { items: [] } });
     fireEvent.click(screen.getByRole("tab", { name: /Links/ }));
 
     // «despliegue» quiere decir otra cosa en Enlaces que en la conversación;
     // arrastrarla daría cero aciertos sin explicar por qué.
     expect(screen.getByPlaceholderText("Search in #portento")).toHaveProperty("value", "");
-    await waitFor(() => expect(asked().some((u) => u.includes("/chat/links"))).toBe(true));
-    expect(asked().some((u) => u.includes("/chat/links") && u.includes("q="))).toBe(false);
+    await waitFor(() => expect(asked().filter(([tab]) => tab === "links")).toEqual([["links", "sp-1", ""]]));
   });
 
   it("vaciarla devuelve el hilo", async () => {

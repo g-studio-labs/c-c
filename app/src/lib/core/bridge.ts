@@ -2,6 +2,7 @@ import { isTauri } from "@/lib/platform";
 import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
 import type { OpenTask } from "@/types/task";
+import type { CommsAction, CommsEvent } from "cac-web";
 
 import { tauriBridge } from "./tauri";
 import { webBridge } from "./web";
@@ -48,6 +49,9 @@ export interface CoreBridge {
     /** Something happened to a task: the core decides whether to load again. */
     taskEvent(taskId: string, isNew: boolean): Promise<void>;
   };
+
+  /** See `./comms`. */
+  comms(action: CommsAction): Promise<unknown>;
 
   orgs?: {
     state(): OrgsView;
@@ -102,6 +106,7 @@ export interface CoreStates {
   myWork: WorkState;
   orgs: OrgsView;
   connection: ConnectionView;
+  comms: CommsEvent;
   /** An event of the server, as it came. */
   server: { event: string; data: string };
 }

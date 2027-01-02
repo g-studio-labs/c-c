@@ -36,9 +36,9 @@ vi.mock("@/store/chat.store", () => ({
         { id: "m2", authorUserId: "otro", authorName: "Ana", body: "lo de ana", createdAt: new Date().toISOString(), updatedAt: "" },
       ],
       loading: false, hasMore: false, loadingOlder: false, spaceId: "sp-1",
-      following: [], fetch: vi.fn().mockResolvedValue(undefined),
-      fetchOlder: vi.fn(), markRead: vi.fn(), post: vi.fn(),
-      fetchFollowing: vi.fn().mockResolvedValue(undefined), setFollowing: vi.fn(),
+      following: [], open: vi.fn().mockResolvedValue(undefined), close: vi.fn(),
+      fetchOlder: vi.fn(), post: vi.fn(),
+      setFollowing: vi.fn(),
     }),
 }));
 vi.mock("@/store/tasks.store", () => ({

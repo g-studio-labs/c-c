@@ -12,7 +12,7 @@ import { copyText } from "@/lib/clipboard";
 import { desde } from "@/lib/desde";
 import { useT } from "@/lib/i18n";
 import { openExternal } from "@/lib/platform";
-import { buildAnswer, KIND_LABEL, type AgentRequest, type AnswerDraft } from "@/lib/requests";
+import { KIND_LABEL, type AgentRequest, type AnswerDraft } from "@/lib/requests";
 import { cn } from "@/lib/utils";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
 import type { APIResponse } from "@/types/auth";
@@ -26,6 +26,7 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
   const { t } = useT();
   const navigate = useNavigate();
   const r = request;
+  const kind = KIND_LABEL[r.kind];
 
   return (
     <article
@@ -38,7 +39,7 @@ export default function RequestCard({ request, highlighted }: { request: AgentRe
       )}
     >
       <header className="flex flex-wrap items-center gap-2">
-        <Badge variant="secondary">{t(KIND_LABEL[r.kind])}</Badge>
+        {kind && <Badge variant="secondary">{t(kind)}</Badge>}
         <button
           type="button"
           className="truncate text-xs text-muted-foreground hover:text-foreground hover:underline"
@@ -223,11 +224,9 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const send = async (draft: AnswerDraft) => {
-    const body = buildAnswer(draft);
-    if (!body) return;
     setBusy(true);
     try {
-      await answer(r.code, body);
+      await answer(r.code, draft);
     } catch {
       toast.error(t("work:requests.errAnswer"));
     } finally {
@@ -264,7 +263,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
           <div className="flex flex-col gap-2">
             <Textarea aria-label={t("work:requests.finalText")} value={text} onChange={(e) => setText(e.target.value)} rows={6} />
             <div className="flex gap-2">
-              <Button disabled={busy || !text.trim()} onClick={() => void send({ kind: "approve", edited: text })}>
+              <Button disabled={busy || !text.trim()} onClick={() => void send({ kind: "approve", edited: text, original: r.body.draft ?? "" })}>
                 {t("work:requests.approveThis")}
               </Button>
               <Button variant="ghost" onClick={() => setMode("idle")}>{t("work:requests.cancel")}</Button>
@@ -285,7 +284,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
         );
       return (
         <div className="flex flex-wrap gap-2">
-          <Button disabled={busy} onClick={() => void send({ kind: "approve" })}>{t("work:requests.approve")}</Button>
+          <Button disabled={busy} onClick={() => void send({ kind: "approve", edited: null, original: "" })}>{t("work:requests.approve")}</Button>
           <Button variant="outline" disabled={busy} onClick={() => { setText(r.body.draft ?? ""); setMode("edit"); }}>
             {t("work:requests.editApprove")}
           </Button>
@@ -313,7 +312,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
             </Button>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button disabled={busy} onClick={() => void send({ kind: "works", note, screenshotUrl: shot?.url })}>
+            <Button disabled={busy} onClick={() => void send({ kind: "works", note, screenshotUrl: shot?.url ?? "" })}>
               {t("work:requests.works")}
             </Button>
             <Button
@@ -326,7 +325,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
                   setMode("fails");
                   return;
                 }
-                void send({ kind: "fails", note, screenshotUrl: shot?.url });
+                void send({ kind: "fails", note, screenshotUrl: shot?.url ?? "" });
               }}
             >
               {t("work:requests.fails")}
@@ -369,7 +368,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
         return (
           <div className="flex flex-col gap-2">
             {noteBox(t("work:requests.noteOptional"))}
-            <Button className="self-start" disabled={busy} onClick={() => void send({ kind: "done", note })}>
+            <Button className="self-start" disabled={busy} onClick={() => void send({ kind: "done", note, output: "" })}>
               {t("work:requests.done")}
             </Button>
           </div>
@@ -394,7 +393,7 @@ function AnswerControls({ request: r }: { request: AgentRequest }) {
       return (
         <div className="flex flex-col gap-2">
           {noteBox(t("work:requests.noteOptional"))}
-          <Button className="self-start" disabled={busy} onClick={() => void send({ kind: "done", note })}>
+          <Button className="self-start" disabled={busy} onClick={() => void send({ kind: "done", note, output: "" })}>
             {t("work:requests.ready")}
           </Button>
         </div>

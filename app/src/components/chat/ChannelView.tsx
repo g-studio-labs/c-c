@@ -90,13 +90,11 @@ export default function ChannelView({
   const loading = useChatStore((s) => s.loading);
   const hasMore = useChatStore((s) => s.hasMore);
   const loadingOlder = useChatStore((s) => s.loadingOlder);
-  const openSpaceId = useChatStore((s) => s.spaceId);
-  const fetch = useChatStore((s) => s.fetch);
+  const open = useChatStore((s) => s.open);
+  const close = useChatStore((s) => s.close);
   const fetchOlder = useChatStore((s) => s.fetchOlder);
-  const markRead = useChatStore((s) => s.markRead);
   const post = useChatStore((s) => s.post);
   const following = useChatStore((s) => s.following);
-  const fetchFollowing = useChatStore((s) => s.fetchFollowing);
   const setFollowing = useChatStore((s) => s.setFollowing);
   const sigo = following.includes(spaceId);
   // Dos condiciones y no una: se puede estar conectado a esta sala con la
@@ -156,16 +154,18 @@ export default function ChannelView({
   const people = useCallback(() => usePeopleStore.getState().current(), []);
   useEffect(() => {
     fetchPeople().catch(() => {});
-    fetchFollowing().catch(() => {});
-  }, [fetchPeople, fetchFollowing]);
+  }, [fetchPeople]);
 
-  // Following the space the person navigated to.
+  // Right after changing organization, the tree on screen is still the other's.
+  const here = useTasksStore((s) => {
+    const owner = s.tree.find((space) => space.id === spaceId)?.orgId;
+    return !owner || owner === orgDelCanal;
+  });
   useEffect(() => {
-    if (openSpaceId === spaceId) return;
-    fetch(spaceId)
-      .then(() => markRead(spaceId))
-      .catch((e) => toast.error(String(e)));
-  }, [spaceId, openSpaceId, fetch, markRead]);
+    if (!here) return;
+    open(spaceId).catch((e) => toast.error(String(e)));
+    return close;
+  }, [spaceId, here, open, close]);
 
   const { caja, enScroll, alFinal, hayNuevos } = useAnclajeDeScroll({
     items: messages,

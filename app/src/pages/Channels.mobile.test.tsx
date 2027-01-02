@@ -55,7 +55,7 @@ beforeEach(() => {
   ancho = 390;
   Object.defineProperty(window, "innerWidth", { configurable: true, get: () => ancho });
   useTasksStore.setState({ tree: arbol } as never);
-  useChatStore.setState({ unreadBySpace: {}, panelOpen: false, spaceId: null } as never);
+  useChatStore.setState({ unreadBySpace: {}, spaceId: null } as never);
 });
 afterEach(cleanup);
 
@@ -64,7 +64,6 @@ describe("canales en un teléfono", () => {
     montar("/chat");
     expect(listaVisible()).toBe(true);
     expect(screen.queryByText(/^viendo/)).toBeNull();
-    expect(useChatStore.getState().panelOpen).toBe(false);
   });
 
   it("elegir uno enseña sólo la conversación, y volver regresa a la lista", () => {

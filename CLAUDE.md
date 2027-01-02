@@ -259,6 +259,15 @@ conserva los borradores. Y `cac-auth` lo escribe sólo el core: del lado de Reac
 ahí no va más que `guest`.
 → Guardianes: `app/src/lib/core/seat.test.ts` y `core-session.web.test.ts`.
 
+**La Comunicación de la página la lleva el core** (canales, directos, campana,
+muro y «Por atender»; `core/src/comms_page.rs`). Los stores de `app/` son su
+espejo: una acción es `act({ do: … })` y lo que cambia llega entero por
+`onComms`. `Config.page` dice que quien pinta es la página de React, en la web y
+en la app de Tauri: no pide grupos privados, y aparta de la campana un aviso que
+no podría abrir. El día que la página enseñe grupos, se quita ahí.
+→ Guardianes: `core/tests/comms_page.rs` (`the_page_asks_for_no_groups_and_no_withdrawn_messages`
+y las demás), `app/src/lib/core/comms.test.ts` y `app/src/store/comms-mirror.test.ts`.
+
 **En el navegador, compilar no es funcionar.** `core/` corre también en wasm
 (`wasm/`, crate `cac-web`). `tokio::spawn`, `tokio::time` y
 `std::time::Instant::now()` compilan para wasm y revientan al llamarlas, así
