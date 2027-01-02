@@ -2,10 +2,11 @@
 // with the headers of production and a made-up backend (`server.mjs`).
 //
 //   node journey.mjs --dist <dist-web> --browser safari|firefox|webkit|chromium
-//        [--out <folder>] [--playwright <module> | --webdriver <url>] [--expect works|public-only|nothing]
+//        [--out <folder>] [--playwright <module> | --webdriver <url>] [--expect works|public-only|nothing] [--probe-pdf]
 //
 // It leaves a screenshot of each step in the folder. When a step fails, also
-// the page as it was and everything the page complained about.
+// the page as it was; the rest are walked all the same. `--probe-pdf` writes down
+// how the browser draws a PDF, piece by piece (`pdf-probe.mjs`).
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -13,7 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { playwrightDriver, safariDriver, webDriver } from "./drivers.mjs";
-import { startServer } from "./server.mjs";
+import { probePdf, watchCanvas } from "./pdf-probe.mjs";
+import { PDF, startServer } from "./server.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -23,6 +25,7 @@ const { values: options } = parseArgs({
     playwright: { type: "string", default: "playwright" },
     webdriver: { type: "string" },
     expect: { type: "string", default: "works" },
+    "probe-pdf": { type: "boolean", default: false },
   },
 });
 const catalogs = ["en", "es"].map((language) => JSON.parse(readFileSync(new URL(`../src/locales/${language}/common.json`, import.meta.url), "utf8")));
@@ -112,8 +115,25 @@ const supported = {
     assert.deepEqual({ refreshes: refreshes - before, reused }, { refreshes: 1, reused: 0 });
   },
   async "a PDF is drawn"() {
+    await browser.run(watchCanvas);
     await control(`message?text=${encodeURIComponent("[invented.pdf](/api/v1/dm/c-1/attachments/a-1/raw)")}`);
-    await seen("the first page with its black square", `((canvas) => canvas?.width > 0 && canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value === 255) && canvas.getContext("2d").getImageData(Math.floor(canvas.width * 0.3), Math.floor(canvas.height * 0.7), 1, 1).data[0] < 50)(document.querySelector('[data-pdf-card="invented.pdf"] canvas'))`);
+    const canvas = q('[data-pdf-card="invented.pdf"] canvas');
+    // The card shows its page when pdf.js says it is done. The pixels are read
+    // after that and once: reading them while it draws is not what a person does.
+    try {
+      await seen("the card with its page", `${canvas}?.offsetHeight > 0`);
+      await shot("the card");
+      const [square, paper] = await browser.run(`((canvas) => [[0.3, 0.7], [0.9, 0.1]].map(([x, y]) => [...canvas.getContext("2d").getImageData(canvas.width * x, canvas.height * y, 1, 1).data]))(${canvas})`);
+      assert.ok(square[0] < 50 && square[3] === 255 && paper[0] > 200 && paper[3] === 255, `a black square on white paper: ${JSON.stringify({ square, paper })}`);
+    } finally {
+      const drawing = await browser.run(`({ visibility: document.visibilityState, focused: document.hasFocus(), ...window.__canvas })`);
+      save("pdf-card.json", JSON.stringify(drawing, null, 1));
+      if (options["probe-pdf"]) {
+        await browser.run(probePdf(PDF.toString("latin1")));
+        await seen("the answer of the probe", "window.__probe");
+        save("pdf-probe.json", JSON.stringify(await browser.run("window.__probe"), null, 1));
+      }
+    }
   },
   async "leaving leaves nothing behind, here and in the other tab"() {
     const second = await browser.newTab();
@@ -169,6 +189,7 @@ const nothing = {
 };
 const journey = { works: supported, "public-only": publicOnly, nothing }[options.expect];
 
+const save = (name, content) => writeFileSync(join(out, `${options.browser}-${name}`), content);
 let count = 0;
 async function shot(name) {
   count += 1;
@@ -187,14 +208,13 @@ try {
       failed = true;
       console.error(`FAILED: ${name}\n${error.stack}`);
       const html = await browser.run("location.href + '\\n' + document.documentElement.outerHTML").catch(String);
-      writeFileSync(join(out, `${options.browser}-failed.html.txt`), html);
-      break;
+      save(`${name.replace(/[^a-z]+/gi, "-").slice(0, 50)}-failed.html.txt`, html);
     } finally {
       await shot(name);
     }
   }
 } finally {
-  writeFileSync(join(out, `${options.browser}-state.json`), JSON.stringify({ browser: browser.version, ...(await control("state")) }, null, 2));
+  save("state.json", JSON.stringify({ browser: browser.version, ...(await control("state")) }, null, 2));
   await browser.close();
   server.close();
 }

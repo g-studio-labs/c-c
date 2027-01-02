@@ -52,7 +52,7 @@ const RECORDER = `(() => {
 const NGINX_PAGE = "text/html";
 
 /** One page with a black square on it. */
-const PDF = (() => {
+export const PDF = (() => {
   const ink = "0 0 0 rg 20 20 100 100 re f";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
