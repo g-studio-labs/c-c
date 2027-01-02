@@ -24,7 +24,7 @@ COPY app/package.json app/bun.lock* ./
 RUN bun install --frozen-lockfile
 COPY app ./
 COPY --from=core /src/wasm/pkg /src/wasm/pkg
-RUN bun run build:web
+RUN bun run build:web && web/check-pdf.sh dist-web
 # Comprimido aquí una vez y no en cada petición (`gzip_static`, nginx.conf): el
 # .wasm pesa millón y medio de bytes, y así baja en la tercera parte.
 RUN find dist-web/assets -type f \( -name '*.js' -o -name '*.css' -o -name '*.wasm' \) -exec gzip -9 -k -n {} +

@@ -58,7 +58,9 @@ export default function PdfCard({
       try {
         const loading = await openPdf(url);
         task = loading;
-        if (cancelled) return;
+        // La limpieza ya pasó y no tenía qué cerrar: se cierra aquí, o su
+        // worker se queda vivo.
+        if (cancelled) return void loading.destroy();
         const doc = await loading.promise;
         if (cancelled || !canvas.current) return;
         await drawPage(doc, 1, canvas.current, CARD_WIDTH);
