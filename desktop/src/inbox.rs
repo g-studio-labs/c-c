@@ -1470,7 +1470,7 @@ mod tests {
         wait_until(cx, "enseña los últimos", |cx| {
             label(window, "inbox-quick-line-m1", cx) == "Diego: ¿Has visto el deploy?" && label(window, "inbox-quick-line-m2", cx) == "Diego: Ya está, avísame"
         });
-        assert_eq!(server.queries("/api/v1/dm/c1/messages").last().map(String::as_str), Some("limit=12"));
+        assert_eq!(server.queries("/api/v1/dm/c1/messages").last().map(String::as_str), Some("limit=12&groups=1"));
         wait_until(cx, "la conversación, leída", |_| !posted(&server, "/api/v1/dm/c1/read").is_empty());
         assert!(cx.update(|cx| !Backend::snapshot(cx).read(cx).comms.on_screen), "la página de debajo no cambia");
 
