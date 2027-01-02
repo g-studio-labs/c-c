@@ -18,7 +18,10 @@ vi.mock("@/store/orgs.store", () => ({
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({
-      tree: [{ id: "sp-1", name: "Core", folders: [], lists: [] }],
+      tree: [
+        { id: "sp-1", orgId: "org-acme", name: "Core", folders: [], lists: [] },
+        { id: "sp-9", orgId: "org-other", name: "Elsewhere", folders: [], lists: [] },
+      ],
       fetchTree: vi.fn().mockResolvedValue(undefined),
     }),
 }));
@@ -114,14 +117,14 @@ const SAMPLE_DETAIL_V1: OrgSkillDetail = {
 const told = (over: Partial<ReturnType<typeof useOrgSkillsStore.getState>>) =>
   useOrgSkillsStore.setState({ orgId: "org-acme", skills: [SAMPLE_SUMMARY], selectedSlug: "ux-review", ...over });
 
-const EMPTY = { orgId: null, skills: [], selectedSlug: null, detail: null };
+const EMPTY = { orgId: null, skills: [], selectedSlug: null, selectedVersion: null, detail: null };
 
 beforeEach(() => {
   useOrgSkillsStore.setState(EMPTY);
   ask.mockImplementation(async (question: { ask: string; version?: number | null; name?: string }) => {
     if (question.ask === "loadSkills") {
       told({});
-      return useOrgSkillsStore.getState().detail ? null : "ux-review";
+      return { slug: "ux-review", version: useOrgSkillsStore.getState().selectedVersion };
     }
     if (question.ask === "loadSkill") told({ detail: question.version === 1 ? SAMPLE_DETAIL_V1 : SAMPLE_DETAIL_V2 });
     if (question.ask === "skillSlug") return question.name!.toLowerCase().replaceAll(" ", "-");
@@ -164,6 +167,29 @@ describe("OrgSkills catalog", () => {
     await waitFor(() => {
       expect(ask).toHaveBeenCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: 1 });
     });
+  });
+
+  // Breakages: coming back without saying so, and finding it as it was left;
+  // reading again the latest when an old version was being looked at.
+  it("says when somebody comes in, and reads again the version being looked at", async () => {
+    render(<OrgSkills canWrite />);
+    await screen.findByText(/ux-review v2/);
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkills", orgId: "org-acme", entering: true });
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: null });
+    told({ selectedVersion: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    await waitFor(() =>
+      expect(ask).toHaveBeenLastCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: 1 }),
+    );
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkills", orgId: "org-acme", entering: false });
+  });
+
+  it("offers only the spaces of this organization", async () => {
+    render(<OrgSkills canWrite />);
+    fireEvent.click(await screen.findByRole("combobox", { name: /scope/i }));
+    const offered = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(offered).toContain("Core");
+    expect(offered).not.toContain("Elsewhere");
   });
 
   it("shows nothing of the organization of before", () => {

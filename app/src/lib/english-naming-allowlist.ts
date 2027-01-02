@@ -588,7 +588,6 @@ export const LEGACY_SPANISH_IDENTIFIERS: readonly string[] = [
   "components/org/OrgIntegrations.tsx:setCreando",
   "components/org/OrgIntegrations.tsx:setEditando",
   "components/org/OrgIntegrations.tsx:setGuardando",
-  "components/org/OrgIntegrations.tsx:setMiembros",
   "components/org/OrgIntegrations.tsx:setNombre",
   "components/org/OrgInvitations.test.tsx:INVITACIONES",
   "components/org/OrgInvitations.test.tsx:dentroDe",

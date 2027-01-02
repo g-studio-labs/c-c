@@ -36,7 +36,8 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
   const { t } = useT();
   const confirm = useConfirm();
   const orgId = useOrgsStore((s) => s.currentOrgId);
-  const spaces = useTasksStore((s) => s.tree);
+  const allSpaces = useTasksStore((s) => s.tree);
+  const spaces = useMemo(() => allSpaces.filter((space) => space.orgId === orgId), [allSpaces, orgId]);
   const fetchTree = useTasksStore((s) => s.fetchTree);
 
   const state = useOrgSkillsStore();
@@ -75,12 +76,12 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
     [orgId, t],
   );
 
-  const loadSkills = useCallback(async () => {
+  const loadSkills = useCallback(async (entering = false) => {
     if (!orgId) return;
     setLoadError(null);
     try {
-      const unread = await askOrg<string | null>({ ask: "loadSkills", orgId });
-      if (unread) await openSkill(unread);
+      const open = await askOrg<{ slug: string; version: number | null } | null>({ ask: "loadSkills", orgId, entering });
+      if (open) await openSkill(open.slug, open.version);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
     }
@@ -91,7 +92,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
   }, [fetchTree]);
 
   useEffect(() => {
-    void loadSkills();
+    void loadSkills(true);
   }, [loadSkills]);
 
   const visibleSkills = useMemo(() => {
@@ -256,7 +257,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
           </ul>
 
           <section className="min-w-0 rounded-xl border bg-card p-4">
-            {detailLoading && !detail ? (
+            {(loading || detailLoading) && !detail ? (
               <RowsSkeleton label={t("common:servers.loading")} rows={4} />
             ) : !detail ? (
               <p className="py-12 text-center text-sm text-muted-foreground">

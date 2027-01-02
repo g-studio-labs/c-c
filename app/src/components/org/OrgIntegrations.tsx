@@ -51,7 +51,10 @@ export default function OrgIntegrations({ canManage }: { canManage: boolean }) {
   // Los miembros, para poder nombrar al responsable por defecto y para poder
   // elegirlo: un id crudo en la ficha no le dice nada a nadie.
   const listMembers = useOrgsStore((s) => s.listMembers);
-  const [miembros, setMiembros] = useState<OrgMember[]>([]);
+  // Kept with whose they are: those of the organization of before are not
+  // offered to carry anything here, not even if the new ones do not load.
+  const [lastMembers, setLastMembers] = useState<{ orgId: string; members: OrgMember[] } | null>(null);
+  const miembros = lastMembers && lastMembers.orgId === orgId ? lastMembers.members : [];
 
   // El árbol de la organización, para decir dónde caen los reportes con el
   // nombre de la lista y para poder elegir otra. Está en el store porque el
@@ -76,7 +79,11 @@ export default function OrgIntegrations({ canManage }: { canManage: boolean }) {
 
   useEffect(() => {
     if (!orgId) return;
-    listMembers(orgId).then(setMiembros).catch(() => {});
+    let current = true;
+    listMembers(orgId).then((members) => current && setLastMembers({ orgId, members })).catch(() => {});
+    return () => {
+      current = false;
+    };
   }, [orgId, listMembers]);
 
   const mios = projects.filter((p) => !orgId || p.orgId === orgId);
