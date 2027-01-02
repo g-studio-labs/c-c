@@ -59,3 +59,16 @@ it("does not close what was opened after it", async () => {
   await settle();
   expect(last()).not.toBe("elsewhere");
 });
+
+it("leaves to the channel's own screen the one it opened again", async () => {
+  await useChatStore.getState().open("a");
+  const { unmount } = render(<VoiceChat spaceId="a" spaceName="a" />);
+  act(() => useChatStore.getState().close());
+  await settle();
+  expect(last()).toEqual(a);
+  await act(() => useChatStore.getState().open("a"));
+  unmount();
+  await settle();
+  expect(last()).toEqual(a);
+  expect(useChatStore.getState().spaceId).toBe("a");
+});

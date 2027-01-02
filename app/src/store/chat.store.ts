@@ -77,6 +77,8 @@ interface ChatState {
   messages: ChatMessage[];
   /** The channel on screen, if any. */
   spaceId: string | null;
+  /** How many times one was opened: who opened the last one may close it. */
+  opens: number;
   loading: boolean;
   loadingOlder: boolean;
   hasMore: boolean;
@@ -102,8 +104,10 @@ const nothing = {
 
 export const useChatStore = create<ChatState>((set, get) => ({
   ...nothing,
+  opens: 0,
 
   open: async (spaceId) => {
+    set({ opens: get().opens + 1 });
     if (get().spaceId !== spaceId) set({ spaceId, messages: [], hasMore: true, loading: true });
     try {
       await lookAt({ on: "conversation", conversation: inChannel(spaceId), orgId: useOrgsStore.getState().currentOrgId });
