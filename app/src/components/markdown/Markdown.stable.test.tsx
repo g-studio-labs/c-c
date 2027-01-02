@@ -6,6 +6,8 @@ vi.mock("@/lib/pdf", () => ({ openPdf, drawPage }));
 vi.mock("@/lib/api", () => ({ api: { post }, apiUrl: (path: string) => `https://cac.example${path}` }));
 import Markdown from "@/components/markdown/Markdown";
 import { urlTicket } from "@/lib/url-ticket";
+import { useAuthStore } from "@/store/auth.store";
+import { useConnectionStore } from "@/store/connection.store";
 
 /** A ticket with so little left that the next time it is asked for, another comes. */
 async function newTicket(ticket: string) {
@@ -88,4 +90,31 @@ it("the page of a PDF that failed is asked for again with the next ticket", asyn
   await waitFor(() => expect(drawPage).toHaveBeenCalledTimes(1));
   expect(openPdf).toHaveBeenCalledTimes(2);
   expect(container.querySelector("canvas")!.parentElement!.className).not.toBe("hidden");
+});
+
+// In the desktop app there is no ticket: Rust sends the access token it has, expired or not.
+it("an image and a PDF that failed with an expired session are asked for again when it is renewed", async () => {
+  useAuthStore.setState({ accessToken: "expired" });
+  openPdf.mockRejectedValueOnce(new Error("401"));
+  const { container } = render(<Markdown>{`${IMAGE}\n\n[invented.pdf](/api/v1/dm/c/attachments/a/raw)`}</Markdown>);
+  await act(async () => void fireEvent.error(image(container)!));
+  expect(image(container)).toBeNull();
+  expect(openPdf).toHaveBeenCalledTimes(1);
+  await act(async () => useAuthStore.setState({ accessToken: "renewed" }));
+  expect(image(container)).toBeTruthy();
+  expect(openPdf).toHaveBeenCalledTimes(2);
+});
+
+it("an image that failed with the server down is asked for when it answers again", () => {
+  const { container } = render(<Markdown>{IMAGE}</Markdown>);
+  act(() => useConnectionStore.getState().markFail("down"));
+  fireEvent.error(image(container)!);
+  act(() => useConnectionStore.getState().markFail("down"));
+  expect(image(container)).toBeNull();
+  act(() => useConnectionStore.getState().markOk());
+  expect(image(container)).toBeTruthy();
+  // Gone for good: an answer like any other does not ask for it again.
+  fireEvent.error(image(container)!);
+  act(() => useConnectionStore.getState().markOk());
+  expect(image(container)).toBeNull();
 });

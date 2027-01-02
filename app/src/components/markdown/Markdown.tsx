@@ -11,7 +11,7 @@ import { openExternal } from "@/lib/platform";
 import { FileText, ImageOff, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachmentPath, isPdfAttachment, mediaSrc, openAttachment } from "@/lib/media";
-import { currentMediaTicket, useMediaFailure } from "@/lib/url-ticket";
+import { mediaCredential, useMediaFailure } from "@/lib/media-failure";
 import Lightbox from "@/components/Lightbox";
 import PdfPreview from "@/components/PdfPreview";
 import PdfCard from "@/components/PdfCard";
@@ -418,7 +418,7 @@ function Imagen({
   height,
   onZoom,
 }: {
-  /** As it is stored: the ticket goes on here, so that another try takes the new one. */
+  /** As it is stored: the credential goes on here, so that another try takes the new one. */
   url?: string;
   alt: string;
   /** Los de un `<img width=…>` de un README: quien lo escribió eligió el tamaño. */
@@ -429,7 +429,7 @@ function Imagen({
   const { t } = useT();
   const [failed, fail] = useMediaFailure(url);
   const inCell = useContext(InCell);
-  const ticket = currentMediaTicket();
+  const credential = mediaCredential();
   const src = mediaSrc(url);
 
   if (!src || failed) {
@@ -450,7 +450,7 @@ function Imagen({
       width={width}
       height={height}
       loading="lazy"
-      onError={() => fail(ticket)}
+      onError={() => fail(credential)}
       onClick={(e) => {
         // Dentro de un enlace (una insignia, un logo que lleva a su web), el
         // clic es del enlace, no de ampliarla.
