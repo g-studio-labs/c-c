@@ -143,7 +143,7 @@ fn my_work_row(id: &str) -> serde_json::Value {
 async fn mount_my_work(server: &MockServer, rows: Vec<serde_json::Value>) {
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&rows)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!(rows))))
         .mount(server)
         .await;
 }

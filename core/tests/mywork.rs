@@ -70,7 +70,7 @@ async fn rig(tasks: Vec<serde_json::Value>) -> Rig {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&tasks)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!(tasks))))
         .mount(&server)
         .await;
     let storage = Arc::new(MemoryStorage::default());

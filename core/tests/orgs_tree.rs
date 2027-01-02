@@ -105,7 +105,7 @@ async fn rig() -> Rig {
 async fn mount_orgs(server: &MockServer, orgs: Vec<serde_json::Value>) {
     Mock::given(method("GET"))
         .and(path("/api/v1/organizations/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&orgs)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!(orgs))))
         .mount(server)
         .await;
 }
@@ -316,7 +316,7 @@ async fn mount_tree(server: &MockServer, org: &str, spaces: Vec<serde_json::Valu
     Mock::given(method("GET"))
         .and(path("/api/v1/task-spaces/"))
         .and(query_param("orgId", org))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&spaces)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!(spaces))))
         .mount(server)
         .await;
 }
@@ -662,7 +662,7 @@ async fn mount_tasks(server: &MockServer, org: &str, expect: u64) {
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
         .and(query_param("orgId", org))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(serde_json::json!([]))))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!([]))))
         .expect(expect)
         .mount(server)
         .await;

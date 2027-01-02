@@ -669,7 +669,7 @@ async fn revoking_a_personal_token_deletes_it_by_id() {
     Mock::given(method("DELETE"))
         .and(path("/api/v1/auth/tokens/t1"))
         .and(header("Authorization", "Bearer access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&null)))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::Value::Null)))
         .expect(1)
         .mount(&server)
         .await;

@@ -168,7 +168,7 @@ fn answer(world: &Mutex<World>, request: &Request) -> ResponseTemplate {
                 by: "Ana Ruiz".into(),
             };
             world.pages.push((id.clone(), kept));
-            ResponseTemplate::new(201).set_body_json(envelope::envelope(&world.page(&id)))
+            ResponseTemplate::new(201).set_body_json(envelope::envelope(&serde_json::json!(world.page(&id))))
         }
         ("GET", ["pages", id]) => match world.page(id) {
             Some(page) => ok(json!({ "page": page, "breadcrumb": [], "children": [], "referencedFrom": [] })),
