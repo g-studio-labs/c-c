@@ -355,6 +355,7 @@ impl Tasks {
             state.detail = Some(detail);
             state.loading = false;
             state.error = None;
+            state.failure = None;
         });
     }
 

@@ -17,6 +17,7 @@ const { useTasksStore } = await import("@/store/tasks.store");
 const { useConnectionStore, selectDegraded } = await import("@/store/connection.store");
 const { useAuthStore } = await import("@/store/auth.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
+const { useReportsStore } = await import("@/store/reports.store");
 
 const questions = () => asked.filter(([method]) => method === "askTasks").map(([, question]) => question as Record<string, unknown>);
 const openList = (listId: string | null, tasks: string[] = []) =>
@@ -98,6 +99,22 @@ describe("lo que se acaba de elegir", () => {
     await vi.waitFor(() => expect(now().board?.tasks).toHaveLength(1));
   });
 
+  it("no la pisa un tablero de la lista de antes", async () => {
+    let arrive = () => {};
+    answers.askTasks = (question: { ask: string }) =>
+      question.ask === "selectList" ? new Promise<void>((resolve) => (arrive = resolve)) : null;
+    useTasksStore.setState({ activeListId: "l1" });
+    now().focusList("l2");
+    say({ kind: "openList", state: openList("l1", ["old"]) });
+    say({ kind: "openList", state: openList(null) });
+    expect(now().activeListId).toBe("l2");
+    expect(now().board).toBeNull();
+    await vi.waitFor(() => expect(questions()).toHaveLength(1));
+    answers.openList = openList("l2", ["new"]);
+    arrive();
+    await vi.waitFor(() => expect(now().board?.tasks.map((card) => card.id)).toEqual(["new"]));
+  });
+
   it("quien entra retoma la lista en la que estaba", async () => {
     useTasksStore.setState({ activeListId: "l1" });
     answers.openList = openList("l1");
@@ -120,6 +137,60 @@ describe("lo que se pide", () => {
       { title: "T", due: { set: { day: "2026-12-24" } } },
       { due: "clear" },
       { title: "T", dueDay: "2026-12-24" },
+    ]);
+  });
+
+  /**
+   * Quién lo lee. Sin decirlo, el servidor se lo enseña al cliente: perder un
+   * «interna» por el camino le da una nota del equipo, e inventar un valor
+   * contradice al servidor. Lo que pasa después del puente se prueba en
+   * `core/tests/task_asks.rs`.
+   */
+  it.each(["internal", "public", undefined] as const)("quién lo lee llega como se eligió: %s", async (visibility) => {
+    useTasksStore.setState({ activeListId: "l1" });
+    await now().addComment("t1", "Hola", visibility);
+    await now().createTask("T", "c1", visibility, "Cuerpo");
+    await now().createTaskIn({ listId: "l2", title: "T", visibility });
+    await now().updateTask("t1", { visibility });
+    const chosen = visibility ? { visibility } : {};
+    // Como cruza el puente: lo que no se dijo no viaja.
+    expect(JSON.parse(JSON.stringify(questions()))).toEqual([
+      { ask: "addComment", taskId: "t1", body: "Hola", ...chosen },
+      { ask: "createTask", listId: "l1", task: { title: "T", statusId: "c1", description: "Cuerpo", ...chosen } },
+      { ask: "createTask", listId: "l2", task: { title: "T", ...chosen } },
+      { ask: "updateTask", taskId: "t1", patch: { ...chosen } },
+    ]);
+  });
+
+  it("una tarjeta se suelta entre sus vecinas, y sin ellas no se inventan", async () => {
+    await now().moveTask("t1", "c1", "", "t2");
+    await now().moveTask("t1", "c1", "t3", "");
+    await now().moveTask("t1", "c1", "", "");
+    const plan = { taskId: "t1", statusId: "c1", afterId: null, beforeId: null };
+    expect(questions().map((question) => question.plan)).toEqual([{ ...plan, beforeId: "t2" }, { ...plan, afterId: "t3" }, plan]);
+  });
+
+  it("un nodo del árbol se suelta donde se dijo", async () => {
+    const node = (id: string, kind: "folder" | "list") => ({ id, kind, parentId: null });
+    await now().dropNode(node("l1", "list"), node("f1", "folder"), "inside");
+    await now().dropNode(node("f2", "folder"), node("f1", "folder"), "before");
+    expect(questions()).toEqual([
+      { ask: "dropNode", kind: "list", id: "l1", targetKind: "folder", targetId: "f1", at: "inside" },
+      { ask: "dropNode", kind: "folder", id: "f2", targetKind: "folder", targetId: "f1", at: "before" },
+    ]);
+  });
+
+  it("atar un canal lleva el nombre del nodo; mover la bandeja, sólo la lista; y pausar, sólo la bandera", async () => {
+    await now().bindNode("list", "l1", "Sprint", "p1");
+    await now().bindNode("space", "sp1", "Espacio", "");
+    await now().setChannelInbox("p1", "l9");
+    useOrgsStore.setState({ currentOrgId: null });
+    await useReportsStore.getState().setProjectActive("p1", false);
+    expect(questions()).toEqual([
+      { ask: "bindChannel", kind: "list", id: "l1", name: "Sprint", projectId: "p1" },
+      { ask: "bindChannel", kind: "space", id: "sp1", name: "Espacio", projectId: "" },
+      { ask: "updateProject", id: "p1", patch: { listId: "l9" } },
+      { ask: "updateProject", id: "p1", patch: { isActive: false } },
     ]);
   });
 
