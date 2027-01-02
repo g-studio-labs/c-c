@@ -10,7 +10,7 @@ struct ScopeAreasTests {
                     "s1", "Diseño",
                     folders: [.named("f1", "Clientes", folders: [.named("f2", "México", lists: ["l2"])], lists: ["l1"])]),
                 .named("s2", "Operations", lists: ["l3"]),
-            ], orgId: "o1", loading: false, error: nil, docMarks: [:], decided: [:]),
+            ], orgId: "o1", loading: false, error: nil, docMarks: [:], decided: [:], general: nil, failure: nil),
         wholeSpace: "Whole")
 
     /// Atrapa: una lista dentro de una carpeta que no se puede elegir.

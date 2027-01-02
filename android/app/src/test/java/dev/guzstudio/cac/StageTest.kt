@@ -25,7 +25,7 @@ class StageTest {
 
     private fun workspace(orgs: OrgsState, visit: ULong = 2u, session: Session? = bob, gate: Gate = Gate.OPEN) = Workspace(
         visit, gate, session, orgs,
-        TreeState(emptyList(), null, false, null, emptyMap(), emptyMap()),
+        TreeState(emptyList(), null, false, null, emptyMap(), emptyMap(), null, null),
         MyWorkState(WorkLens.ASSIGNED, null, null, false, emptyList(), false, null, null, null),
         ConnectionState(Connection.OPEN, null, false, 0u, null),
     )

@@ -12,7 +12,7 @@ extension OrgsState {
 }
 
 extension TreeState {
-    static let none = TreeState(spaces: [], orgId: nil, loading: false, error: nil, docMarks: [:], decided: [:])
+    static let none = TreeState(spaces: [], orgId: nil, loading: false, error: nil, docMarks: [:], decided: [:], general: nil, failure: nil)
 }
 
 extension MyWorkState {
