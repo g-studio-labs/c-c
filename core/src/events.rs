@@ -22,6 +22,8 @@ use crate::session::Session;
 use crate::stream::{ConnectionState, ServerEvent};
 use crate::task::TaskState;
 use crate::voice::VoiceState;
+use crate::users::UsersState;
+use crate::org_admin::InvitationsState;
 use crate::wall::WallState;
 
 pub trait Listener: Send + Sync {
@@ -39,6 +41,12 @@ pub trait Listener: Send + Sync {
 
     /// Organization skills catalog or inspected skill detail changed.
     fn org_skills_changed(&self, _state: OrgSkillsState) {}
+
+    /// The people of the platform changed: only for a superadmin.
+    fn users_changed(&self, _state: UsersState) {}
+
+    /// The invitations waiting for whoever is in changed.
+    fn invitations_changed(&self, _state: InvitationsState) {}
 
     /// Llegó el árbol de espacios, o se vació al cambiar de organización.
     fn tree_changed(&self, _state: TreeState) {}

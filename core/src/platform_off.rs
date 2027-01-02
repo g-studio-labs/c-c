@@ -31,5 +31,6 @@ impl Platform {
     pub(crate) async fn catch_up(&self) {}
     pub(crate) fn deploy_event(&self, _: &ServerEvent) {}
     pub(crate) fn backup_event(&self, _: &ServerEvent) {}
+    pub(crate) fn users_changed(&self) {}
     pub(crate) fn activity_event(&self, _: &ServerEvent) {}
 }

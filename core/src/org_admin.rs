@@ -22,6 +22,7 @@ pub const ORG_ROLES: [&str; 3] = ["admin", "member", "viewer"];
 /// Alguien de la organización. Espejo de `domain.MemberResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgMember {
     pub user_id: String,
@@ -43,6 +44,7 @@ pub struct OrgMember {
 /// caducidad) o desde quien la recibe. Espejo de `domain.InvitationResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct Invitation {
     pub id: String,
@@ -63,9 +65,20 @@ pub struct Invitation {
     pub expires_at: Option<String>,
 }
 
+/// Las invitaciones que esperan a quien mira.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct InvitationsState {
+    pub pending: Vec<Invitation>,
+    pub loading: bool,
+}
+
 /// Alguien de la plataforma, para invitarlo.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct PersonHit {
     pub id: String,
@@ -75,6 +88,7 @@ pub struct PersonHit {
 /// Lo que contesta dar de alta por correo, o reenviar su enlace.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct AccountLink {
     /// `created`: cuenta nueva; `invited`: el correo ya tenía cuenta.
@@ -132,8 +146,10 @@ pub enum AddOutcome {
 }
 
 /// Un cambio en la organización: lo que no se nombra no se toca.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase", default)]
 pub struct OrgPatch {
     pub name: Option<String>,
     pub domain: Option<String>,
@@ -319,8 +335,10 @@ pub fn org_summary(org: &Organization, superadmin: bool, spaces: usize, locale: 
 }
 
 /// Quién ve un espacio.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SpaceAccess {
     /// Toda la organización; ningún cliente.
     WholeOrg,
@@ -331,8 +349,10 @@ pub enum SpaceAccess {
 }
 
 /// La ficha de un espacio en la pestaña Espacios.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct SpaceCard {
     pub id: String,
     pub name: String,
@@ -347,8 +367,10 @@ pub struct SpaceCard {
 }
 
 /// Una cara en la ficha de un espacio.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct SpaceFace {
     pub initials: String,
     pub username: String,
@@ -557,11 +579,17 @@ impl Orgs {
     /// Gente de toda la plataforma, para invitarla. El servidor deja fuera a
     /// quien pregunta.
     pub async fn search_people(&self, query: &str) -> Result<Vec<PersonHit>, ApiError> {
+        self.search_people_in(query, None).await
+    }
+
+    /// With an organization, its people, and whoever asks is one of them.
+    pub async fn search_people_in(&self, query: &str, org_id: Option<&str>) -> Result<Vec<PersonHit>, ApiError> {
         let query = query.trim();
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        self.core.get_list(&format!("/api/v1/users/search?q={}", encoded(query))).await
+        let org = org_id.filter(|id| !id.is_empty()).map(|id| format!("&orgId={}", encoded(id))).unwrap_or_default();
+        self.core.get_list(&format!("/api/v1/users/search?q={}{org}", encoded(query))).await
     }
 
     /// Los proyectos de reportes de la organización: de quién es cada espacio
@@ -657,11 +685,38 @@ impl Orgs {
         }
     }
 
+    pub fn invitations(&self) -> InvitationsState {
+        self.core.own().invitations.lock().expect("invitations lock").clone()
+    }
+
+    fn change_invitations(&self, edit: impl FnOnce(&mut InvitationsState)) {
+        let state = {
+            let mut state = self.core.own().invitations.lock().expect("invitations lock");
+            edit(&mut state);
+            state.clone()
+        };
+        self.core.tell(|to| to.invitations_changed(state));
+    }
+
     /// Las invitaciones que esperan a quien mira. Pone su número en el riel.
+    /// Un fallo deja las que hubiera.
     pub async fn my_invitations(&self) -> Result<Vec<Invitation>, ApiError> {
-        let pending: Vec<Invitation> = self.core.get_list("/api/v1/invitations/").await?;
+        self.change_invitations(|state| state.loading = true);
+        let answer = self.core.get_list::<Invitation>("/api/v1/invitations/").await;
+        self.change_invitations(|state| {
+            state.loading = false;
+            if let Ok(pending) = &answer {
+                state.pending = pending.clone();
+            }
+        });
+        let pending = answer?;
         self.core.counters().invitations_seen(pending.len() as i64);
         Ok(pending)
+    }
+
+    /// Answered: out of the list now, also if reading it again fails.
+    fn answered(&self, invitation_id: &str) {
+        self.change_invitations(|state| state.pending.retain(|invitation| invitation.id != invitation_id));
     }
 
     /// Acepta y **renueva la sesión**: el token lleva dentro a qué
@@ -670,6 +725,7 @@ impl Orgs {
     /// invitación sí quedó aceptada y lo que falta es entrar otra vez.
     pub async fn accept_invitation(&self, invitation_id: &str) -> Result<bool, ApiError> {
         self.core.call_ok("POST", &format!("/api/v1/invitations/{invitation_id}/accept"), Some(serde_json::json!({}))).await?;
+        self.answered(invitation_id);
         let renewed = self.core.refresh_access_token().await.is_some();
         let before = self.state().current_org_id;
         self.load().await;
@@ -699,6 +755,7 @@ impl Orgs {
 
     pub async fn decline_invitation(&self, invitation_id: &str) -> Result<(), ApiError> {
         self.core.call_ok("POST", &format!("/api/v1/invitations/{invitation_id}/decline"), Some(serde_json::json!({}))).await?;
+        self.answered(invitation_id);
         let _ = self.my_invitations().await;
         Ok(())
     }
