@@ -71,8 +71,10 @@ pub enum OrgAsk {
     SearchPeople { query: String, #[serde(default)] org_id: Option<String> },
 
     // The skills of an organization.
-    /// Answers the one that stays selected, if what it says is not here yet.
-    LoadSkills { org_id: String },
+    /// Answers the one that stays selected, and at which version, for it to be
+    /// read next: another person may have written it meanwhile. Who comes in
+    /// (`entering`) starts from the latest version, with nothing open.
+    LoadSkills { org_id: String, #[serde(default)] entering: bool },
     LoadSkill { org_id: String, slug: String, #[serde(default)] version: Option<i64> },
     CreateSkill { org_id: String, input: OrgSkillInput },
     UpdateSkill { org_id: String, id: String, input: OrgSkillInput },
@@ -270,14 +272,20 @@ impl Core {
             OrgAsk::DeleteUser { id } => users.delete(&id).await?,
             OrgAsk::SearchPeople { query, org_id } => return answer(orgs.search_people_in(&query, org_id.as_deref()).await?),
 
-            OrgAsk::LoadSkills { org_id } => {
+            OrgAsk::LoadSkills { org_id, entering } => {
+                if entering {
+                    skills.close();
+                }
                 skills.list(&org_id).await?;
+                skills.close_if_changed();
                 let state = skills.state();
-                let here = state.detail.as_ref().map(|detail| &detail.slug);
-                let missing = state.selected_slug.as_ref().filter(|slug| state.org_id.as_deref() == Some(&org_id) && here != Some(*slug));
-                return answer(missing);
+                let selected = state.selected_slug.filter(|_| state.org_id.as_deref() == Some(&org_id));
+                return answer(selected.map(|slug| json!({ "slug": slug, "version": state.selected_version })));
             }
             OrgAsk::LoadSkill { org_id, slug, version } => {
+                if orgs.state().current_org_id.is_some_and(|current| current != org_id) {
+                    return Ok(Value::Null);
+                }
                 skills.load_detail(&org_id, &slug, version).await?;
             }
             OrgAsk::CreateSkill { org_id, input } => {

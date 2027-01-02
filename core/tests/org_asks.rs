@@ -280,17 +280,84 @@ fn skill(slug: &str) -> Value {
     json!({ "id": format!("id-{slug}"), "orgId": "o1", "slug": slug, "name": slug, "description": "d", "version": 1, "enabled": true })
 }
 
+fn skill_at(slug: &str, version: i64, shown: i64) -> Value {
+    let mut skill = skill(slug);
+    skill["version"] = json!(version);
+    skill["effectiveVersion"] = json!(shown);
+    skill["body"] = json!(format!("body {shown}"));
+    skill
+}
+
 /// Breakages it catches: a list with its first skill chosen and nothing that
-/// says it still has to be read; asking to read it again when it is here.
+/// says it still has to be read; coming back to it and finding, ready to be
+/// edited, what it said before somebody else wrote it, or the old version that
+/// was being looked at.
 #[tokio::test]
-async fn the_list_of_skills_says_which_one_is_still_to_be_read() {
+async fn coming_back_to_the_skills_reads_the_open_one_again() {
     let rig = rig(false, json!([org("o1", "member")])).await;
-    on("GET", "/api/v1/orgs/o1/skills").respond_with(ok(json!([skill("one"), skill("two")]))).mount(&rig.server).await;
-    on("GET", "/api/v1/orgs/o1/skills/one").respond_with(ok(skill("one"))).mount(&rig.server).await;
-    assert_eq!(rig.asks(json!({ "ask": "loadSkills", "orgId": "o1" })).await, json!("one"));
+    let (list, one) = ("/api/v1/orgs/o1/skills", "/api/v1/orgs/o1/skills/one");
+    on("GET", list).respond_with(ok(json!([skill_at("one", 1, 1), skill("two")]))).up_to_n_times(1).mount(&rig.server).await;
+    on("GET", list).respond_with(ok(json!([skill_at("one", 2, 2), skill("two")]))).mount(&rig.server).await;
+    on("GET", one).and(query_param("version", "1")).respond_with(ok(skill_at("one", 2, 1))).with_priority(1).mount(&rig.server).await;
+    on("GET", one).respond_with(ok(skill_at("one", 1, 1))).up_to_n_times(1).mount(&rig.server).await;
+    on("GET", one).respond_with(ok(skill_at("one", 2, 2))).mount(&rig.server).await;
+    let detail = || rig.core.org_skills().state().detail;
+    let enter = json!({ "ask": "loadSkills", "orgId": "o1", "entering": true });
+
+    assert_eq!(rig.asks(enter.clone()).await, json!({ "slug": "one", "version": null }));
     rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
-    assert_eq!(rig.asks(json!({ "ask": "loadSkills", "orgId": "o1" })).await, Value::Null);
-    assert_eq!(rig.core.org_skills().state().detail.unwrap().slug, "one");
+    assert_eq!(detail().unwrap().body, "body 1");
+
+    assert_eq!(rig.asks(enter.clone()).await, json!({ "slug": "one", "version": null }));
+    assert_eq!(detail(), None, "what it said before is still there to be edited");
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one", "version": 1 })).await;
+    assert_eq!(rig.core.org_skills().state().selected_version, Some(1));
+
+    assert_eq!(rig.asks(enter).await, json!({ "slug": "one", "version": null }));
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
+    assert_eq!(detail().unwrap().body, "body 2");
+}
+
+/// Breakages it catches: reading the list again without leaving, and the open
+/// one staying as it was when the list already says it changed; the version
+/// being looked at getting lost; emptying what is still good.
+#[tokio::test]
+async fn reading_the_skills_again_keeps_the_open_one_only_while_it_is_the_same() {
+    let rig = rig(false, json!([org("o1", "member")])).await;
+    let (list, one) = ("/api/v1/orgs/o1/skills", "/api/v1/orgs/o1/skills/one");
+    let mut off = skill_at("one", 2, 2);
+    off["enabled"] = json!(false);
+    for answer in [skill_at("one", 1, 1), skill_at("one", 2, 2), off] {
+        on("GET", list).respond_with(ok(json!([answer]))).up_to_n_times(1).mount(&rig.server).await;
+    }
+    on("GET", one).and(query_param("version", "1")).respond_with(ok(skill_at("one", 2, 1))).with_priority(1).mount(&rig.server).await;
+    on("GET", one).respond_with(ok(skill_at("one", 1, 1))).mount(&rig.server).await;
+    let again = json!({ "ask": "loadSkills", "orgId": "o1" });
+    let detail = || rig.core.org_skills().state().detail;
+
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
+    assert_eq!(rig.asks(again.clone()).await, json!({ "slug": "one", "version": null }));
+    assert_eq!(detail().unwrap().body, "body 1");
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
+    assert_eq!(rig.asks(again.clone()).await["slug"], "one");
+    assert_eq!(detail(), None, "the list says 2 and the body is the one of 1");
+
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one", "version": 1 })).await;
+    assert_eq!(rig.asks(again).await, json!({ "slug": "one", "version": 1 }));
+    assert_eq!(detail(), None, "it was turned off and the one open says it is on");
+}
+
+/// Breakage it catches: a skill asked for before choosing another organization
+/// taking the place of the ones of the new one, which then never load.
+#[tokio::test]
+async fn a_skill_of_the_organization_of_before_is_not_opened() {
+    let rig = rig(false, json!([org("o1", "member"), org("o2", "member")])).await;
+    on("GET", "/api/v1/orgs/o2/skills").respond_with(ok(json!([skill("two")]))).mount(&rig.server).await;
+    rig.asks(json!({ "ask": "lookAtOrg", "orgId": "o2" })).await;
+    rig.asks(json!({ "ask": "loadSkills", "orgId": "o2", "entering": true })).await;
+    assert_eq!(rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await, Value::Null);
+    assert!(rig.sent("GET", "/api/v1/orgs/o1/skills/one").await.is_empty());
+    assert_eq!(rig.core.org_skills().state().org_id.as_deref(), Some("o2"));
 }
 
 /// Breakage it catches: a skill the server will refuse being sent, or refused

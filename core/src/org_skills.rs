@@ -445,6 +445,27 @@ impl OrgSkills {
         self.update(|state| *state = OrgSkillsState::default());
     }
 
+    /// Nothing open, at no version; the one selected stays selected.
+    pub(crate) fn close(&self) {
+        self.core.own().org_skills_detail_turn.fetch_add(1, Ordering::SeqCst);
+        self.update(|state| {
+            state.detail = None;
+            state.selected_version = None;
+            state.detail_loading = false;
+            state.detail_error = None;
+        });
+    }
+
+    /// What is open stops being so when the list already tells of another: who
+    /// edited it would put the old text back.
+    pub(crate) fn close_if_changed(&self) {
+        let state = self.state();
+        let Some(open) = state.detail else { return };
+        if state.skills.iter().any(|skill| skill.id == open.id && (skill.version != open.version || skill.enabled != open.enabled)) {
+            self.update(|state| state.detail = None);
+        }
+    }
+
     fn list_path(org_id: &str) -> String {
         format!("/api/v1/orgs/{}/skills", query_escaped(org_id))
     }
