@@ -32,6 +32,10 @@ RUN find dist-web/assets -type f \( -name '*.js' -o -name '*.css' -o -name '*.wa
 FROM nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
 COPY app/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY app/web/security-headers.conf /etc/nginx/snippets/security-headers.conf
+# Los trozos de la versión que estaba publicada: una pestaña abierta antes del
+# despliegue los sigue pidiendo por su nombre, y sin ellos se rompe a medias. Se
+# cambia la suma por la de la imagen publicada justo antes de subir.
+COPY --from=ghcr.io/g-studio-labs/c-c/web@sha256:f8f26be7a6483bcd0d49e964267489a54042456e2b51e84bcf3e67c9aa33faad /usr/share/nginx/html/app/assets /usr/share/nginx/html/app/assets
 # Bajo /app/ porque así llegan las rutas: el Gateway no reescribe el prefijo.
 COPY --from=build /src/app/dist-web /usr/share/nginx/html/app
 EXPOSE 8080
