@@ -1376,7 +1376,7 @@ impl Notes {
 }
 
 #[derive(Debug, Deserialize)]
-struct SaveResult {
+pub(crate) struct SaveResult {
     note: Note,
     #[serde(default)]
     conflict: Option<ConflictInfo>,

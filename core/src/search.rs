@@ -47,16 +47,22 @@ pub struct SearchHit {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct SearchResults {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub tasks: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub docs: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub notes: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub people: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub messages: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub dms: Vec<SearchHit>,
 }
 

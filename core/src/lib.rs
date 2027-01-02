@@ -69,6 +69,9 @@ pub mod alerts;
 pub mod notice;
 pub mod notice_prefs;
 pub mod notice_sound;
+#[cfg(test)]
+mod empty_answers;
+mod omitted;
 pub mod open_list;
 pub mod org_admin;
 pub mod org_asks;

@@ -57,6 +57,7 @@ pub struct OpenTask {
     /// Con qué se filtra, como en la tarjeta del tablero. La clase y el área
     /// vienen vacías en lo que nadie clasifica como reporte.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub tags: Vec<crate::task::TaskTag>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub category: String,

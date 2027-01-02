@@ -2,6 +2,9 @@
 //! mentira. Cada prueba dice la rotura que atrapa, comprobada rompiendo el
 //! código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -140,7 +143,7 @@ fn my_work_row(id: &str) -> serde_json::Value {
 async fn mount_my_work(server: &MockServer, rows: Vec<serde_json::Value>) {
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": rows })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&rows)))
         .mount(server)
         .await;
 }
@@ -205,7 +208,7 @@ async fn a_stream_that_comes_back_refreshes_the_open_document() {
     let rig = rig().await;
     mount_my_work(&rig.server, vec![]).await;
     let get = |route: &str, data: serde_json::Value| {
-        Mock::given(method("GET")).and(path(route.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data })))
+        Mock::given(method("GET")).and(path(route.to_string())).respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&data)))
     };
     let space = json!({ "id": "a", "orgId": "o1", "name": "Espacio", "color": "#888", "people": [], "folders": [], "lists": [] });
     get("/api/v1/task-spaces/", json!([space])).mount(&rig.server).await;

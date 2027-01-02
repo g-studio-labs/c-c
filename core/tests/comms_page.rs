@@ -1,6 +1,9 @@
 //! Communication for the React page, against a made-up server. Each test says
 //! the breakages it catches, checked by breaking the code (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -72,10 +75,10 @@ impl Answers {
         let whole = format!("{bare}?{}", request.url.query().unwrap_or_default());
         let answers = self.0.lock().unwrap();
         let Some((status, data, gate)) = answers.get(&whole).or_else(|| answers.get(&bare)) else {
-            return ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": null }));
+            return ResponseTemplate::new(200).set_body_json(envelope::envelope(&Value::Null));
         };
         let answer = match status {
-            200 => ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data })),
+            200 => ResponseTemplate::new(200).set_body_json(envelope::envelope(&data)),
             status => ResponseTemplate::new(*status).set_body_json(json!({ "success": false, "message": "no", "error": data })),
         };
         match gate {

@@ -4,14 +4,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// Go escribe `null` donde una lista está sin crear. Aquí es una lista vacía.
-fn or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
-}
+use crate::omitted::or_empty;
 
 /// Un JSON cualquiera, guardado como su texto; `null` es nada.
 fn raw_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
@@ -104,6 +97,7 @@ pub struct Task {
     pub goal_id: Option<String>,
     /// Las rutas o módulos que la pieza declara tocar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub touches: Vec<String>,
     /// Quién fusionará su PR.
     #[serde(default, skip_serializing_if = "Option::is_none")]

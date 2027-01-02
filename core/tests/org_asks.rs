@@ -1,6 +1,9 @@
 //! What the web and the Tauri app ask of the organizations and the account,
 //! against a fake server. Each test says the breakage it catches.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -49,7 +52,7 @@ struct Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn refused(status: u16, code: &str) -> ResponseTemplate {

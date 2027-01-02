@@ -167,6 +167,7 @@ pub struct PersonalToken {
     pub id: String,
     pub name: String,
     pub preview: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub scopes: Vec<String>,
     pub created_at: String,
     pub last_used_at: Option<String>,

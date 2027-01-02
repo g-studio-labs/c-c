@@ -4,6 +4,9 @@
 //! Cada prueba dice qué rotura atrapa, y se ha comprobado rompiendo el código
 //! a propósito.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -666,7 +669,7 @@ async fn revoking_a_personal_token_deletes_it_by_id() {
     Mock::given(method("DELETE"))
         .and(path("/api/v1/auth/tokens/t1"))
         .and(header("Authorization", "Bearer access"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": null })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&null)))
         .expect(1)
         .mount(&server)
         .await;

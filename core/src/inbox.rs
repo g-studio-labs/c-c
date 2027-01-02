@@ -90,8 +90,10 @@ pub struct GroupTally {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct InboxFeed {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub items: Vec<InboxItem>,
     pub unread: i64,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub groups: Vec<GroupTally>,
 }
 

@@ -3,6 +3,9 @@
 //! Each test names the breakage it catches, checked by breaking the code on
 //! purpose (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -50,7 +53,7 @@ fn brief(id: &str, day: &str) -> Value {
 }
 
 fn answer(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 async fn signed_in_as_ana() -> (MockServer, Core) {

@@ -110,9 +110,11 @@ pub struct RequestBody {
     pub destination: String,
     pub destination_url: String,
     pub url: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub steps: Vec<String>,
     pub expected: String,
     pub question: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub options: Vec<RequestOption>,
     pub command: String,
     /// `where` en el cable: `camelCase` se come el guion bajo.
@@ -122,6 +124,7 @@ pub struct RequestBody {
     pub from: String,
     /// Ficheros de texto con su contenido, en cualquier tipo
     /// (command-and-control-567). Un pedido viejo no los trae.
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub files: Vec<RequestFile>,
 }
 
@@ -216,6 +219,7 @@ pub struct RequestContext {
     pub if_yes: String,
     pub if_no: String,
     pub why_not_agent: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub links: Vec<String>,
 }
 
@@ -300,6 +304,7 @@ pub struct AuthorityRule {
     pub fallback_after_minutes: i64,
     pub source: String,
     pub why: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub owner_user_ids: Vec<String>,
 }
 
@@ -363,6 +368,7 @@ pub struct ActionRecord {
     pub backup: String,
     pub revert: String,
     pub verified: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub links: Vec<String>,
     pub by: RequestPerson,
     pub created_at: String,
@@ -802,7 +808,8 @@ struct OpenAsk {
 }
 
 /// Una página como la contesta el servidor cuando se le pide con cursor. Un
-/// servidor de antes contesta la lista entera, sin cursor: es la última.
+/// servidor de antes contesta la lista entera, sin cursor: es la última, y
+/// vacía no la escribe.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PageWire {
@@ -1114,7 +1121,7 @@ impl Requests {
     }
 
     async fn fetch(&self, path: &str) -> Result<(Vec<AgentRequest>, String), ApiError> {
-        self.core.get::<PageWire>(path).await.map(PageWire::split)
+        Ok(self.core.get_optional::<PageWire>(path).await?.map(PageWire::split).unwrap_or_default())
     }
 
     /// Trae la primera página de los abiertos del filtro de ahora y, si

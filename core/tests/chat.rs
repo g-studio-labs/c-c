@@ -2,6 +2,9 @@
 //! directo— contra un servidor de mentira. Cada prueba dice la rotura que
 //! atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -79,7 +82,7 @@ struct Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {
@@ -1175,7 +1178,7 @@ async fn mount_writes(server: &MockServer, route: &str, talk: &History, held: Op
             written["authorName"] = json!("Ana Ruiz");
             talk.push(written.clone());
             let raw = json!({ "id": written["id"], "body": written["body"], "authorUserId": "u1", "createdAt": written["createdAt"], "updatedAt": written["updatedAt"], "replyToId": sent.get("replyToId") });
-            let answer = ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": raw }));
+            let answer = ResponseTemplate::new(201).set_body_json(envelope::envelope(&raw));
             match &held {
                 Some(gate) => gate.hold(answer),
                 None => answer,
@@ -1413,8 +1416,8 @@ async fn a_file_goes_by_its_conversation_route_and_its_token_cites_it() {
     let rig = rig().await;
     let shot: Value = serde_json::from_str(include_str!("fixtures/chat_attachment.json")).unwrap();
     let notes: Value = serde_json::from_str(include_str!("fixtures/dm_attachment.json")).unwrap();
-    post("/api/v1/task-spaces/a/chat/attachments").respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": shot }))).mount(&rig.server).await;
-    post("/api/v1/dm/c1/attachments").respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": notes }))).mount(&rig.server).await;
+    post("/api/v1/task-spaces/a/chat/attachments").respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&shot))).mount(&rig.server).await;
+    post("/api/v1/dm/c1/attachments").respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&notes))).mount(&rig.server).await;
     rig.core.open_workspace().await;
 
     let png = include_bytes!("fixtures/gray_600x200.png").to_vec();

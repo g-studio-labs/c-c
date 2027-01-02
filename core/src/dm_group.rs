@@ -50,6 +50,7 @@ pub struct GroupPerson {
 pub struct GroupEvent {
     pub action: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub people: Vec<GroupPerson>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub name: String,
@@ -82,6 +83,7 @@ pub struct GroupInfo {
     pub kind: String,
     pub name: String,
     pub created_at: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub members: Vec<GroupMember>,
 }
 

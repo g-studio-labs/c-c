@@ -3,6 +3,9 @@
 //! a note saved over another one leaves a copy, a document refuses. Each test
 //! says the breakage it catches, checked by breaking the code (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::{BTreeMap, HashMap};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,7 +99,7 @@ struct World {
 type Reply = (u16, Value);
 
 fn ok(data: Value) -> Reply {
-    (200, json!({ "success": true, "data": data }))
+    (200, envelope::envelope(&data))
 }
 
 fn refused(status: u16, code: &str) -> Reply {

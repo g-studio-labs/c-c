@@ -1,6 +1,9 @@
 //! Organizaciones y árbol, contra un servidor de mentira. Cada prueba dice la
 //! rotura que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -102,7 +105,7 @@ async fn rig() -> Rig {
 async fn mount_orgs(server: &MockServer, orgs: Vec<serde_json::Value>) {
     Mock::given(method("GET"))
         .and(path("/api/v1/organizations/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": orgs })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&orgs)))
         .mount(server)
         .await;
 }
@@ -212,6 +215,31 @@ async fn a_failed_load_keeps_what_was_there() {
     assert!(rig.recorder.orgs.lock().unwrap().len() >= 4, "cada cambio se anuncia");
 }
 
+/// An organization nobody has made a space in yet, whose last document was just
+/// emptied: the server leaves the `data` of the tree and of the marks out.
+///
+/// Breakage it catches: «Request failed» on the first screen of a new one; or
+/// the mark of a document that is not there any more.
+#[tokio::test]
+async fn an_organization_with_no_spaces_is_empty_and_not_a_failure() {
+    let rig = rig().await;
+    let answer = |data| ResponseTemplate::new(200).set_body_json(envelope::envelope(&data));
+    let get = |route| Mock::given(method("GET")).and(path(route));
+    let mark = serde_json::json!({ "space:s1": { "tabs": 1, "decisions": 0 } });
+    get("/api/v1/docs/").respond_with(answer(mark)).up_to_n_times(1).mount(&rig.server).await;
+    for route in ["/api/v1/task-spaces/", "/api/v1/docs/"] {
+        get(route).respond_with(answer(serde_json::json!([]))).mount(&rig.server).await;
+    }
+    rig.core.tree().load("o1").await;
+    let state = rig.core.tree().state();
+    assert_eq!((state.org_id.as_deref(), state.error, state.spaces.len(), state.loading), (Some("o1"), None, 0, false));
+
+    rig.core.tree().load_doc_marks("o1").await;
+    assert_eq!(rig.core.tree().state().doc_marks.len(), 1);
+    rig.core.tree().load_doc_marks("o1").await;
+    assert!(rig.core.tree().state().doc_marks.is_empty());
+}
+
 /// El árbol se pide para una organización, y la sala general no sale.
 ///
 /// Rotura que atrapa: pedirlo sin `orgId`; pintar la sala general, que es un
@@ -288,7 +316,7 @@ async fn mount_tree(server: &MockServer, org: &str, spaces: Vec<serde_json::Valu
     Mock::given(method("GET"))
         .and(path("/api/v1/task-spaces/"))
         .and(query_param("orgId", org))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": spaces })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&spaces)))
         .mount(server)
         .await;
 }
@@ -297,7 +325,7 @@ async fn mount_doc_marks(server: &MockServer, org: &str, marks: serde_json::Valu
     Mock::given(method("GET"))
         .and(path("/api/v1/docs/"))
         .and(query_param("orgId", org))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": marks })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&marks)))
         .mount(server)
         .await;
 }
@@ -344,7 +372,7 @@ async fn doc_marks_belong_to_the_organization_on_screen() {
     Mock::given(method("GET"))
         .and(path("/api/v1/docs/"))
         .and(query_param("orgId", "o1"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": marks })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&marks)))
         .up_to_n_times(1)
         .mount(&rig.server)
         .await;
@@ -634,7 +662,7 @@ async fn mount_tasks(server: &MockServer, org: &str, expect: u64) {
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
         .and(query_param("orgId", org))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": [] })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(serde_json::json!([]))))
         .expect(expect)
         .mount(server)
         .await;
@@ -705,7 +733,7 @@ fn doc(tabs: &[(&str, &str)], decisions: serde_json::Value) -> serde_json::Value
 async fn mount_doc(server: &MockServer, kind: &str, id: &str, doc: serde_json::Value) {
     Mock::given(method("GET"))
         .and(path(format!("/api/v1/docs/{kind}/{id}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": doc })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&doc)))
         .mount(server)
         .await;
 }
@@ -1128,7 +1156,7 @@ fn page_tree() -> serde_json::Value {
 async fn mount_pages(server: &MockServer, kind: &str, id: &str, pages: serde_json::Value) {
     Mock::given(method("GET"))
         .and(path(format!("/api/v1/docs/{kind}/{id}/pages")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": pages })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&pages)))
         .mount(server)
         .await;
 }
@@ -1145,7 +1173,7 @@ async fn mount_page(server: &MockServer, kind: &str, owner: &str, view: serde_js
     let id = view["page"]["id"].as_str().unwrap().to_string();
     Mock::given(method("GET"))
         .and(path(format!("/api/v1/docs/{kind}/{owner}/pages/{id}")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": view })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&view)))
         .mount(server)
         .await;
 }
@@ -1480,7 +1508,7 @@ async fn a_late_page_tree_for_another_node_is_dropped() {
     let late = Gate::default();
     Mock::given(method("GET"))
         .and(path("/api/v1/docs/space/a/pages"))
-        .respond_with(late.hold(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": page_tree() }))))
+        .respond_with(late.hold(ResponseTemplate::new(200).set_body_json(envelope::envelope(&page_tree()))))
         .mount(&rig.server)
         .await;
     mount_pages(&rig.server, "space", "b", serde_json::json!([page_item("p-b", None, "De b")])).await;

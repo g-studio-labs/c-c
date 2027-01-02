@@ -1,5 +1,8 @@
 //! Channels and conversations as a phone uses them, against a fake server.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -52,7 +55,7 @@ impl CoreListener for Phone {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 /// Ana, in an organization with one channel that has one unread message, and

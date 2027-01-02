@@ -38,11 +38,14 @@ pub struct PointConsensus {
     /// `answered` (dato).
     pub state: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub votes: Vec<ConsensusVote>,
     /// El recuento por opción de un `elegir`; `reject` es «ninguna».
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub counts: HashMap<String, u32>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub amended: Vec<ConsensusAmend>,
 }
 
@@ -140,6 +143,7 @@ pub struct MemberPointMessage {
     pub attachment: Option<PointAttachment>,
     /// Todos, en orden: el índice es el `{n}` de su ruta.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub attachments: Vec<PointAttachment>,
     /// Quien escribió veía otra versión de la página.
     #[serde(default)]
@@ -181,6 +185,7 @@ pub struct MemberPoint {
     pub id: String,
     pub kind: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub options: Vec<String>,
     pub text: String,
     /// El destino oculto: dónde se aplica. Sólo lo ve un miembro.
@@ -205,6 +210,7 @@ pub struct MemberPoint {
     pub pending: bool,
     pub consensus: PointConsensus,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub messages: Vec<MemberPointMessage>,
 }
 
@@ -228,9 +234,11 @@ impl MemberPoint {
 #[serde(rename_all = "camelCase")]
 pub struct MemberPoints {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub points: Vec<MemberPoint>,
     /// Los comentarios a la página entera, fuera de cualquier punto.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub general: Vec<MemberPointMessage>,
     /// El último `seq` del documento: se pasa como `since` la próxima vez.
     #[serde(default)]

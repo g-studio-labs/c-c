@@ -2,6 +2,9 @@
 //! made-up server. Each test says the breakage it catches, checked by breaking
 //! the code.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::sync::{Arc, Mutex};
 
 use cac_core::{CallAsk, CallListsState, Config, Core, Listener, ServerEvent, Session, Storage};
@@ -55,7 +58,7 @@ impl Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn refused(status: u16, code: &str) -> ResponseTemplate {

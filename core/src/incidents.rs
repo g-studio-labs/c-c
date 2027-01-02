@@ -32,8 +32,10 @@ pub struct IncidentSummary {
     /// `open` o `fixed`.
     pub status: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub servers: Vec<IncidentServerRef>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub areas: Vec<String>,
     pub recorded_at: String,
     #[serde(default)]
@@ -119,8 +121,9 @@ pub fn open_first(mut incidents: Vec<IncidentSummary>) -> Vec<IncidentSummary> {
 }
 
 #[derive(Debug, Default, Deserialize)]
-struct Page {
+pub(crate) struct Page {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     incidents: Vec<IncidentSummary>,
 }
 

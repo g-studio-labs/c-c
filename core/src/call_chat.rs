@@ -30,6 +30,7 @@ pub struct CallMessage {
     pub author_name: String,
     pub body: String,
     pub created_at: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
 }
 

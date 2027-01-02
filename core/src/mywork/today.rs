@@ -40,27 +40,22 @@ pub struct BriefLine {
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct BriefSections {
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub due: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub stale_handoff: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub awaiting_me: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub blocked: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub basecamp_mine: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub basecamp_team: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty", rename = "ciRed")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty", rename = "ciRed")]
     pub ci_red: Vec<BriefLine>,
-    #[serde(default, deserialize_with = "null_is_empty")]
+    #[serde(default, deserialize_with = "crate::omitted::or_empty")]
     pub reviews: Vec<BriefLine>,
-}
-
-// Go writes an empty slice as `null`.
-fn null_is_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<BriefLine>, D::Error> {
-    Ok(Option::<Vec<BriefLine>>::deserialize(d)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]

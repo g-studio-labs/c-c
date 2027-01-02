@@ -53,6 +53,7 @@ pub struct BasecampStatus {
     #[serde(default)]
     pub refresh_failed_at: Option<String>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub projects: Vec<BasecampLinked>,
     /// Cuántas personas de Basecamp siguen sin usuario de cac.
     #[serde(default)]

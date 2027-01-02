@@ -1,6 +1,9 @@
 //! Las colecciones de peticiones contra un servidor de mentira: lo que se
 //! manda y cómo se lee lo que contesta.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -41,7 +44,7 @@ async fn rig() -> (MockServer, Core) {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 /// Listar y crear van a `/api/v1/collections/`; una colección sin permiso

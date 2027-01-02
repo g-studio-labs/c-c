@@ -1,6 +1,9 @@
 //! El muro de feedback contra un servidor de mentira. Cada prueba dice la
 //! rotura que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -35,7 +38,7 @@ struct Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {

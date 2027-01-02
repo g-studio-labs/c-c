@@ -2,6 +2,9 @@
 //! de mentira: qué se pide y qué se manda, tal como dice el contrato de
 //! command-and-control-496. Cada prueba dice la rotura que atrapa.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -33,7 +36,7 @@ impl cac_core::Listener for Quiet {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 async fn rig() -> (MockServer, Core) {
@@ -60,7 +63,7 @@ async fn a_page_share_is_created_listed_and_revoked() {
     Mock::given(method("POST"))
         .and(path("/api/v1/docs/list/l1/pages/p1/shares"))
         .and(body_json(json!({ "ttlHours": 720 })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": share.clone() })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&share.clone())))
         .expect(1)
         .mount(&server)
         .await;
@@ -127,7 +130,7 @@ async fn a_responding_share_sends_its_options_and_checks_its_caps_first() {
     Mock::given(method("POST"))
         .and(path("/api/v1/docs/list/l1/pages/p1/shares"))
         .and(body_json(json!({ "ttlHours": 168, "mode": "respond", "roster": ["Ana"], "audience": "Equipo", "sees": "page", "taskId": "t1" })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": share })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&share)))
         .expect(1)
         .mount(&server)
         .await;
@@ -209,9 +212,9 @@ async fn a_member_reply_goes_to_the_point_or_to_the_whole_page_with_or_without_a
     let (server, core) = rig().await;
     let message = json!({ "id": "m1", "seq": 3, "kind": "message", "author": { "name": "Ana Ruiz", "external": false, "verified": true, "viaAgent": false }, "body": "ok", "baseHashStale": false, "stale": false, "createdAt": "2026-11-29T10:00:00Z" });
     Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/1.1/messages")).and(body_json(json!({ "body": "ok" })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message.clone() }))).expect(1).mount(&server).await;
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&message.clone()))).expect(1).mount(&server).await;
     Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/_/messages")).and(wiremock::matchers::header_regex("content-type", "^multipart/form-data; boundary="))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message }))).expect(1).mount(&server).await;
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&message))).expect(1).mount(&server).await;
     let shares = core.doc_shares();
     let sent = shares.reply_point(NodeKind::List, "l1", "p1", "1.1", "ok", None).await.unwrap();
     assert!(!sent.author.external && sent.author.verified);
@@ -247,7 +250,7 @@ async fn a_body_that_contains_the_boundary_does_not_cut_the_form() {
     let (server, core) = rig().await;
     let message = json!({ "id": "m1", "seq": 3, "kind": "message", "author": { "name": "Ana Ruiz", "external": false, "verified": true, "viaAgent": false }, "body": "x", "baseHashStale": false, "stale": false, "createdAt": "2026-11-29T10:00:00Z" });
     Mock::given(method("POST")).and(path("/api/v1/docs/list/l1/pages/p1/points/1.1/messages"))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": message }))).expect(1).mount(&server).await;
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&message))).expect(1).mount(&server).await;
     let body = "cito un formulario:\r\n------cac-file-00000000\r\nContent-Disposition: form-data; name=\"x\"";
     core.doc_shares().reply_point(NodeKind::List, "l1", "p1", "1.1", body, Some(("a.png", vec![1, 2, 3]))).await.unwrap();
     let request = server.received_requests().await.unwrap().remove(0);

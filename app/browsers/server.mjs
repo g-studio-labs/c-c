@@ -107,7 +107,8 @@ export function startServer(dist, port = 0) {
 
   async function api(req, res, url) {
     const answer = (status, body) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
-    const ok = (data) => answer(200, { success: true, data });
+    // As Go does (`omitempty`): a list with nothing in it is not written.
+    const ok = (data) => answer(200, { success: true, data: Array.isArray(data) && !data.length ? undefined : data });
     const refuse = (status, error) => answer(status, { success: false, error, message: error });
     let body = "";
     for await (const chunk of req) body += chunk;

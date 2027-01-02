@@ -1,5 +1,8 @@
 //! El teléfono y el servidor de mentira que comparten las pruebas.
 
+#[path = "../../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::sync::Arc;
 
 use cac_mobile::{CacCore, Changed, CoreListener, HostError, MobileConfig, SecureStorage};
@@ -47,7 +50,7 @@ impl CoreListener for Phone {
 }
 
 pub fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 pub const WHEN: &str = "2026-12-18T16:30:00Z";

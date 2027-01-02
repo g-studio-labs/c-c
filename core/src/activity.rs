@@ -177,6 +177,7 @@ pub struct ActivityEntry {
     pub kind: String,
     pub at: String,
     pub run: Option<WorkflowRun>,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub deployments: Vec<ActivityDeployment>,
     pub deployment: Option<ActivityDeployment>,
 }
@@ -287,8 +288,9 @@ impl ActivityState {
 }
 
 #[derive(Deserialize)]
-struct ActivityPage {
+pub(crate) struct ActivityPage {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     items: Vec<ActivityEntry>,
     #[serde(default, rename = "hasMore")]
     has_more: bool,

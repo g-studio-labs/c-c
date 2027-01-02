@@ -111,6 +111,7 @@ impl Node {
 pub struct CollectionDetail {
     pub collection: CollectionMeta,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub nodes: Vec<Node>,
 }
 

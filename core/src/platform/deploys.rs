@@ -261,7 +261,7 @@ impl DeploysState {
 /// Un despliegue pedido de uno en uno: trae su log entero.
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct DeploymentWithLog {
+pub(crate) struct DeploymentWithLog {
     log: String,
 }
 

@@ -34,6 +34,7 @@ pub struct ReactionSummary {
     pub mine: bool,
     /// Quiénes, en el orden en que reaccionaron.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub names: Vec<String>,
 }
 
@@ -91,6 +92,7 @@ pub struct ChatMessage {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,
@@ -128,6 +130,7 @@ pub struct DmMessage {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,

@@ -69,6 +69,7 @@ pub struct Session {
     /// Lo que puede hacer, cuando quien entra es un token personal. Una
     /// persona con su contraseña no los trae.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub scopes: Vec<String>,
     /// En qué idioma lee cac; vacío es «pregúntale a la máquina».
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -157,8 +158,10 @@ fn error_code(body: &str) -> String {
 pub(crate) fn unwrap_data<T: for<'de> Deserialize<'de>>(reply: &Reply) -> Result<T, ApiError> {
     let envelope = serde_json::from_str::<Envelope<T>>(&reply.body).ok();
     if reply.status < 400 {
-        if let Some(Envelope { success: true, data: Some(data), .. }) = envelope {
-            return Ok(data);
+        if let Some(Envelope { success: true, data, .. }) = envelope {
+            if let Some(data) = data.or_else(crate::omitted::omitted) {
+                return Ok(data);
+            }
         }
     }
     Err(server_error(reply))

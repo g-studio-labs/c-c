@@ -42,8 +42,10 @@ pub struct FolderTree {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub folders: Vec<FolderTree>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub lists: Vec<ListSummary>,
 }
 
@@ -81,10 +83,13 @@ pub struct SpaceTree {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub folders: Vec<FolderTree>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub lists: Vec<ListSummary>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub people: Vec<SpacePerson>,
 }
 

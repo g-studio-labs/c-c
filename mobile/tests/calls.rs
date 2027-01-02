@@ -1,5 +1,8 @@
 //! A call through the facade, with a pretend engine and a fake server.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -101,7 +104,7 @@ fn in_a_phone(engine: Arc<Engine>) -> (tokio::runtime::Runtime, MockServer, Phon
     runtime.block_on(
         Mock::given(method("POST"))
             .and(path("/api/v1/task-spaces/s1/voice/token"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": pass })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&pass)))
             .mount(&server),
     );
     let phone = Phone::default();
@@ -184,7 +187,7 @@ fn a_room_that_cannot_be_reached_says_why() {
 fn a_colleague_is_rung_into_the_room_and_can_be_left_alone() {
     let engine = Arc::new(Engine::default());
     let (runtime, server, _phone, core) = in_a_phone(engine);
-    let ok = |data: serde_json::Value| ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }));
+    let ok = |data: serde_json::Value| ResponseTemplate::new(200).set_body_json(envelope::envelope(&data));
     let people = json!([{ "id": "u1", "username": "ana" }, { "id": "u2", "username": "bob", "name": "Bob Lane" }, { "id": "u3", "username": "cleo" }]);
     let org = json!({ "id": "o1", "name": "Acme", "slug": "acme", "role": "admin", "createdAt": "2026-06-09T12:00:00Z" });
     for (verb, route, data) in [

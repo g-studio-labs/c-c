@@ -6,6 +6,9 @@
 //! until it is killed. Any person may sign in with whatever tokens: it never
 //! checks them.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::net::TcpListener;
 use std::time::Duration;
 
@@ -25,7 +28,7 @@ const MISSING_ID: &str = "33333333-4444-4555-8666-777777777777";
 const GOAL_ID: &str = "3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35";
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {

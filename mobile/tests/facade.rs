@@ -1,6 +1,9 @@
 //! The facade as a phone uses it: from plain threads, with no tokio runtime
 //! of the caller's (`pollster` only polls), against a fake server.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::io::{Read, Write};
@@ -130,7 +133,7 @@ impl Backend {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn workspace(backend: &Backend) {
@@ -284,7 +287,7 @@ fn server_that_holds(held: &'static str, answer: fn(&str) -> (u16, Value)) -> (S
 }
 
 fn data(data: Value) -> (u16, Value) {
-    (200, json!({ "success": true, "data": data }))
+    (200, envelope::envelope(&data))
 }
 
 /// The access token has expired, and the renewed one is good.

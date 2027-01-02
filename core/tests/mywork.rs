@@ -3,6 +3,9 @@
 //! Vienen de `app/src/store/mywork.store.ts`; cada prueba dice la rotura que
 //! atrapa, y se ha comprobado rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -67,7 +70,7 @@ async fn rig(tasks: Vec<serde_json::Value>) -> Rig {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": tasks })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&tasks)))
         .mount(&server)
         .await;
     let storage = Arc::new(MemoryStorage::default());
@@ -514,7 +517,7 @@ async fn what_the_list_paints_respects_scope_and_filter() {
     ]);
     Mock::given(method("GET"))
         .and(path("/api/v1/task-spaces/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": spaces })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&spaces)))
         .mount(&rig.server)
         .await;
     rig.core.tree().load("o1").await;
@@ -661,7 +664,7 @@ async fn a_folder_scope_follows_the_tree_when_it_reloads() {
     let tree_once = |body: serde_json::Value| {
         Mock::given(method("GET"))
             .and(path("/api/v1/task-spaces/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": body })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&body)))
             .up_to_n_times(1)
     };
     // En orden: como está, con la lista movida dentro, con otro nombre, y
@@ -717,7 +720,7 @@ async fn a_scope_whose_node_is_gone_is_dropped() {
     let tree_once = |body: serde_json::Value| {
         Mock::given(method("GET"))
             .and(path("/api/v1/task-spaces/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": body })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&body)))
             .up_to_n_times(1)
     };
     let renamed = |space: &str, loose: &str, deep: &str| {

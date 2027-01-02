@@ -51,6 +51,7 @@ pub struct Meeting {
     pub paused: bool,
     /// A quién **no** le llega. Todos los demás están convocados.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub excluded_user_ids: Vec<String>,
 }
 

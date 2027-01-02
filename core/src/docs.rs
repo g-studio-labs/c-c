@@ -229,13 +229,15 @@ impl DocDecision {
 /// El sobre con que el servidor contesta `GET /api/v1/docs/{kind}/{id}`. Un
 /// nodo sin documento contesta igual, con las listas vacías.
 #[derive(Debug, Default, Deserialize)]
-struct DocAnswer {
+pub(crate) struct DocAnswer {
     /// El documento en sí; `null` si en el nodo no hay nada escrito.
     #[serde(default)]
     doc: Option<DocInfo>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     tabs: Vec<DocTab>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     decisions: Vec<DocDecision>,
 }
 

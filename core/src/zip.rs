@@ -62,6 +62,7 @@ pub struct ZipArchiveListing {
     #[serde(default)]
     pub entry_count: u32,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub entries: Vec<ZipEntryInfo>,
 }
 

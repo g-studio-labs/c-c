@@ -44,6 +44,7 @@ pub struct GitHubUnbound {
     #[serde(default)]
     pub account_login: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub repos: Vec<String>,
 }
 
@@ -86,10 +87,13 @@ pub struct GitHubStatus {
     #[serde(default)]
     pub configured: bool,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub installations: Vec<GitHubInstallation>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub repos: Vec<GitHubRepo>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub unbound: Vec<GitHubUnbound>,
 }
 

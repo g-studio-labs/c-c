@@ -5,6 +5,9 @@
 //! tabs renew one at a time, and each looks at what is stored before asking.
 //! Here the storage and its lock are made up; the browser's are in `wasm/`.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -446,7 +449,7 @@ async fn a_refused_token_is_only_renewed_for_whose_it_was() {
 }
 
 fn fine(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 /// Everything Ana has on the server, each answer kept back by `gate`. Bob's

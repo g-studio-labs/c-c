@@ -1,5 +1,8 @@
 //! Lo escrito sin mandar (`drafts.rs`): es de quien lo escribió.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::time::Duration;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -120,7 +123,7 @@ fn client_task(id: &str) -> Value {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 /// Lo que se ve del borrador de `t1` en cada aviso: lo que leería una pantalla.

@@ -11,21 +11,14 @@
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::doc_edit::{DocEditWhat, DocLeave};
 use crate::docs::{kind_segment, DocSection, Docs, DocsState, DOC_TABS};
 use crate::error::ApiError;
 use crate::texts::{text, Locale};
 
-/// Go escribe `null` donde una lista está sin crear. Aquí es una lista vacía.
-pub(crate) fn or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
-}
+pub(crate) use crate::omitted::or_empty;
 
 fn is_zero(count: &u32) -> bool {
     *count == 0

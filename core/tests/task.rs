@@ -1,6 +1,9 @@
 //! El detalle de una tarea y sus cambios, contra un servidor de mentira. Cada
 //! prueba dice la rotura que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -93,7 +96,7 @@ fn columns() -> Value {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 async fn mount_task(server: &MockServer, id: &str, body: Value) {
@@ -376,7 +379,7 @@ async fn a_comment_says_who_reads_it_only_when_someone_chose() {
     answered["comments"] = json!([{ "id": "c1", "body": "hola", "createdAt": "2026-11-15T10:00:00Z" }]);
     Mock::given(method("POST"))
         .and(path("/api/v1/tasks/t1/comments"))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": answered })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&answered)))
         .mount(&rig.server)
         .await;
     rig.core.tasks().open("t1").await;

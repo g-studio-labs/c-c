@@ -1,6 +1,9 @@
 //! «Por atender» contra un servidor de mentira. Cada prueba dice la rotura
 //! que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -48,7 +51,7 @@ struct Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn request(code: &str, task: &str, of: (&str, &str), mine: bool) -> Value {
@@ -655,4 +658,38 @@ async fn a_link_shows_its_request_under_any_filter_until_the_filter_changes() {
 
     rig.core.requests().set_filter(cac_core::RequestFilter::default()).await;
     assert!(!rig.core.requests().state().closed.iter().any(|r| r.code == "req-old"), "cambiar de filtro lo suelta");
+}
+
+/// The page asks for its lists without a cursor, and one with nothing in it
+/// comes with no `data`.
+///
+/// Breakage it catches: telling whoever is up to date that their requests could
+/// not be loaded, or saying it over the open ones because none is resolved; or
+/// a request that arrives while the list is empty and only raises the count.
+#[tokio::test]
+async fn a_page_with_nothing_waiting_is_empty_and_not_a_failure() {
+    let server = MockServer::start().await;
+    let waiting = request("req-a1", "t1", ("u1", "Ana Ruiz"), true);
+    Mock::given(method("GET")).and(path("/api/v1/requests")).respond_with(ok(json!([]))).with_priority(9).mount(&server).await;
+    mount_orgs(&server).await;
+    let core = Core::new(Config::for_page(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(Recorder::default())).unwrap();
+    let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
+    core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
+    core.orgs().load().await;
+    core.requests().show(None);
+    core.requests().load().await;
+    let state = core.requests().state();
+    assert!(state.loaded && !state.failed && state.open.is_empty(), "{state:?}");
+
+    for scope in ["mine", "team"] {
+        list(scope, "open").respond_with(ok(json!([waiting]))).mount(&server).await;
+    }
+    core.stream().deliver(ServerEvent { event: "request:created".into(), data: json!({ "code": "req-a1", "status": "open" }).to_string() });
+    until("the one that just arrived", || core.requests().state().open.iter().any(|request| request.code == "req-a1")).await;
+
+    core.requests().set_resolved_open(true).await;
+    core.requests().load().await;
+    let state = core.requests().state();
+    assert!(!state.failed && !state.closed_paging.failed && state.closed_paging.loaded && state.closed.is_empty(), "{state:?}");
+    assert_eq!(state.open.len(), 1);
 }

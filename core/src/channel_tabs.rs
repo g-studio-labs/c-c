@@ -238,6 +238,7 @@ pub struct CallInvite {
     #[serde(default)]
     pub link: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub occupants: Vec<CallOccupant>,
 }
 

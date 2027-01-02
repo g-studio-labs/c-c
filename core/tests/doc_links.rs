@@ -4,6 +4,9 @@
 //! Cada prueba dice la rotura que atrapa, comprobada rompiendo el código
 //! (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -31,7 +34,7 @@ impl Storage for MemoryStorage {
 const TASK: &str = "0d6bf322-2267-4259-9b81-337575aca792";
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn missing() -> ResponseTemplate {

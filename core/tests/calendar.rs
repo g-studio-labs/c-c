@@ -5,6 +5,9 @@
 //! `ItemCalendar.tsx`, con sus pruebas. Cada prueba dice la rotura que atrapa,
 //! y se ha comprobado rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -450,7 +453,7 @@ async fn rig(tasks: Vec<Value>) -> Rig {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": tasks })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&tasks)))
         .mount(&server)
         .await;
     let core = Core::new(Config::new(front(&server.uri())), Arc::new(MemoryStorage::default()), Arc::new(Quiet)).unwrap();
@@ -752,7 +755,7 @@ async fn the_open_task_learns_its_new_day() {
     });
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/a"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": detail })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&detail)))
         .mount(&rig.server)
         .await;
     mount_patch(&rig.server, "a", ok()).await;

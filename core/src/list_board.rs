@@ -30,8 +30,10 @@ pub struct ListHead {
 pub struct ListBoardData {
     pub list: ListHead,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub statuses: Vec<TaskStatus>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub tasks: Vec<TaskCard>,
 }
 

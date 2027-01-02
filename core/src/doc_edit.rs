@@ -362,8 +362,10 @@ struct DocAnswer {
     #[serde(default)]
     doc: Option<DocInfo>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     tabs: Vec<DocTab>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     decisions: Vec<DocDecision>,
 }
 

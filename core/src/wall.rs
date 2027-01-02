@@ -83,6 +83,7 @@ pub struct WallPost {
     pub body: String,
     pub created_at: String,
     pub comments: i64,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     /// Publicado después de la última vez que abriste el muro.
     pub unseen: bool,
@@ -99,6 +100,7 @@ pub struct WallPost {
     pub draft: bool,
     /// Es un borrador tuyo y lo puedes publicar.
     pub can_publish: bool,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub comment_list: Vec<WallComment>,
 }
 
@@ -114,13 +116,15 @@ pub struct WallComment {
     pub body: String,
     pub created_at: String,
     pub can_delete: bool,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     pub via: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct Page {
+pub(crate) struct Page {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     posts: Vec<WallPost>,
     next_cursor: Option<String>,
 }

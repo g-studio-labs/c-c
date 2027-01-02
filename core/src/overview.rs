@@ -63,7 +63,8 @@ pub struct OverviewReport {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct ReportPage {
+pub(crate) struct ReportPage {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     items: Vec<OverviewReport>,
 }
 
