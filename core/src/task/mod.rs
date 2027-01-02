@@ -11,6 +11,7 @@ mod edit;
 mod files;
 mod flow;
 mod git_panel;
+mod links;
 mod mention;
 mod new;
 mod pages;
@@ -22,6 +23,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
+pub use links::{sheet_links, LinkRelation, LinkTarget, SheetLink, SheetLinkGroup, SheetLinks};
 pub use git_panel::{git_panel, is_github_url, GitBranchRow, GitCommitRow, GitPanel, GitPrRow};
 pub use actions::{is_pull_url, move_question, move_targets, MoveGroup, MoveTarget, Question, MAX_HANDOFF, MAX_TASK_TITLE};
 pub use compose::{compose, continue_list, ComposeAction, ComposeEdit};
@@ -47,7 +49,7 @@ pub use reported::{decision_href, describe_agent, reported_rows, sheet_decisions
 pub use sheet::{reaches_no_one, client_reads, can_change_comment, is_agent_note, says_something, task_sheet, task_sheet_with_access, SheetActivity, SheetBlocker, SheetComment, SheetFile, SheetSubtask, SheetTag, StatusChoice, TaskSheet};
 pub use types::{
     AgentSignature, CommentAuthor, DecisionRef, DocPageHit, GitSummary, OutboundMessage, ReleaseRef, Task, TaskAttachment, TaskBlocker, TaskCard,
-    TaskComment, TaskDetail, TaskDocPage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
+    TaskComment, TaskDetail, TaskDocPage, TaskDocLink, CoverageSection, CoverageTask, DocCoverage, TaskGitLink, TaskGitLinks, TaskAgent, TaskStatus, TaskTag, UserSummary,
 };
 
 use crate::dates::due_day;

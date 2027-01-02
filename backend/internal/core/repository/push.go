@@ -23,15 +23,29 @@ func NewPushRepository(db *gorm.DB) *PushRepository { return &PushRepository{db:
 // compartido, salir da de baja la suscripción (`disablePush`), y si alguien no
 // salió, la web rehace la suscripción —endpoint nuevo— al recibir este error.
 func (r *PushRepository) Upsert(s *domain.PushSubscription) error {
-	var prev domain.PushSubscription
-	err := r.db.Where("endpoint = ?", s.Endpoint).Take(&prev).Error
-	if err == nil && prev.UserID != s.UserID {
-		return ErrPushNotYours
-	}
-	return r.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "endpoint"}},
-		DoUpdates: clause.AssignmentColumns([]string{"p256dh", "auth", "user_agent", "updated_at"}),
-	}).Create(s).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// The shared lock makes a close of this session wait, so it also removes
+		// the row written here.
+		if s.SessionID != "" {
+			var family domain.SessionFamily
+			if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("family_id = ?", s.SessionID).
+				Limit(1).Find(&family).Error; err != nil {
+				return err
+			}
+			if family.RevokedAt != nil {
+				return ErrRefreshRevoked
+			}
+		}
+		var prev domain.PushSubscription
+		err := tx.Where("endpoint = ?", s.Endpoint).Take(&prev).Error
+		if err == nil && prev.UserID != s.UserID {
+			return ErrPushNotYours
+		}
+		return tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "endpoint"}},
+			DoUpdates: clause.AssignmentColumns([]string{"p256dh", "auth", "user_agent", "session_id", "updated_at"}),
+		}).Create(s).Error
+	})
 }
 
 // ErrPushNotYours: ese endpoint ya es de otra persona con esas mismas llaves.

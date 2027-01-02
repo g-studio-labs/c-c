@@ -106,6 +106,8 @@ func (j *EventJournal) Head(userID string) (int64, string, error) { return j.rep
 //
 // Lo de una organización de la que ya no es miembro no se le enseña, pero su
 // número sí (EventEnvelope.Skipped): el cursor de quien escucha sigue seguido.
+// The same for a message of a private group they cannot read today, because
+// they left it or came back after it was written.
 // Y si lo que va desde `after` ya se borró, el primer sobre es un
 // domain.GapEnvelope que ocupa el último número perdido, por lo mismo.
 //
@@ -145,9 +147,21 @@ func (j *EventJournal) Read(userID string, after int64, limit int, orgs map[stri
 		page.Gap = true
 		page.Events = append(page.Events, domain.GapEnvelope(after+1, firstKept-1, j.now()))
 	}
-	for _, row := range rows {
-		env := row.Envelope()
-		if !env.Visible(orgs) {
+	envs := make([]domain.EventEnvelope, len(rows))
+	var inGroups []string
+	for i, row := range rows {
+		envs[i] = row.Envelope()
+		if id, ok := envs[i].GroupMessage(); ok {
+			inGroups = append(inGroups, id)
+		}
+	}
+	readable, err := j.repo.ReadableGroupMessages(userID, inGroups)
+	if err != nil {
+		return domain.EventPage{}, err
+	}
+	for _, env := range envs {
+		id, inGroup := env.GroupMessage()
+		if !env.Visible(orgs) || (inGroup && !readable[id]) {
 			env = env.Skipped()
 		}
 		page.Events = append(page.Events, env)

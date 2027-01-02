@@ -1,0 +1,4 @@
+# Lo que corre los playbooks, con versión fija: lo instala `make setup` y quien
+# aprovisiona desde un paquete de cac.
+ansible-core==2.20.10
+passlib==1.7.4

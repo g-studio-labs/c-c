@@ -12,8 +12,10 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::asked::Asked;
 use crate::chat::{compare_at, file_token, message_to_send, Chat};
 use crate::comms::Conversation;
+use crate::dm_group::not_in_group;
 use crate::error::ApiError;
 
 /// Lo que hay en la caja de una conversación.
@@ -60,6 +62,12 @@ impl DraftData {
         self.text.len() + self.edit.as_ref().map_or(0, |edit| edit.aside_text.len()) + self.attempt.as_ref().map_or(0, |attempt| attempt.body.len())
     }
 
+    fn back_from_edit(&mut self) {
+        let Some(edit) = self.edit.take() else { return };
+        self.text = edit.aside_text;
+        self.reply_to = edit.aside_reply;
+    }
+
     fn is_empty(&self) -> bool {
         self.text.is_empty() && self.reply_to.is_none() && self.edit.is_none()
     }
@@ -77,8 +85,23 @@ impl Chat {
         })
     }
 
+    /// Every conversation with something written.
+    pub(crate) fn drafted(&self) -> Vec<Conversation> {
+        self.data().drafts.keys().cloned().collect()
+    }
+
+    /// A group one is no longer in: nothing is written there.
+    fn is_closed(&self, conversation: &Conversation) -> bool {
+        matches!(conversation, Conversation::Direct { conversation_id } if self.core.counters().is_out(conversation_id))
+    }
+
     fn change_draft(&self, conversation: Conversation, change: impl FnOnce(&mut DraftData)) {
         let mut data = self.data();
+        // With the lock held: letting go of a group comes either before, and is
+        // seen here, or after, and takes this with it.
+        if self.is_closed(&conversation) {
+            return;
+        }
         let draft = data.drafts.entry(conversation.clone()).or_default();
         change(draft);
         if draft.is_empty() {
@@ -86,6 +109,14 @@ impl Chat {
         }
         drop(data);
         self.core.drafts_changed();
+    }
+
+    /// [`Self::change_draft`] with an answer: one from an earlier stay says
+    /// nothing of what is being written in this one.
+    fn answer_draft(&self, conversation: Conversation, asked: Asked, change: impl FnOnce(&mut DraftData)) {
+        if self.core.counters().vouch(&conversation, asked).is_ok() {
+            self.change_draft(conversation, change);
+        }
     }
 
     pub fn write_draft(&self, conversation: Conversation, text: String) {
@@ -113,23 +144,23 @@ impl Chat {
     }
 
     pub fn cancel_edit(&self, conversation: Conversation) {
-        self.change_draft(conversation, |draft| {
-            let Some(edit) = draft.edit.take() else { return };
-            draft.text = edit.aside_text;
-            draft.reply_to = edit.aside_reply;
-        });
+        self.change_draft(conversation, DraftData::back_from_edit);
     }
 
     /// Manda lo que hay en la caja, o guarda la corrección. Si falla, lo
     /// escrito se queda.
     pub async fn send_draft(&self, conversation: Conversation) -> Result<(), ApiError> {
+        if self.is_closed(&conversation) {
+            return Err(not_in_group());
+        }
+        let asked = self.core.asked();
         let (draft, sending) = {
             let data = self.data();
             (data.drafts.get(&conversation).cloned().unwrap_or_default(), data.sending.contains(&conversation))
         };
         if let Some(edit) = draft.edit {
             self.edit(conversation.clone(), edit.message_id, draft.text).await?;
-            self.cancel_edit(conversation);
+            self.answer_draft(conversation, asked, DraftData::back_from_edit);
             return Ok(());
         }
         let body = message_to_send(&draft.text)?;
@@ -138,7 +169,12 @@ impl Chat {
             return Err(ApiError::Server { status: 0, code: "already-sending".into(), message: "A message is already on its way here".into() });
         }
         if let Some(attempt) = draft.attempt.filter(|attempt| attempt.body == body) {
-            if self.was_published(&conversation, &attempt).await? {
+            let published = match self.was_published(&conversation, &attempt).await {
+                Err(error) => return Err(self.refused(&conversation, error).await),
+                Ok(published) => published,
+            };
+            self.core.counters().vouch(&conversation, asked)?;
+            if published {
                 self.draft_sent(&conversation, &body);
                 self.refresh().await;
                 return Ok(());
@@ -153,7 +189,7 @@ impl Chat {
         }
         let result = self.send(conversation.clone(), draft.text, draft.reply_to).await;
         if result.as_ref().is_err_and(|error| !error.in_doubt()) {
-            self.change_draft(conversation, |draft| draft.attempt = None);
+            self.answer_draft(conversation, asked, |draft| draft.attempt = None);
         }
         result
     }
@@ -189,11 +225,12 @@ impl Chat {
     /// Sube un fichero y lo cita al final de la caja de esa conversación, que
     /// es lo que lo une al mensaje.
     pub async fn attach_to_draft(&self, conversation: Conversation, file_name: String, bytes: Vec<u8>) -> Result<(), ApiError> {
+        let asked = self.core.asked();
         let file = self.attach(conversation.clone(), file_name, bytes).await?;
         let Some(token) = file_token(&file) else {
             return Err(ApiError::Server { status: 0, code: "not-an-attachment".into(), message: "That file does not live in this server".into() });
         };
-        self.change_draft(conversation, |draft| {
+        self.answer_draft(conversation, asked, |draft| {
             if !draft.text.is_empty() && !draft.text.ends_with('\n') {
                 draft.text.push('\n');
             }

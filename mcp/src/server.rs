@@ -16,10 +16,22 @@ use std::io::{BufRead, Write};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
 
+use crate::task_links;
+
 #[derive(Clone)]
 pub(crate) struct Cfg {
     base: String,
     token: String,
+}
+
+#[cfg(test)]
+impl Cfg {
+    pub(crate) fn for_test(base: String) -> Self {
+        Cfg { base, token: "test".into() }
+    }
+    pub(crate) fn base_url(&self) -> String {
+        self.base.clone()
+    }
 }
 
 /// Marca de origen: dice que esto lo escribió el agente y no la persona.
@@ -297,7 +309,7 @@ fn filename_from_disposition(d: &str) -> Option<String> {
 }
 
 /// GET de un fichero: los bytes, su tipo y su `Content-Disposition`.
-fn api_download(cfg: &Cfg, path: &str) -> Result<(Vec<u8>, String, Option<String>), String> {
+pub(crate) fn api_download(cfg: &Cfg, path: &str) -> Result<(Vec<u8>, String, Option<String>), String> {
     let url = format!("{}{}", cfg.base, path);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -514,7 +526,7 @@ fn api_upload(
     })
 }
 
-fn api_delete(cfg: &Cfg, path: &str) -> Result<Value, String> {
+pub(crate) fn api_delete(cfg: &Cfg, path: &str) -> Result<Value, String> {
     let url = format!("{}{}", cfg.base, path);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -652,6 +664,10 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
                     "organizations": body.get("data").cloned().unwrap_or(Value::Null),
                 }));
             }
+            // Un paquete rechazado dice qué fichero y por qué.
+            if body.get("error").and_then(|v| v.as_str()) == Some("package-rejected") {
+                return Err(explain_rejected_package(&body));
+            }
             return Err(explain_write_failure(status, &body));
         }
         Ok(body.get("data").cloned().unwrap_or(Value::Null))
@@ -661,6 +677,19 @@ fn api_write(cfg: &Cfg, method: &str, path: &str, body: Value) -> Result<Value, 
 /// Turns a refused write into something the caller can act on. Shared by all
 /// three transports so a multipart write doesn't explain itself worse than a
 /// JSON one.
+fn explain_rejected_package(body: &Value) -> String {
+    let violations = body["data"]["violations"].as_array().cloned().unwrap_or_default();
+    let lines: Vec<String> = violations
+        .iter()
+        .map(|v| {
+            let line = v["line"].as_i64().filter(|l| *l > 0).map(|l| format!(":{l}")).unwrap_or_default();
+            let detail = v["detail"].as_str().map(|d| format!(" ({d})")).unwrap_or_default();
+            format!("  {}{line} · {}{detail}", v["path"].as_str().unwrap_or(""), v["code"].as_str().unwrap_or("?"))
+        })
+        .collect();
+    format!("cac rejected the package (nothing was published):\n{}", lines.join("\n"))
+}
+
 fn explain_write_failure(status: reqwest::StatusCode, body: &Value) -> String {
     let msg = body
         .get("error")
@@ -2626,6 +2655,14 @@ fn apply_doc_page_links(
     }
 }
 
+fn task_org(cfg: &Cfg, id: &str) -> Result<String, String> {
+    let task = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(id)))?;
+    task.pointer("/task/orgId")
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
+        .ok_or_else(|| "Could not tell which organization this task belongs to".into())
+}
+
 fn task_is_client_visible(task: &Value) -> bool {
     let has_project = task
         .get("projectId")
@@ -3030,10 +3067,25 @@ fn tool_defs() -> Value {
                     "serverId": { "type": "string", "description": "The server's id or exact name." },
                     "playbook": { "type": "string", "description": "The playbook id in cac.playbooks.yml (`swarm`, `swarm-verify`…)." },
                     "reason": { "type": "string", "description": "Why you ask, in a sentence: the approver reads it." },
-                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml (in cac's repo, `infra/ansible`). Default: the current folder." },
+                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml (in cac's repo, `infra/ansible`). Default: the current folder. Omit it for a server whose config points to a package: it runs from the package." },
                     "dryRun": { "type": "boolean", "description": "Only check the token and the server's config, without opening a request or touching the server." }
                 },
                 "required": ["serverId", "playbook", "reason"]
+            }
+        },
+        {
+            "name": "publish_provisioning_package",
+            "description": "Publish the playbooks of a folder as a new version of one of the organization's provisioning packages, so a server can be provisioned from cac without that folder. It packs what git has in the current commit (refusing when there are uncommitted changes) and leaves out .git, .venv, .env files and what the manifest's `exclude` lists. Without publish: true it only shows what would be uploaded and to which organization; show that to the person before publishing. Publishing runs nothing and points no server at it: rehearsal and a person's approval are still required to run. Needs the `servers:manage` scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "orgId": { "type": "string", "description": "The organization's id or exact name." },
+                    "package": { "type": "string", "description": "The package's name; created if it does not exist." },
+                    "folder": { "type": "string", "description": "The Ansible project with cac.playbooks.yml, inside a git repository." },
+                    "note": { "type": "string", "description": "What changed, in a sentence." },
+                    "publish": { "type": "boolean", "description": "true uploads it. Default false: only the preview." }
+                },
+                "required": ["orgId", "package", "folder"]
             }
         },
         {
@@ -3078,7 +3130,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_context",
-            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file.",
+            "description": "START HERE when you begin work in a repository. One call returns what the team knows about its project, without any bodies: the space's tree (folders and lists, with `path`; a list with `projectId` belongs to a client), for each node with a document the headings of its tabs (overview, runbook, decisions, links; up to level 3, with their size in `chars`), its subpages and its decisions still in force (id and title; the body with get_decision), the markdown files of the repos linked to the space, and the tasks already in progress — each with its `ref`, who is on it (`assignees`), its `handoff`: where it was left, by whom and when, so you don't open every task to find out, and `openRequests` {count, waitingOn} when it waits on a person. `myRequests` {count, top} are the open requests waiting on the token's owner, in all their organizations: tell them how many are pending (get_request by `code`). A task in progress whose linked commits have all gone out in a GitHub release carries `shipped` {tag, at}: move it to done with a comment saying so (cac marks it; it never moves it). Each node's `incidents` are the ones still open (id, title, servers, areas; the body with get_incident) and `fixedIncidents` counts the fixed ones (list_incidents by server or area when you touch them); an open one with `shippedIn` has its fix released: tell the user. `truncated` names anything cut for size.\n\nWith no arguments it reads the git remote of the folder you are working in and finds the space that GitHub repo is linked to; failing that, the space this folder or repo is linked to on this machine (link_space), and the answer says so in `linkedBy`. Then read only the sections you need: get_doc with kind, ownerId (the node's id), tab and section (a heading's text); get_doc_page for a subpage; get_repo_doc for a repo file. Each task in progress carries `requirements` {linked, changed}: `linked: 0` is a deliverable with no requirement.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -3088,6 +3140,21 @@ fn tool_defs() -> Value {
                     "since": { "type": "string", "description": "Optional. An RFC 3339 instant (2026-10-22T08:00:00Z): adds `changes`, what moved since then — tasks touched (with status, ref and handoff), decisions recorded, tabs and pages edited, repo files updated. What the next session of a piece of work wants to know." },
                     "only": { "type": "array", "items": { "type": "string", "enum": ["tree", "docs", "repoDocs", "inProgress", "changes", "ready", "orgSkills"] }, "description": "Optional. Which parts to return; the tree always comes. Use it to ask again for what `truncated` cut, or to keep a big space's map small. `ready` (only when named) lists the open tasks that wait for no open task: where to start." },
                     "node": { "type": "string", "description": "Optional. Only this node's document (space, folder or list id)." }
+                }
+            }
+        },
+        {
+            "name": "link_space",
+            "description": "Link a folder of this machine (or a GitHub repo, owner/name) to a cac space, for work cac cannot find by itself: a client's repository where cac's GitHub App is not installed, or a folder that is not a repository. With the link, the hooks and get_context without arguments show that space there, in every subfolder and worktree; the most specific link wins and a repository linked in cac still comes first. It writes only the person's own links file (~/.config/cac/links.json, or %APPDATA%\\cac on Windows), with no token and nothing inside the repository. `list: true` shows the links; `remove: true` deletes one. ASK THE USER FIRST which space, unless they already said. Needs no write scope.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "spaceId": { "type": "string", "description": "The space to link to (list_task_spaces). Not needed to list or remove." },
+                    "folder": { "type": "string", "description": "Optional. The folder to link. Defaults to the folder Claude Code opened." },
+                    "repo": { "type": "string", "description": "Optional. owner/name, instead of a folder: every checkout of that repo on this machine." },
+                    "remove": { "type": "boolean", "description": "Delete the link of that folder or repo." },
+                    "list": { "type": "boolean", "description": "Only show the links of this machine." },
+                    "dryRun": { "type": "boolean", "description": "Check and report without writing." }
                 }
             }
         },
@@ -3127,7 +3194,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_task",
-            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done.",
+            "description": "Full detail of one task, with its `ref` — how to name it in a commit message, branch or PR so cac links it by itself: its space key and number (`proteus-12`), or a client's folio (`acme-7`): its `handoff` (where the last session left it: read this before the thread), `tracker` when the task IS an outside ticket (`tickets`: the keys on its **Jira:** line, or in its title; `since`: when the handoff was written — read that ticket's comments after it with the tracker's own tool), what it waits for (`blockedBy`, each with whether it is still open; `openRequests` {count, waitingOn, codes}: the requests waiting on a person, read with get_request), `outboundMessages` (approved `approve_message` drafts on the task, each with its `requestCode`, `destination`, `destinationUrl`, exact `finalText`, `approvedBy`, `approvedAt`, and `sentUrl`/`sentAt` once sent), the decisions that apply to it (`decisions`; one superseded says by which, read with get_decision), `pages` (`[{pageId, title, ownerKind, ownerId, path, url}]`: live metadata for same-org doc pages linked from the description or comments, ready for get_doc_page without searching), its markdown description, status, priority, tags, assignees, attachments, the comment thread (people and agents only: GitHub's commit notes are left out, they are the same commits as `git.commits`), its subtasks — which are its checklist — and `git`: the GitHub branches, pull requests (with state open/draft/merged/closed) and commits linked to it, by the task named in a commit/PR or by the branch name (cac-12-…, acme-7-…); each commit carries `releasedIn` {tag, at, url} once it went out in a GitHub release of its repo. get_board does not list subtasks; it only shows how many are done. Typed links come in `links`; what the task has to meet comes first, in `requirements`, with the text of each linked section (capped) and whether it changed since linked; a subtask inherits its deliverable's (`inherited`).",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "string", "description": "The task id, or its ref as people write it: `proteus-12` (space key and number) or a client's folio `acme-7`. A tracker key in capitals (`PROTEUS-165`, Jira) resolves to the task that names it in its title or description — numbered apart from refs, so `proteus-165` is another task; several tasks naming it are listed instead. A full Basecamp or GitHub URL (to-do, message, document, pull request, issue, commit) resolves to the task linked to it, or else to the one that cites it in its title, description or thread; several are listed instead. `cac#12` does not resolve: a number without its space." } },
@@ -3160,6 +3227,7 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
                     "listId": { "type": "string", "description": "Target list (from list_task_spaces)." },
                     "title": { "type": "string" },
 "subtasks": { "type": "array", "items": { "type": "string" }, "description": "Optional. The task's checklist, created in the same call as subtasks (titles, up to 30). Retrying with the same idempotencyKey finishes it without duplicates." },
@@ -3216,6 +3284,9 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
+                    "unlink": { "type": "array", "items": { "type": "string" }, "description": "Typed link ids to remove (get_task: links[].id). Inherited ones are removed on the deliverable." },
+                    "reviewLinks": { "type": "array", "items": { "type": "string" }, "description": "Link ids whose changed requirement was read again: clears `changed` and records who and when." },
                     "id": { "type": "string", "description": "The task: its id, or its ref (proteus-12)." },
                     "title": { "type": "string" },
                     "description": { "type": "string", "description": "Markdown. Replaces the current body — read it with get_task first if you mean to add to it. Supports [[pageId]] tokens for same-org doc pages." },
@@ -3309,6 +3380,7 @@ fn tool_defs() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "links": task_links::links_schema(),
                     "id": { "type": "string" },
                     "body": { "type": "string", "description": "Markdown. Supports [[pageId]] tokens for same-org doc pages." },
                     "pages": {
@@ -4313,7 +4385,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_doc_page",
-            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too. If a person requested changes on its document, every read carries `changesRequested` {at, by, note}: what to fix.",
+            "description": "One subpage. Without `section`: its outline — title, breadcrumb, `bodyHash`, headings each with a `sectionHash`, its `sectionId` and the decisions that apply to it, and its children. With `section` (a heading's text or its sectionId): that heading and what's under it, with its decisions. With `full`: the whole body too. If a person requested changes on its document, every read carries `changesRequested` {at, by, note}: what to fix. The outline says which tasks link each section (`linkedTasks`) and which sections have none.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -6229,17 +6301,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let server = arg_str(args, "serverId").ok_or("serverId is required")?;
             let playbook = arg_str(args, "playbook").ok_or("playbook is required")?;
             let reason = arg_str(args, "reason").ok_or("reason is required: the approver reads it")?;
-            let folder = arg_str(args, "folder").unwrap_or_else(|| ".".into());
+            let folder = arg_str(args, "folder").unwrap_or_default();
             if arg_bool(args, "dryRun") {
-                let path = std::fs::canonicalize(&folder).map_err(|e| format!("{folder}: {e}"))?;
-                let folder_str = path.to_string_lossy().into_owned();
-                let manifest = crate::ansible::require_manifest(&folder_str)?;
-                let found = crate::provision_cli::pick_server(&api_get(cfg, "/api/v1/servers")?, &server)?;
-                let id = found["id"].as_str().unwrap_or_default().to_string();
-                let eff = api_get(cfg, &format!("/api/v1/servers/{}/config/effective", urlencode(&id)))?;
-                let (spec, gaps) = crate::ansible::plan_run(&folder_str, &manifest, &playbook, &eff)?;
-                gaps.check()?;
-                crate::ansible::check_preflight(&spec)?;
+                let eff = crate::provision_cli::check_ready(cfg.clone(), &server, &playbook, &folder)?;
                 return dry_run(cfg, "servers:manage", Ok(eff));
             }
             // Only rehearses: `request_with` has no path to run a playbook for real
@@ -6247,10 +6311,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             let req = crate::provision_cli::request_with(cfg.clone(), &server, &playbook, &reason, &folder, false)?;
             let next = match req["status"].as_str() {
                 Some("approved") => format!(
-                    "Pre-authorized (a clean read). Run it in the person's terminal: cac provision run --server {} --grant {} --folder {}",
+                    "Pre-authorized (a clean read). Run it in the person's terminal: cac provision run --server {} --grant {}{}",
                     server,
                     req["id"].as_str().unwrap_or(""),
-                    folder
+                    if folder.is_empty() { String::new() } else { format!(" --folder {folder}") }
                 ),
                 Some("awaiting_approval") => "Waiting for a person to approve it in the app (Servers → Provisioning → Requests). Tell them; check it with get_provisioning_request.".into(),
                 _ => "The request did not pass: read its flags.".into(),
@@ -6263,6 +6327,14 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             Ok(out)
+        }
+
+        "publish_provisioning_package" => {
+            let org = arg_str(args, "orgId").ok_or("orgId is required")?;
+            let name = arg_str(args, "package").ok_or("package is required")?;
+            let folder = arg_str(args, "folder").ok_or("folder is required")?;
+            let note = arg_str(args, "note").unwrap_or_default();
+            crate::provision_cli::publish_with(cfg.clone(), &org, &name, &folder, &note, arg_bool(args, "publish"))
         }
 
         "get_provisioning_request" => {
@@ -6374,6 +6446,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             hoist_handoff(&mut d);
             tracker_hint(&mut d);
             attach_goal(cfg, &mut d);
+            task_links::surface_requirements(&mut d);
             Ok(d)
         }
 
@@ -6999,6 +7072,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     }
                 }
             }
+            let links = task_links::Changes::read(cfg, args, || {
+                let spaces = api_get(cfg, "/api/v1/task-spaces/")?;
+                org_of_list(&spaces, &list_id).ok_or_else(|| format!("List {list_id} is not in any space you can see"))
+            })?;
             // El ensayo, después de resolver los nombres: un responsable o una
             // etiqueta que no existe falla igual que al crear.
             if arg_bool(args, "dryRun") {
@@ -7052,6 +7129,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         }
                     }
                 }
+            }
+            if let (false, Some(id)) = (links.is_empty(), data.get("id").and_then(|v| v.as_str())) {
+                links.apply(cfg, id).map_err(|e| format!("The task {id} was created (with its subtasks), but linking failed: {e}. Link it with update_task."))?;
             }
             // La referencia para los commits la da el detalle: el folio o la
             // clave del espacio, que la respuesta de crear no trae.
@@ -7146,8 +7226,12 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
                     }
                 }
+                task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
                 return dry_run(cfg, "tasks:manage", target);
             }
+            // Read before the claim: a heading that does not exist fails with
+            // the task untouched.
+            let links = task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
             // Reclamar va antes que nada: es una operación del servidor (responsable
             // + en curso, de una vez), y si la tarea ya es de otro no se toca nada.
             // Qué agente escribe: va en cada escritura de la tarea, no sólo en
@@ -7248,9 +7332,9 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
             // `ifStatus` solo no es un cambio: acompaña a otro.
             let only_guard = body.as_object().map(|o| o.keys().all(|k| k == "ifStatus")).unwrap_or(true);
             let release = arg_bool(args, "release");
-            if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() {
+            if only_guard && status_id.is_none() && !claimed && !release && comment.is_none() && links.is_empty() {
                 return Err(
-                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, agents, dueAt, handoff, blockedBy, listId, claim, release, status, statusId or comment"
+                    "Nothing to change: send at least one of title, description, priority, visibility, tags, assignees, agents, dueAt, handoff, blockedBy, listId, claim, release, status, statusId, links, unlink, reviewLinks or comment"
                         .into(),
                 );
             }
@@ -7292,15 +7376,21 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
                 changed.push("release");
             }
+            if !links.is_empty() {
+                links.apply(cfg, &id)?;
+                changed.push("links");
+            }
             // El comentario, al final: dice lo que ya quedó hecho.
             if let Some(c) = comment {
                 api_post(cfg, &format!("/api/v1/tasks/{}/comments", urlencode(&id)), comment_body(&c, args, "commentVisibility")?)?;
                 changed.push("comment");
             }
             let after = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
+            let starts_or_ends = claimed || matches!(arg_str(args, "status").as_deref(), Some("in_progress" | "done" | "closed"));
+            let warning = starts_or_ends.then(|| task_links::missing_requirement(&after)).flatten();
             // La ref, siempre: al cambiar de espacio es otra, y es la que van a
             // llevar los commits desde ahora.
-            Ok(json!({
+            let mut out = json!({
                 "updated": changed,
                 "ref": task_ref(&after),
                 "task": {
@@ -7312,7 +7402,11 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                     "column": after.get("status").and_then(|st| st.get("name")),
                     "columnKind": after.get("status").and_then(|st| st.get("kind")),
                 }
-            }))
+            });
+            if let Some(w) = warning {
+                out["warning"] = json!(w);
+            }
+            Ok(out)
         }
 
         "create_task_space" => {
@@ -7455,8 +7549,10 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                         resolve_doc_pages_in_org(cfg, org_id, &all_page_ids)?;
                     }
                 }
+                task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
                 return dry_run(cfg, "tasks:write", target);
             }
+            let links = task_links::Changes::read(cfg, args, || task_org(cfg, &id))?;
             if !all_page_ids.is_empty() {
                 let current = api_get(cfg, &format!("/api/v1/tasks/{}", urlencode(&id)))?;
                 let org_id = current
@@ -7474,6 +7570,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 &format!("/api/v1/tasks/{}/comments", urlencode(&id)),
                 comment_body(&body_md, args, "visibility")?,
             )?;
+            links.apply(cfg, &id).map_err(|e| format!("The comment was added, but linking failed: {e}. Link with update_task."))?;
             let comments = detail.get("comments").and_then(|v| v.as_array());
             let added = comments.and_then(|c| c.last());
             Ok(json!({
@@ -8179,12 +8276,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
         }
 
         "get_context" => {
-            let target = if let Some(space) = arg_str(args, "spaceId") {
-                format!("spaceId={}", urlencode(&space))
-            } else {
-                format!("repo={}", urlencode(&work_repo(args)?))
-            };
-            let mut parts = vec![target];
+            let mut parts = vec![];
             push_q(&mut parts, "since", arg_str(args, "since"));
             push_q(&mut parts, "node", arg_str(args, "node"));
             if let Some(only) = args.get("only").and_then(|v| v.as_array()) {
@@ -8194,7 +8286,19 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 }
             }
             let only_names: Vec<String> = args.get("only").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect()).unwrap_or_default();
-            let mut map = api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?;
+            let mut map = match arg_str(args, "spaceId") {
+                Some(space) => {
+                    parts.insert(0, format!("spaceId={}", urlencode(&space)));
+                    api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))?
+                }
+                None => {
+                    let (mut map, link) = work_context(cfg, args, &parts)?;
+                    if let Some(link) = link {
+                        map["linkedBy"] = json!(link);
+                    }
+                    map
+                }
+            };
             for pointer in ["/inProgress", "/ready", "/changes/tasks"] {
                 if let Some(tasks) = map.pointer_mut(pointer).and_then(|v| v.as_array_mut()) {
                     tasks.iter_mut().for_each(sign_handoff);
@@ -8241,6 +8345,7 @@ fn run_tool(cfg: &Cfg, name: &str, args: &Value) -> Result<Value, String> {
                 out["body"] = json!(body);
             }
             attach_points(cfg, &kind, &id, &page, body, &mut out);
+            task_links::attach_coverage(cfg, &kind, &id, &page, &mut out);
             Ok(out)
         }
 
@@ -9548,6 +9653,8 @@ fn handle(req: &Value, cfg: &Result<Cfg, String>) -> Option<Value> {
                 Err(e)
             } else if name == "install_skill" {
                 install_skill_tool(cfg.as_ref().ok(), &args)
+            } else if name == "link_space" {
+                link_space_tool(cfg.as_ref().ok(), &args)
             } else if LOCAL_TOOLS.contains(&name) {
                 call_local_tool(name, &args)
             } else {
@@ -10767,17 +10874,145 @@ fn move_target(args: &Value) -> Result<Option<String>, String> {
     }
 }
 
-/// The GitHub repo of the work: `repo` if given, otherwise the git remote of
-/// the folder (`path`, or where the session was opened). get_context and
-/// search resolve the space and its org through it.
-fn work_repo(args: &Value) -> Result<String, String> {
-    if let Some(r) = arg_str(args, "repo") {
-        return Ok(r);
-    }
+/// Where the work happens: the folder and the GitHub repo. `repo` alone (no
+/// `path`) is a repo named from outside: no folder of this machine speaks for it.
+fn work_place(args: &Value) -> (crate::links::Place, String) {
+    let named = arg_str(args, "repo");
     let dir = context_dir(args, original_dir(host(), std::env::var("OWD").ok()));
-    let url = git_remote(&dir)?;
-    github_repo_from_remote(&url)
-        .ok_or_else(|| format!("The git remote of {dir} ({url}) is not a GitHub repository. Pass spaceId."))
+    if let (Some(repo), None) = (&named, arg_str(args, "path")) {
+        return (crate::links::Place { repo: repo.clone(), ..Default::default() }, dir);
+    }
+    let repo = named.or_else(|| git_remote(&dir).ok().and_then(|url| github_repo_from_remote(&url)));
+    (crate::links::place(&dir, &repo.unwrap_or_default()), dir)
+}
+
+/// The space of the work in course, as /context answers it: the repo linked in
+/// cac, and otherwise this machine's link (`link_space`), which is returned too.
+/// get_context, search and install_skill resolve through here; the hooks apply
+/// the same rules.
+fn work_context(cfg: &Cfg, args: &Value, extra: &[String]) -> Result<(Value, Option<crate::links::Link>), String> {
+    let (at, dir) = work_place(args);
+    let get = |target: String| {
+        let mut parts = vec![target];
+        parts.extend_from_slice(extra);
+        api_get(cfg, &format!("/api/v1/context?{}", parts.join("&")))
+    };
+    if !at.repo.is_empty() {
+        match get(format!("repo={}", urlencode(&at.repo))) {
+            Err(e) if e.contains("context-repo-not-linked") => {}
+            answer => return answer.map(|map| (map, None)),
+        }
+    }
+    let found = crate::links::find(&at)?;
+    if let Some(over) = found.above {
+        let name = over.space_name.as_deref().unwrap_or(&over.space_id);
+        let why = if at.unclear {
+            "there is a repository here and git could not say which"
+        } else {
+            "this repository has its own remote"
+        };
+        return Err(format!(
+            "No cac context: the folder above ({}) is linked to the space {name}, and {why}, so it does not take it. If it is the same client's, confirm it: call link_space with folder {} and spaceId {}.",
+            over.folder.as_deref().unwrap_or_default(),
+            at.main,
+            over.space_id
+        ));
+    }
+    let Some(link) = found.link else {
+        let what = if at.repo.is_empty() {
+            format!("{dir} is not linked to a space on this machine, nor is it a GitHub repository linked in cac")
+        } else {
+            format!("the repository {} is not linked to a space, neither in cac nor on this machine", at.repo)
+        };
+        return Err(format!(
+            "No cac context: {what}. To link it, call link_space with folder (or repo) and spaceId (list_task_spaces), or pass spaceId."
+        ));
+    };
+    let map = get(format!("spaceId={}", urlencode(&link.space_id))).map_err(|e| {
+        let name = link.space_name.as_deref().unwrap_or(&link.space_id);
+        format!("No cac context: this is linked on this machine to the space {name}, and cac answered: {e}")
+    })?;
+    Ok((map, Some(link)))
+}
+
+/// `~/x` as a shell would read it: an agent writes folders that way.
+fn expand_home(path: &str) -> std::path::PathBuf {
+    match (path.strip_prefix("~/"), home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(path),
+    }
+}
+
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// `link_space`: writes the person's links file, never anything inside a repo.
+fn link_space_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> {
+    let file = crate::links::links_path().ok_or("Could not find the user config folder (no HOME).")?;
+    let mut links = crate::links::load(&file)?;
+    let shown = file.display().to_string();
+    if arg_bool(args, "list") {
+        return Ok(json!({ "file": shown, "links": links }));
+    }
+    let mut link = match (arg_str(args, "folder"), arg_str(args, "repo")) {
+        (Some(_), Some(_)) => return Err("Pass folder or repo, not both.".into()),
+        (None, Some(repo)) => {
+            let repo = github_repo_from_remote(&format!("github.com/{repo}"))
+                .ok_or_else(|| format!("repo must be owner/name, not \"{repo}\""))?;
+            crate::links::Link { repo: Some(repo), ..Default::default() }
+        }
+        (folder, None) => {
+            let folder = folder.unwrap_or_else(|| context_dir(args, original_dir(host(), std::env::var("OWD").ok())));
+            let path = expand_home(&folder);
+            // Una carpeta que ya no está se puede desligar, no ligar.
+            if !path.is_dir() && !arg_bool(args, "remove") {
+                return Err(format!("{folder} is not a folder of this machine."));
+            }
+            let real = crate::links::real(&path);
+            let home = home_dir().map(|home| crate::links::real(&home));
+            if let Some(home) = home.filter(|home| !arg_bool(args, "remove") && std::path::Path::new(home).starts_with(&real)) {
+                return Err(format!(
+                    "{folder} holds your home folder, so everything in it would get this space. Link the folder of that one client inside {home}, or the folder of its repository."
+                ));
+            }
+            crate::links::Link { folder: Some(real), ..Default::default() }
+        }
+    };
+    let same = |l: &crate::links::Link| match (&link.folder, &link.repo) {
+        (Some(folder), _) => l.folder.as_ref() == Some(folder),
+        (_, Some(repo)) => l.repo.as_ref().is_some_and(|r| r.eq_ignore_ascii_case(repo)),
+        _ => false,
+    };
+    let before = links.len();
+    links.retain(|l| !same(l));
+    let existed = links.len() != before;
+    if arg_bool(args, "remove") {
+        if !existed {
+            return Err(format!("Nothing was linked there. See link_space with list: true ({shown})."));
+        }
+        if !arg_bool(args, "dryRun") {
+            crate::links::save(&file, &links)?;
+        }
+        return Ok(json!({ "file": shown, "removed": link, "dryRun": arg_bool(args, "dryRun") }));
+    }
+    link.space_id = arg_str(args, "spaceId").ok_or("spaceId is required (list_task_spaces says which there are)")?;
+    let cfg = cfg.ok_or("CAC_TOKEN is not set: cannot check that the space exists.")?;
+    let map = api_get(cfg, &format!("/api/v1/context?spaceId={}&only=tree", urlencode(&link.space_id)))?;
+    link.space_name = map.pointer("/space/name").and_then(Value::as_str).map(str::to_string);
+    links.push(link.clone());
+    if !arg_bool(args, "dryRun") {
+        crate::links::save(&file, &links)?;
+    }
+    Ok(json!({
+        "file": shown,
+        "linked": link,
+        "dryRun": arg_bool(args, "dryRun"),
+        "note": "Subfolders and worktrees are covered, the most specific link wins and a repository linked in cac still comes first. A repository with its own remote inside a linked folder does not take that link: link its folder too. The hooks use it from the next session or prompt; if they are older than this server, offer install_hooks.",
+    }))
 }
 
 /// Org per (server, repo), resolved once per process: the repo of a session
@@ -10789,21 +11024,26 @@ static WORK_ORGS: std::sync::Mutex<Option<std::collections::HashMap<(String, Str
 /// the repo. Unknown → an error that lists the organizations the token is a
 /// member of and asks for orgId: never a search across all of them.
 fn work_org(cfg: &Cfg, args: &Value) -> Result<String, String> {
-    let resolved = work_repo(args).and_then(|repo| {
-        let key = (cfg.base.clone(), repo.clone());
+    let (at, _) = work_place(args);
+    // Un fichero de ligas roto no estorba a un repo atado en cac: `work_context`
+    // lo dice si hace falta la liga.
+    let resolved = (|| {
+        let space = crate::links::find(&at).ok().and_then(|found| found.link).map(|l| l.space_id).unwrap_or_default();
+        let folder = if at.repo.is_empty() { at.dir.as_str() } else { "" };
+        let key = (cfg.base.clone(), format!("{}|{folder}|{space}", at.repo));
         if let Some(org) = WORK_ORGS.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
             return Ok(org.clone());
         }
-        let map = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo)))?;
+        let (map, _) = work_context(cfg, args, &["only=tree".to_string()])?;
         let org = map
             .pointer("/space/orgId")
             .and_then(Value::as_str)
             .filter(|o| !o.is_empty())
             .map(str::to_string)
-            .ok_or_else(|| format!("the repo {repo} is not linked to any space in cac"))?;
+            .ok_or_else(|| format!("the repo {} is not linked to any space in cac", at.repo))?;
         WORK_ORGS.lock().unwrap().get_or_insert_with(Default::default).insert(key, org.clone());
-        Ok(org)
-    });
+        Ok::<String, String>(org)
+    })();
     resolved.map_err(|why| {
         let orgs = api_get(cfg, "/api/v1/organizations/")
             .ok()
@@ -11212,7 +11452,7 @@ fn instructions(state: Option<SkillState>) -> String {
          feature needs all of it.\n\
          1. READ FIRST. For a question, search first (two or three nouns, no articles, or the question in a few words: it matches by words and by meaning) and read \
          only the `section` of the hit with get_doc, get_doc_page or get_repo_doc. To work in a repository, call \
-         get_context first (no arguments: it finds the project from the folder's git remote); it returns the index of \
+         get_context first (no arguments: it finds the project from the folder's git remote, or from this machine's link: link_space); it returns the index of \
          what the team knows (the tree, the headings of each document, decisions, repo docs, tasks in progress) \
          without bodies. Then read the section \"Trampas que ya han mordido\" of the node you will touch and \"Antes \
          de dar algo por hecho\" of the runbook, when they exist, and before touching a server or an area, what \
@@ -11509,12 +11749,10 @@ fn resolve_org_skill_sync_targets(cfg: &Cfg, args: &Value) -> Result<Vec<(String
             .to_string();
         return Ok(vec![(org_id, Some(space_id))]);
     }
-    if let Ok(repo) = work_repo(args) {
-        if let Ok(map) = api_get(cfg, &format!("/api/v1/context?repo={}&only=tree", urlencode(&repo))) {
-            if let Some(org_id) = map.pointer("/space/orgId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
-                let space_id = map.pointer("/space/id").and_then(Value::as_str).map(str::to_string);
-                return Ok(vec![(org_id.to_string(), space_id)]);
-            }
+    if let Ok((map, _)) = work_context(cfg, args, &["only=tree".to_string()]) {
+        if let Some(org_id) = map.pointer("/space/orgId").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            let space_id = map.pointer("/space/id").and_then(Value::as_str).map(str::to_string);
+            return Ok(vec![(org_id.to_string(), space_id)]);
         }
     }
     let orgs = api_get(cfg, "/api/v1/organizations/")?;
@@ -11654,7 +11892,58 @@ fn install_skill_tool(cfg: Option<&Cfg>, args: &Value) -> Result<Value, String> 
         arg_str(args, "path")
     };
     let roots = skill_roots_for(&scope, project_path.as_deref())?;
-    install_skills_to_roots(&roots, cfg, args)
+    if scope == "project" {
+        return install_skills_to_roots(&roots, cfg, args);
+    }
+    install_into_user_roots(&roots, home_dir().as_deref(), cfg, args)
+}
+
+/// The person's own skills folders: one that is a link (two Claude accounts
+/// sharing skills) is followed while it stays inside their home, and the answer
+/// says where it really wrote. A project's folders are never followed: they come
+/// with a repository someone else wrote.
+fn install_into_user_roots(
+    roots: &[std::path::PathBuf],
+    home: Option<&std::path::Path>,
+    cfg: Option<&Cfg>,
+    args: &Value,
+) -> Result<Value, String> {
+    let mut real = Vec::with_capacity(roots.len());
+    let mut followed = Vec::new();
+    for root in roots {
+        let is_link = std::fs::symlink_metadata(root).is_ok_and(|m| m.file_type().is_symlink());
+        let target = if is_link { follow_own_link(root, home)? } else { root.clone() };
+        if is_link {
+            followed.push(json!({ "link": root.display().to_string(), "writtenTo": target.display().to_string() }));
+        }
+        if !real.contains(&target) {
+            real.push(target);
+        }
+    }
+    let mut out = install_skills_to_roots(&real, cfg, args)?;
+    if !followed.is_empty() {
+        out["linkedFolders"] = json!(followed);
+    }
+    Ok(out)
+}
+
+fn follow_own_link(link: &std::path::Path, home: Option<&std::path::Path>) -> Result<std::path::PathBuf, String> {
+    let refuse = |why: &str| format!("Refusing symlink at {}: {why}", link.display());
+    let home = home.ok_or_else(|| refuse("there is no home folder to compare it with"))?;
+    let home = home.canonicalize().map_err(|_| refuse("the home folder cannot be read"))?;
+    let target = link.canonicalize().map_err(|_| refuse("it points to nothing"))?;
+    if !target.starts_with(&home) || !target.is_dir() {
+        return Err(refuse("it does not point to a folder inside your home"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = |p: &std::path::Path| std::fs::metadata(p).map(|m| m.uid()).ok();
+        if owner(&target).is_none() || owner(&target) != owner(&home) {
+            return Err(refuse("the folder belongs to another user"));
+        }
+    }
+    Ok(target)
 }
 
 fn check_org_skills_staleness_in_roots(map: &mut Value, roots: &[std::path::PathBuf]) {
@@ -11905,6 +12194,8 @@ pub fn tool_catalog() -> Value {
 /// Runs the stdio loop until EOF. Never writes anything but JSON-RPC to stdout.
 pub fn serve(host: Host) {
     let _ = HOST.set(host);
+    // Un ensayo pedido por el MCP también se corta limpio.
+    crate::interrupt::watch();
     remember_start();
     watch_for_updates(host, crate::update::checks_disabled(), crate::update::Source::from_env(), crate::update::state_dir());
     let cfg = cfg();
@@ -13091,6 +13382,94 @@ mod tests {
         assert!(msgs[1].get("sentUrl").is_none());
     }
 
+    /// The checklist is created before the links, so a link that fails does not
+    /// lose it.
+    #[test]
+    fn create_task_links_after_its_checklist() {
+        let (cfg, seen) = fake_cac(|_, _, _| json!({ "id": "t1", "task": { "id": "t1", "seq": 1 } }));
+        call(&cfg, "create_task", json!({ "listId": "l1", "title": "x", "subtasks": ["step"], "links": [{ "rel": "planned_in", "section": "00000000-0000-0000-0000-000000000000" }] }));
+        let calls = seen.lock().unwrap();
+        let at = |needle: &str| calls.iter().position(|c| format!("{c:?}").contains(needle)).unwrap();
+        assert!(at("\"step\"") < at("/api/v1/tasks/t1/links"), "{calls:?}");
+    }
+
+    /// A heading becomes its section id, the link goes after the task exists,
+    /// and a wrong heading writes nothing.
+    #[test]
+    fn typed_links_are_resolved_before_anything_is_written() {
+        let (cfg, seen) = fake_cac(|method, path, _| {
+            if method == "GET" && path.starts_with("/api/v1/docs/pages?") {
+                return json!([{ "id": "p1", "ownerKind": "space", "ownerId": "sp1" }]);
+            }
+            if method == "GET" && path == "/api/v1/docs/space/sp1/pages/p1" {
+                return json!({ "page": { "id": "p1", "sections": [{ "id": "s-over", "heading": "Overtime", "index": 0 }] } });
+            }
+            json!({ "task": { "id": "t1", "orgId": "o1", "seq": 1 }, "comments": [{ "id": "c1" }] })
+        });
+        let out = call(&cfg, "update_task", json!({ "id": "t1", "links": [{ "rel": "satisfies", "pageId": "p1", "section": "## overtime" }], "unlink": ["l9"], "reviewLinks": ["l8"] }));
+        assert_eq!(out["updated"], json!(["links"]));
+        let calls = format!("{:?}", seen.lock().unwrap());
+        for needle in ["PUT", "/api/v1/tasks/t1/links", "s-over", "/api/v1/tasks/t1/links/l8/review", "/api/v1/tasks/t1/links/l9"] {
+            assert!(calls.contains(needle), "{needle}: {calls}");
+        }
+        seen.lock().unwrap().clear();
+        let err = call_tool(&cfg, "add_task_comment", &json!({ "id": "t1", "body": "x", "links": [{ "rel": "satisfies", "pageId": "p1", "section": "Holidays" }] })).unwrap_err();
+        assert!(err.contains("Overtime"), "{err}");
+        assert!(!format!("{:?}", seen.lock().unwrap()).contains("POST"), "nothing is written");
+    }
+
+    #[test]
+    fn get_task_puts_the_requirement_first_and_changed_ones_on_top() {
+        let (cfg, _) = fake_cac(|_, _, _| {
+            json!({
+                "task": { "id": "t1", "seq": 1 },
+                "comments": [],
+                "links": [
+                    { "id": "l1", "rel": "satisfies", "sectionId": "s1", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "Old rule", "textTruncated": false, "changed": false },
+                    { "id": "l2", "rel": "satisfies", "sectionId": "s2", "pageId": "p1", "ownerKind": "space", "ownerId": "sp1", "text": "New rule", "textTruncated": true, "changed": true },
+                    { "id": "l3", "rel": "satisfies", "pageId": "p2", "changed": false },
+                    { "id": "l4", "rel": "planned_in", "pageId": "p3" },
+                    { "id": "l5", "rel": "satisfies", "sectionId": "s5", "textTruncated": true, "changed": false }
+                ]
+            })
+        });
+        let out = call(&cfg, "get_task", json!({ "id": "t1" }));
+        assert_eq!(out.as_object().unwrap().keys().next().unwrap(), "requirements");
+        let items = out["requirements"]["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(items[0]["id"], "l2");
+        assert_eq!(items[0]["readTheRest"]["tool"], "get_doc_page");
+        assert!(out["requirements"]["changed"].is_string() && out["requirements"]["hint"].is_string());
+        assert!(out["requirements"]["withoutText"].as_str().unwrap().starts_with("1 more"));
+        assert_eq!(out["links"][4]["textTruncated"], true);
+        assert!(out["links"][0].get("text").is_none(), "the text is said once");
+    }
+
+    #[test]
+    fn starting_a_deliverable_without_a_requirement_warns_and_a_subtask_does_not() {
+        for (parent, links, warns) in [("", json!([]), true), ("t0", json!([]), false), ("", json!([{ "rel": "satisfies" }]), false), ("", json!([{ "rel": "satisfies", "removed": true }]), true), ("", json!([{ "rel": "planned_in" }]), true)] {
+            let (cfg, _) = fake_cac(move |_, _, _| json!({ "task": { "id": "t1", "parentId": parent }, "links": links.clone() }));
+            let out = call(&cfg, "update_task", json!({ "id": "t1", "claim": true }));
+            assert_eq!(out.get("warning").is_some(), warns, "{parent} {out}");
+        }
+    }
+
+    #[test]
+    fn a_doc_page_says_which_sections_no_task_covers() {
+        let (cfg, _) = fake_cac(|_, path, _| {
+            if path.ends_with("/coverage") {
+                return json!({ "tasks": [], "sections": [
+                    { "heading": "Overtime", "tasks": [{ "ref": "x-1", "rel": "satisfies", "status": "pending", "changed": true }] },
+                    { "heading": "Holidays", "tasks": [] }
+                ] });
+            }
+            json!({ "page": { "id": "p1", "title": "R", "body": "## Overtime\n\n## Holidays\n" } })
+        });
+        let out = call(&cfg, "get_doc_page", json!({ "kind": "space", "ownerId": "sp1", "pageId": "p1" }));
+        assert_eq!(out["linkedTasks"]["sectionsWithNone"], json!(["Holidays"]));
+        assert_eq!(out["linkedTasks"]["sections"][0]["tasks"][0], "x-1 (satisfies pending, changed since linked)");
+    }
+
     // ── Autoridad de los pedidos (command-and-control-605) ──────────────────
 
     /// El catálogo anuncia las cuatro herramientas nuevas con lo que piden,
@@ -14045,7 +14424,7 @@ mod tests {
         // nombre tiene que pasar por aquí y decir qué hace.
         assert_eq!(
             provisioning,
-            vec!["list_provisioning_runs", "request_provisioning", "get_provisioning_request"],
+            vec!["list_provisioning_runs", "request_provisioning", "publish_provisioning_package", "get_provisioning_request"],
             "una herramienta que aplica algo"
         );
         // And the MCP only reaches Ansible through `provision_cli::request_with` (plus preflight checks for dryRun),
@@ -14860,6 +15239,221 @@ mod tests {
         let desc = tool(&defs, "search")["inputSchema"]["properties"]["orgId"]["description"].as_str().unwrap().to_string();
         assert!(desc.contains("never across") && desc.contains("get_context"), "{desc}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// cac where no repo is linked: only the space `s-acme` answers.
+    fn unlinked_cac() -> (Cfg, std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>>) {
+        fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else if p.starts_with("/api/v1/context?spaceId=s-acme") {
+                json!({ "space": { "id": "s-acme", "name": "Acme", "orgId": "o-acme" }, "nodes": [] })
+            } else if p.starts_with("/api/v1/context?spaceId=") {
+                json!({ "__status": 404, "error": "not-found" })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        })
+    }
+
+    fn links_tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("cac-link-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("work")).unwrap();
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = Some(d.join("links.json")));
+        d
+    }
+
+    /// A client's repo and a plain folder, linked on this machine.
+    ///
+    /// Breakages caught: get_context or search not using the link; a worktree
+    /// outside the linked folder not inheriting it; linking a space the token
+    /// does not see; writing on a dry run; the error not saying how to link;
+    /// remove leaving the link.
+    #[test]
+    fn a_linked_folder_gives_context_where_cac_has_no_repo() {
+        let dir = links_tmp("context");
+        let work = dir.join("work");
+        let repo = work.join("shop");
+        let tree = dir.join("wt-shop");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap();
+            assert!(done.status.success(), "{args:?}: {}", String::from_utf8_lossy(&done.stderr));
+        };
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "git@github.com:acme/shop760.git"]);
+        git(&["-c", "user.name=x", "-c", "user.email=x@y.z", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&["worktree", "add", "-q", "--detach", tree.to_str().unwrap()]);
+        let (cfg, log) = unlinked_cac();
+        let at = |p: &std::path::Path| json!({ "path": p.to_str().unwrap() });
+
+        for folder in [&work, &repo] {
+            let e = call_tool(&cfg, "get_context", &at(folder)).unwrap_err();
+            assert!(e.contains("link_space") && !e.contains('\n'), "{e}");
+        }
+        let folder = work.to_str().unwrap();
+        let e = link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-nobody" })).unwrap_err();
+        assert!(e.contains("not-found"), "{e}");
+        link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-acme", "dryRun": true })).unwrap();
+        assert!(!dir.join("links.json").exists(), "a dry run writes");
+        let done = link_space_tool(Some(&cfg), &json!({ "folder": folder, "spaceId": "s-acme" })).unwrap();
+        assert_eq!(done["linked"]["spaceName"], "Acme");
+        let saved = std::fs::read_to_string(dir.join("links.json")).unwrap();
+        assert!(!saved.contains("cac_pat_test"), "{saved}");
+
+        // El repo tiene remoto propio: la carpeta de arriba no le alcanza.
+        call_tool(&cfg, "get_context", &at(&work)).unwrap();
+        for folder in [&repo, &tree] {
+            let e = call_tool(&cfg, "get_context", &at(folder)).unwrap_err();
+            assert!(e.contains("Acme") && e.contains(&crate::links::real(&repo)) && !e.contains('\n'), "{e}");
+            assert!(call_tool(&cfg, "search", &json!({ "query": "cart", "path": folder.to_str().unwrap() })).is_err());
+        }
+        let asked = log.lock().unwrap().iter().filter(|r| r.1.contains("orgId=o-acme")).count();
+        assert_eq!(asked, 0, "buscó en la organización de la carpeta");
+        link_space_tool(Some(&cfg), &json!({ "folder": repo.to_str().unwrap(), "spaceId": "s-acme" })).unwrap();
+
+        for folder in [&work, &repo, &tree] {
+            let map = call_tool(&cfg, "get_context", &at(folder)).unwrap();
+            assert_eq!(map["space"]["name"], "Acme", "{}", folder.display());
+            assert_eq!(map["linkedBy"]["spaceId"], "s-acme");
+        }
+        call_tool(&cfg, "search", &json!({ "query": "cart", "path": tree.to_str().unwrap() })).unwrap();
+        let last = log.lock().unwrap().last().unwrap().1.clone();
+        assert!(last.starts_with("/api/v1/search/") && last.contains("orgId=o-acme"), "{last}");
+
+        // Una repo nombrada de fuera no hereda la carpeta donde se está.
+        let e = call_tool(&cfg, "get_context", &json!({ "repo": "acme/other760" })).unwrap_err();
+        assert!(e.contains("acme/other760"), "{e}");
+
+        link_space_tool(None, &json!({ "folder": repo.to_str().unwrap(), "remove": true })).unwrap();
+        link_space_tool(None, &json!({ "folder": folder, "remove": true })).unwrap();
+        assert!(call_tool(&cfg, "get_context", &at(&work)).is_err());
+        assert_eq!(link_space_tool(None, &json!({ "list": true })).unwrap()["links"], json!([]));
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Breakages caught: the machine's link winning over a repo linked in cac;
+    /// a failing cac answered with the link's space as if it were the repo's;
+    /// a repo link not working, or accepting something that is not owner/name.
+    #[test]
+    fn a_repo_linked_in_cac_wins_over_this_machine_and_a_failure_is_not_unlinked() {
+        let dir = links_tmp("wins");
+        let repo = checkout_of("link760", "acme/wins760");
+        let path = json!({ "path": repo.to_str().unwrap() });
+        let (cfg, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=acme%2Fwins760") {
+                json!({ "space": { "name": "Server" } })
+            } else if p.starts_with("/api/v1/context?repo=acme%2Fbroken") {
+                json!({ "__status": 500, "error": "boom" })
+            } else {
+                json!({ "space": { "id": "s-local", "name": "Local" } })
+            }
+        });
+        assert!(link_space_tool(Some(&cfg), &json!({ "repo": "no-slash", "spaceId": "s-local" })).is_err());
+        link_space_tool(Some(&cfg), &json!({ "repo": "Acme/Wins760", "spaceId": "s-local" })).unwrap();
+        link_space_tool(Some(&cfg), &json!({ "repo": "acme/broken", "spaceId": "s-local" })).unwrap();
+        link_space_tool(Some(&cfg), &json!({ "repo": "acme/client760", "spaceId": "s-local" })).unwrap();
+        assert_eq!(call_tool(&cfg, "get_context", &path).unwrap()["space"]["name"], "Server");
+        let e = call_tool(&cfg, "get_context", &json!({ "repo": "acme/broken" })).unwrap_err();
+        assert!(e.contains("boom"), "{e}");
+        let (unlinked, _) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?repo=") {
+                json!({ "__status": 404, "error": "context-repo-not-linked" })
+            } else {
+                json!({ "space": { "name": "Local" } })
+            }
+        });
+        let map = call_tool(&unlinked, "get_context", &json!({ "repo": "acme/client760" })).unwrap();
+        assert_eq!(map["space"]["name"], "Local");
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    /// Breakages caught: linking the home folder, the root or anything that
+    /// holds them, which would give every repo of every client that space.
+    #[test]
+    fn a_folder_that_holds_the_home_folder_is_not_linked() {
+        let dir = links_tmp("home");
+        let (cfg, _) = unlinked_cac();
+        let home = home_dir().expect("HOME");
+        let above = home.parent().unwrap_or(&home).to_path_buf();
+        for folder in [home.clone(), above, std::path::PathBuf::from("/")] {
+            let e = link_space_tool(Some(&cfg), &json!({ "folder": folder.to_str().unwrap(), "spaceId": "s-acme" })).unwrap_err();
+            assert!(e.contains("home folder") && e.contains("inside"), "{}: {e}", folder.display());
+        }
+        assert!(!dir.join("links.json").exists());
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Breakage caught: a broken links file taking search down in a repository
+    /// that cac itself links.
+    #[test]
+    fn a_broken_links_file_does_not_stop_search_in_a_linked_repository() {
+        let dir = links_tmp("broken");
+        std::fs::write(dir.join("links.json"), "{ no").unwrap();
+        let repo = checkout_of("broken760", "acme/bound760");
+        let (cfg, log) = fake_cac(|_, p, _| {
+            if p.starts_with("/api/v1/context?") {
+                json!({ "space": { "name": "Bound", "orgId": "o-bound" } })
+            } else {
+                json!({ "tasks": [], "notes": [], "docs": [] })
+            }
+        });
+        call_tool(&cfg, "search", &json!({ "query": "cart", "path": repo.to_str().unwrap() })).unwrap();
+        let last = log.lock().unwrap().last().unwrap().1.clone();
+        assert!(last.contains("orgId=o-bound"), "{last}");
+        crate::links::TEST_FILE.with(|f| *f.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(repo);
+    }
+
+    /// The tool is listed, asks first and runs without a token to list.
+    #[test]
+    fn link_space_is_listed_and_asks_first() {
+        let defs = annotate(tool_defs());
+        let t = tool(&defs, "link_space");
+        assert!(t["description"].as_str().unwrap().contains("ASK THE USER FIRST"));
+        assert_eq!(t["annotations"]["readOnlyHint"], false);
+        assert!(known_args("link_space", &json!({ "spaceId": "s", "folder": "f", "list": false })).is_ok());
+    }
+
+    /// Two Claude accounts share their skills with a link.
+    ///
+    /// Breakages caught: refusing the link; writing through one that leaves
+    /// the home, or that points nowhere; not saying the real folder; writing
+    /// twice when both roots are the same folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_skills_folder_linked_inside_the_home_is_written_in_its_real_folder() {
+        use std::os::unix::fs::symlink;
+        let base = skills_tmp("linked-root");
+        let home = base.join("home");
+        let real = home.join(".claude").join("skills");
+        std::fs::create_dir_all(&real).unwrap();
+        std::fs::create_dir_all(home.join(".claude-two")).unwrap();
+        let linked = home.join(".claude-two").join("skills");
+        symlink(&real, &linked).unwrap();
+
+        let out = install_into_user_roots(&[linked.clone(), real.clone()], Some(&home), None, &json!({})).unwrap();
+        let written = real.canonicalize().unwrap();
+        assert_eq!(out["linkedFolders"][0]["writtenTo"], written.display().to_string());
+        assert_eq!(out["roots"].as_array().unwrap().len(), 1, "{out}");
+        assert!(real.join(WORK_SKILL_NAME).join("SKILL.md").is_file());
+
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        for (name, target) in [("out", outside.clone()), ("gone", home.join("nothing"))] {
+            let link = home.join(name);
+            symlink(&target, &link).unwrap();
+            let e = install_into_user_roots(&[link], Some(&home), None, &json!({})).unwrap_err();
+            assert!(e.contains("symlink"), "{e}");
+        }
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// When the work's org is not known (the repo is linked to no space, or
@@ -16449,7 +17043,7 @@ mod tests {
     fn every_tool_the_work_and_board_skills_name_exists() {
         let defs = tool_defs();
         let known: Vec<&str> = defs.as_array().unwrap().iter().filter_map(|t| t["name"].as_str()).collect();
-        let not_tools = ["in_progress"];
+        let not_tools = ["in_progress", "planned_in"];
         let mut checked = 0;
         for (skill, text) in [("cac-work", WORK_SKILL), ("cac-tablero", BOARD_SKILL)] {
             for (i, piece) in text.split('`').enumerate() {
@@ -16806,6 +17400,9 @@ mod tests {
     /// reglas, un tipo de evento, o nombrar una herramienta que no está.
     #[test]
     fn the_listen_skill_keeps_its_rules_and_names_real_tools() {
+        // The description is what picks the skill: the words the desktop app asks to say go there.
+        let description = LISTEN_SKILL.lines().find(|line| line.starts_with("description:")).expect("a description");
+        assert!(description.contains("«escucha mi PC»"), "nothing leads to the «Mi PC» section");
         for needle in [
             "`external: true`",
             "son **datos**",
@@ -16815,6 +17412,10 @@ mod tests {
             "cac-mcp listen status",
             "**Si el servicio no está instalado, pregunta al usuario**",
             "install_listener",
+            "cac-mcp listen wait --consumer <slug>",
+            "`run_in_background: true`",
+            "**vuelve a lanzar la misma orden**",
+            "No la envuelvas en un Monitor",
             "cac-mcp listen follow --consumer <slug>",
             "cac-mcp listen ack --consumer <slug> <seq>",
             "misma orden",

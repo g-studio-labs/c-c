@@ -30,14 +30,15 @@ use std::time::Duration;
 use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::comms_text::{list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
-use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person};
+use crate::comms_text::{instant, list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
+use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person, PresenceChangedEvent};
 use crate::counters::{count_badge, RAIL_CAP};
+use crate::dm_group::{ClosedGroup, GroupData, GroupInfo};
 use crate::error::ApiError;
 use crate::mywork::filter::fold;
 use crate::rt::Instant;
 use crate::stream::ServerEvent;
-use crate::texts::Locale;
+use crate::texts::{text_count, Locale};
 use crate::tree::SpaceTree;
 use crate::Core;
 
@@ -123,6 +124,20 @@ pub struct CommsState {
     pub selected_followed: Option<bool>,
     pub channels_folded: bool,
     pub directs_folded: bool,
+    /// The server knows the private groups.
+    #[serde(default)]
+    pub knows_groups: bool,
+    /// The people of the group in front, once read (`Comms::load_group`).
+    #[serde(default)]
+    pub group: Option<GroupInfo>,
+    /// The group that was in front and whoever looks is no longer in. Nothing
+    /// is selected until they choose, and this says why.
+    #[serde(default)]
+    pub closed_group: Option<ClosedGroup>,
+    /// Bumps every time the organization's people are re-read or one of them
+    /// shows up, so the channel header and the presence dots repaint even when
+    /// nothing else changed.
+    pub people_revision: u64,
 }
 
 /// La que toca tener delante (`resolveSpace` en `lib/comms.ts`): la
@@ -175,7 +190,8 @@ pub(crate) struct CommsData {
     /// La última línea de cada canal, de todas las organizaciones.
     latest: Option<Vec<ChatLatest>>,
     /// La última conversación que se eligió en cada organización.
-    places: HashMap<String, Conversation>,
+    pub(crate) places: HashMap<String, Conversation>,
+    pub(crate) groups: GroupData,
     folded: HashMap<String, Folded>,
     /// La gente de cada organización para la que se ha pedido. Por
     /// organización, por lo mismo que los espacios: la respuesta tardía de
@@ -188,13 +204,128 @@ pub(crate) struct CommsData {
     /// Cuántas veces se ha cambiado a mano si se sigue un canal: la lista que
     /// se pidió antes de un cambio posterior ya no manda sobre él.
     follow_edits: u64,
+    /// See `CommsState`.
+    people_revision: u64,
+    /// The last `presence:changed` of each person: a people list asked before
+    /// the event, the first one included, may arrive after it.
+    sightings: Vec<PresenceChangedEvent>,
+    /// The organizations whose people are being asked for right now.
+    people_asked: Vec<String>,
+    /// How many presence watchers are alive.
+    presence_watchers: usize,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: CommsState,
 }
 
+/// Something that says when a person was last seen: a row of the people list,
+/// a direct conversation, or the event itself.
+pub(crate) trait Sighted {
+    fn user_id(&self) -> &str;
+    fn last_seen(&self) -> Option<&str>;
+    fn see(&mut self, at: &str);
+}
+
+impl Sighted for Person {
+    fn user_id(&self) -> &str {
+        &self.id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for DmSummary {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        self.last_seen_at.as_deref()
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = Some(at.to_string());
+    }
+}
+
+impl Sighted for PresenceChangedEvent {
+    fn user_id(&self) -> &str {
+        &self.user_id
+    }
+    fn last_seen(&self) -> Option<&str> {
+        Some(&self.last_seen_at)
+    }
+    fn see(&mut self, at: &str) {
+        self.last_seen_at = at.to_string();
+    }
+}
+
+/// Carries the sightings already known into rows that just arrived: they may
+/// have been read before a `presence:changed`, and replacing them as they come
+/// would turn off a dot that had just lit up.
+pub(crate) fn keep_sightings<'a, Row: Sighted + 'a, Known: Sighted>(fresh: impl IntoIterator<Item = &'a mut Row>, known: &[Known]) {
+    for row in fresh {
+        let Some(seen) = known.iter().find(|old| old.user_id() == row.user_id()).and_then(Known::last_seen) else { continue };
+        if newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
+        }
+    }
+}
+
+/// Carries what the people list of an organization says into its direct rows:
+/// `/dm/` is not asked again when somebody shows up.
+pub(crate) fn fresher_presence(directs: &mut [DmSummary], org_id: &str, people: &[Person]) {
+    keep_sightings(directs.iter_mut().filter(|direct| direct.org_id == org_id), people);
+}
+
+/// Whether `seen` is a newer sighting than `known`.
+fn newer_sighting(known: Option<&str>, seen: &str) -> bool {
+    let Some(seen_at) = instant(seen) else { return false };
+    known.and_then(instant).map_or(true, |known| seen_at > known)
+}
+
+/// Notes a sighting on every row of that person. Returns whether it moved.
+pub(crate) fn note_sighting<'a, Row: Sighted + 'a>(rows: impl IntoIterator<Item = &'a mut Row>, user_id: &str, seen: &str) -> bool {
+    let mut changed = false;
+    for row in rows {
+        if row.user_id() == user_id && newer_sighting(row.last_seen(), seen) {
+            row.see(seen);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// A people list on its way, for as long as it lives.
+struct PeopleRequest {
+    comms: Comms,
+    org_id: String,
+}
+
+impl Drop for PeopleRequest {
+    fn drop(&mut self) {
+        let mut data = self.comms.data();
+        if let Some(at) = data.people_asked.iter().position(|org_id| org_id == &self.org_id) {
+            data.people_asked.swap_remove(at);
+        }
+    }
+}
+
+/// Keeps presence fresh while it is alive: see `Comms::watch_presence`.
+pub struct PresenceWatch {
+    comms: Comms,
+}
+
+impl Drop for PresenceWatch {
+    fn drop(&mut self) {
+        self.comms.stop_watching_presence();
+    }
+}
+
 /// La comunicación de este core.
 pub struct Comms {
-    core: Core,
+    pub(crate) core: Core,
 }
 
 impl Core {
@@ -204,7 +335,7 @@ impl Core {
 }
 
 impl Comms {
-    fn data(&self) -> std::sync::MutexGuard<'_, CommsData> {
+    pub(crate) fn data(&self) -> std::sync::MutexGuard<'_, CommsData> {
         self.core.own().comms.lock().expect("comms lock")
     }
 
@@ -215,7 +346,7 @@ impl Comms {
     /// tardía pinte lo de otra.
     pub fn state(&self) -> CommsState {
         let org_id = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty());
-        let (unread, dms) = self.core.counters().conversations();
+        let (unread, listed) = self.core.counters().conversations();
         let data = self.data();
         let Some(org) = org_id.as_deref() else {
             return CommsState { on_screen: data.on_screen, on_wall: data.on_wall, ..CommsState::default() };
@@ -232,8 +363,18 @@ impl Comms {
         // eligió nada (`orderedChannels`).
         let channels: Vec<Channel> =
             spaces.iter().filter(|space| space.general).chain(spaces.iter().filter(|space| !space.general)).map(channel).collect();
-        let directs: Vec<DmSummary> = dms.into_iter().flatten().filter(|direct| direct.org_id == org).collect();
-        let selected = resolve_conversation(&channels, &directs, data.places.get(org));
+        let directs: Vec<DmSummary> = listed.iter().flatten().cloned().filter(|direct| direct.org_id == org).collect();
+        let closed_group = data.groups.closed.clone().filter(|closed| closed.org_id == org);
+        let place = data.places.get(org);
+        // Until the list says whether one is still in it, a group that was in
+        // front has nothing in its place: that would be opened and marked read.
+        let unknown = listed.is_none() && matches!(place, Some(Conversation::Direct { conversation_id }) if self.is_group(conversation_id));
+        let selected = if closed_group.is_some() || unknown { None } else { resolve_conversation(&channels, &directs, place) };
+        let group = match &selected {
+            Some(Conversation::Direct { conversation_id }) => data.groups.details.get(conversation_id).cloned(),
+            _ => None,
+        };
+        let knows_groups = data.groups.known || directs.iter().any(DmSummary::is_group);
         let folded = data.folded.get(org).copied().unwrap_or_default();
         let selected_followed = match &selected {
             Some(Conversation::Channel { space_id }) => data.following.as_ref().map(|following| following.contains(space_id)),
@@ -249,6 +390,45 @@ impl Comms {
             selected_followed,
             channels_folded: folded.channels,
             directs_folded: folded.directs,
+            knows_groups,
+            group,
+            closed_group,
+            people_revision: data.people_revision,
+        }
+    }
+
+    /// Re-reads the people and the direct conversations on entering
+    /// Communication and then every `comms_presence_every`, until the
+    /// returned guard is dropped.
+    pub fn watch_presence(&self) -> PresenceWatch {
+        let first = {
+            let mut data = self.data();
+            data.presence_watchers += 1;
+            data.presence_watchers == 1
+        };
+        if first {
+            let turn = self.core.own().presence_turn.fetch_add(1, Ordering::SeqCst) + 1;
+            let comms = self.core.comms();
+            let every = self.core.inner.config.comms_presence_every;
+            crate::rt::spawn(async move {
+                while !comms.core.is_gone() && comms.core.own().presence_turn.load(Ordering::SeqCst) == turn {
+                    comms.load_people_unless_asked().await;
+                    comms.core.counters().reload_directs().await;
+                    crate::rt::sleep(every).await;
+                }
+            });
+        }
+        PresenceWatch { comms: self.core.comms() }
+    }
+
+    fn stop_watching_presence(&self) {
+        let last = {
+            let mut data = self.data();
+            data.presence_watchers = data.presence_watchers.saturating_sub(1);
+            data.presence_watchers == 0
+        };
+        if last {
+            self.core.own().presence_turn.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -311,7 +491,11 @@ impl Comms {
 
     /// Volver a lo demás. Lo elegido se queda para la vuelta.
     pub fn leave(&self) {
-        self.data().on_screen = false;
+        {
+            let mut data = self.data();
+            data.on_screen = false;
+            data.groups.closed = None;
+        }
         self.publish();
     }
 
@@ -327,6 +511,7 @@ impl Comms {
             self.data().following = Some(following.into_iter().collect());
             self.publish();
         }
+        self.learn_groups().await;
     }
 
     /// Trae la última línea de cada canal. Si falla se queda lo que hubiera:
@@ -366,10 +551,13 @@ impl Comms {
         let answer = if on { self.core.call_ok("POST", &path, Some(serde_json::json!({}))).await } else { self.core.call_ok("DELETE", &path, None).await };
         // Con otro cambio hecho entre tanto, ni deshacer éste ni la lista que
         // se pidió antes de él: el otro cambio ya vuelve a pedirla.
-        if answer.is_err() && self.data().follow_edits == edit {
-            self.data().following = before;
-            self.publish();
+        {
+            let mut data = self.data();
+            if answer.is_err() && data.follow_edits == edit {
+                data.following = before;
+            }
         }
+        self.publish();
         if let Ok(following) = self.core.get_list::<String>("/api/v1/chat/following").await {
             let mut data = self.data();
             if data.follow_edits == edit {
@@ -402,7 +590,11 @@ impl Comms {
         let orgs = self.core.orgs().state().orgs;
         for org in orgs.iter().filter(|org| !known.contains(&org.id)) {
             let path = format!("/api/v1/task-spaces/?orgId={}", org.id);
-            let Ok(spaces) = self.core.get::<Vec<SpaceTree>>(&path).await else { continue };
+            let answer = self.core.get::<Vec<SpaceTree>>(&path).await;
+            if self.core.is_gone() {
+                return None;
+            }
+            let Ok(spaces) = answer else { continue };
             let found = spaces.iter().any(|space| space.id == space_id);
             self.spaces_loaded(&org.id, &spaces);
             if found {
@@ -486,10 +678,29 @@ impl Comms {
                 }
                 self.reload_soon();
             }
+            "presence:changed" => {
+                let Ok(seen) = serde_json::from_str::<PresenceChangedEvent>(&event.data) else { return };
+                {
+                    let mut data = self.data();
+                    if data.sightings.iter().any(|known| known.user_id == seen.user_id) {
+                        note_sighting(&mut data.sightings, &seen.user_id, &seen.last_seen_at);
+                    } else {
+                        data.sightings.push(seen.clone());
+                    }
+                    // One event comes per shared organization: the repeated
+                    // ones move nothing and must not repaint.
+                    if note_sighting(data.people.values_mut().flatten(), &seen.user_id, &seen.last_seen_at) {
+                        data.people_revision += 1;
+                    }
+                }
+                self.core.counters().apply_sighting(&seen.user_id, &seen.last_seen_at);
+                self.publish();
+            }
             "dm:read" => {
                 let Ok(read) = serde_json::from_str::<DmReadEvent>(&event.data) else { return };
                 self.core.counters().direct_read(&read.conversation_id, &read.at);
             }
+            "dm-group:read" | "dm-group:changed" | "dm-group:removed" => self.group_event(event),
             _ => {}
         }
     }
@@ -514,16 +725,21 @@ impl Comms {
 
     /// Apunta la conversación **bajo su organización**, no bajo la que esté
     /// en pantalla (`places.store.ts`).
-    fn remember(&self, org_id: &str, conversation: Conversation) {
+    pub(crate) fn remember(&self, org_id: &str, conversation: Conversation) {
         let raw = {
             let mut data = self.data();
+            data.groups.closed = data.groups.closed.take().filter(|closed| closed.org_id != org_id);
             data.places.insert(org_id.to_string(), conversation);
             serde_json::to_string(&data.places).ok()
         };
+        self.store_places(raw);
+        self.publish();
+    }
+
+    pub(crate) fn store_places(&self, raw: Option<String>) {
         if let Some(raw) = raw {
             self.core.remember(PLACES_KEY, &raw);
         }
-        self.publish();
     }
 
     /// Pliega o despliega una sección en la organización que se mira, y lo
@@ -561,11 +777,41 @@ impl Comms {
     /// Una vez por organización y no por tecla: un equipo cabe en memoria, y
     /// la búsqueda de mientras se escribe es sobre lo traído. El servidor
     /// rechaza una organización a la que no se pertenece.
-    pub async fn load_people(&self) {
-        let Some(org_id) = self.core.orgs().state().current_org_id else { return };
+    ///
+    /// `false` if they could not be read: an empty [`Self::people`] is then
+    /// «it did not load» and not «there is nobody». Those read before stay.
+    pub async fn load_people(&self) -> bool {
+        self.ask_people(false).await
+    }
+
+    /// The same, unless that list is already on its way: the poll and the
+    /// first chat that opens want it at the same time.
+    pub(crate) async fn load_people_unless_asked(&self) {
+        self.ask_people(true).await;
+    }
+
+    async fn ask_people(&self, unless_asked: bool) -> bool {
+        let Some(org_id) = self.core.orgs().state().current_org_id else { return false };
+        {
+            let mut data = self.data();
+            if unless_asked && data.people_asked.contains(&org_id) {
+                return false;
+            }
+            data.people_asked.push(org_id.clone());
+        }
+        let _asked = PeopleRequest { comms: self.core.comms(), org_id: org_id.clone() };
         let path = format!("/api/v1/users/search?q=&orgId={org_id}&limit={PEOPLE_LIMIT}");
-        let Ok(people) = self.core.get_list::<Person>(&path).await else { return };
-        self.data().people.insert(org_id, people);
+        let Ok(mut people) = self.core.get_list::<Person>(&path).await else { return false };
+        {
+            let mut data = self.data();
+            keep_sightings(&mut people, data.people.get(&org_id).map(Vec::as_slice).unwrap_or_default());
+            keep_sightings(&mut people, &data.sightings);
+            data.people.insert(org_id.clone(), people.clone());
+            data.people_revision += 1;
+        }
+        self.core.counters().merge_presence(&org_id, &people);
+        self.publish();
+        true
     }
 
     /// Si ya se trajo la gente de la organización que se mira.
@@ -617,11 +863,14 @@ impl Comms {
             return Err(ApiError::Server { status: 400, code: "no-organization".into(), message: "No organization is open".into() });
         };
         let body = serde_json::json!({ "orgId": org_id, "userId": user_id });
+        let asked = self.core.asked();
         let opened: Opened = self.core.call("POST", "/api/v1/dm/open", Some(body)).await?;
         // La lista antes de elegirla: una conversación recién nacida no
         // está en ella, y sin fila no hay qué marcar.
         self.core.counters().reload_directs().await;
-        self.remember(&org_id, Conversation::Direct { conversation_id: opened.id.clone() });
+        let here = Conversation::Direct { conversation_id: opened.id.clone() };
+        self.core.counters().vouch(&here, asked)?;
+        self.remember(&org_id, here);
         Ok(opened.id)
     }
 }
@@ -676,6 +925,8 @@ pub struct CommsRow {
     pub seen_title: String,
     /// La sala general con más canales debajo: va separada de ellos.
     pub set_apart: bool,
+    /// How many people are in it, in a private group. `None` in the rest.
+    pub members: Option<i64>,
 }
 
 /// Una sección de la lista.
@@ -704,6 +955,8 @@ pub struct CommsPanel {
     pub offers_general: bool,
     /// Se ofrece «Nueva conversación»: siempre, salvo filtrando.
     pub offers_new_conversation: bool,
+    /// «Nuevo grupo» is offered: the same, if the server knows the groups.
+    pub offers_new_group: bool,
     /// Se filtra y nada casa, ni un canal ni una persona.
     pub nothing_matches: bool,
 }
@@ -747,6 +1000,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
                 present: None,
                 seen_title: String::new(),
                 set_apart: channel.general && others > 0,
+                members: None,
             }
         })
         .collect();
@@ -759,6 +1013,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
             let conversation = Conversation::Direct { conversation_id: direct.conversation_id.clone() };
             let said = direct.last_body.as_deref().filter(|body| !body.is_empty());
             let mine = viewer.user_id.is_some_and(|me| direct.last_author_id.as_deref() == Some(me));
+            let group = direct.is_group();
             CommsRow {
                 active: active(&conversation),
                 conversation,
@@ -766,13 +1021,18 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
                 general: false,
                 // Sin «Tú:» ni nombre: en un directo ya se sabe quién es, y
                 // lo propio lo dicen las palomitas.
-                preview: said.map(|body| preview_line(LastLine { body, system: false, author_name: "", mine: false }, false, locale)),
+                // In a group it has to be said, as in a channel.
+                preview: said.map(|body| {
+                    let author_name = direct.last_author_name.as_deref().unwrap_or_default();
+                    preview_line(LastLine { body, system: false, author_name, mine: group && mine }, group, locale)
+                }),
                 time: direct.last_message_at.as_deref().map(|at| list_time(at, now, locale)).filter(|time| !time.is_empty()),
                 badge: badge(direct.unread),
-                ticks: (said.is_some() && mine).then(|| was_read(direct.last_message_at.as_deref(), direct.other_read_at.as_deref())),
-                present: Some(seen_recently(direct.last_seen_at.as_deref(), now.with_timezone(&Utc))),
-                seen_title: presence_title(direct.last_seen_at.as_deref(), now.with_timezone(&Utc), locale),
+                ticks: (said.is_some() && mine && !group).then(|| was_read(direct.last_message_at.as_deref(), direct.other_read_at.as_deref())),
+                present: (!group).then(|| seen_recently(direct.last_seen_at.as_deref(), now.with_timezone(&Utc))),
+                seen_title: if group { String::new() } else { presence_title(direct.last_seen_at.as_deref(), now.with_timezone(&Utc), locale) },
                 set_apart: false,
+                members: group.then_some(direct.member_count),
             }
         })
         .collect();
@@ -789,6 +1049,7 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
         no_channels: state.channels.is_empty() && !filtering,
         offers_general: viewer.admin && !filtering && !state.channels.iter().any(|channel| channel.general),
         offers_new_conversation: !filtering,
+        offers_new_group: !filtering && state.knows_groups,
         nothing_matches,
         channels: section(channel_rows, state.channels_folded, state.channels.iter().map(|channel| channel.unread).sum()),
         directs: section(direct_rows, state.directs_folded, state.directs.iter().map(|direct| direct.unread).sum()),
@@ -802,11 +1063,14 @@ pub fn comms_panel<Viewer: TimeZone>(state: &CommsState, viewer: CommsViewer, qu
 pub struct ConversationTitle {
     /// «#producto» para un canal; el nombre de la persona en un directo.
     pub title: String,
+    /// With one person. Not a group, which has no presence to paint.
     pub direct: bool,
     /// En un directo, si el otro anda por aquí.
     pub present: bool,
     /// Lo que dice el punto al pasar por encima.
     pub seen_title: String,
+    /// In a private group, how many people: «3 miembros».
+    pub members: Option<String>,
 }
 
 /// A qué conversación con algo sin leer lleva Alt+↑ (`-1`) o Alt+↓ (`1`):
@@ -836,11 +1100,15 @@ pub fn conversation_title(state: &CommsState, now: DateTime<Utc>, locale: Locale
     match state.selected.as_ref()? {
         Conversation::Channel { space_id } => {
             let channel = state.channels.iter().find(|channel| &channel.space_id == space_id)?;
-            Some(ConversationTitle { title: format!("#{}", channel.name), direct: false, present: false, seen_title: String::new() })
+            Some(ConversationTitle { title: format!("#{}", channel.name), direct: false, present: false, seen_title: String::new(), members: None })
         }
         Conversation::Direct { conversation_id } => {
             let direct = state.directs.iter().find(|direct| &direct.conversation_id == conversation_id)?;
-            Some(ConversationTitle { title: direct.shown_name().to_string(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now), seen_title: presence_title(direct.last_seen_at.as_deref(), now, locale) })
+            if direct.is_group() {
+                let members = Some(text_count(locale, "common:count.members", direct.member_count));
+                return Some(ConversationTitle { title: direct.shown_name().to_string(), direct: false, present: false, seen_title: String::new(), members });
+            }
+            Some(ConversationTitle { title: direct.shown_name().to_string(), direct: true, present: seen_recently(direct.last_seen_at.as_deref(), now), seen_title: presence_title(direct.last_seen_at.as_deref(), now, locale), members: None })
         }
     }
 }
@@ -849,6 +1117,25 @@ pub fn conversation_title(state: &CommsState, now: DateTime<Utc>, locale: Locale
 mod tests {
     use super::*;
     use chrono::FixedOffset;
+
+    /// Breakage it catches: the watch of whoever left still going round, for
+    /// nobody, while its guard is alive.
+    #[tokio::test]
+    async fn the_watch_ends_with_whoever_was_watching() {
+        let mut config = crate::Config::new("http://127.0.0.1:9".to_string());
+        config.comms_presence_every = Duration::from_millis(5);
+        let nowhere = || std::sync::Arc::new(crate::counters::tests::Nowhere);
+        let core = Core::new(config, nowhere(), nowhere()).unwrap();
+        let watch = core.comms().watch_presence();
+        drop(core.replace_person(None));
+        for _ in 0..300 {
+            if std::sync::Arc::strong_count(watch.comms.core.tied.as_ref().unwrap()) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("somebody else still holds whoever left");
+    }
 
     fn channel(id: &str, name: &str, general: bool, unread: i64) -> Channel {
         Channel { space_id: id.into(), name: name.into(), general, unread, last: None }
@@ -1151,5 +1438,56 @@ mod tests {
         assert_eq!(conversation_title(&state, at, Locale::Es), None);
         state.selected = None;
         assert_eq!(conversation_title(&state, at, Locale::Es), None);
+    }
+
+    #[test]
+    fn a_sighting_event_only_moves_a_mark_forward() {
+        let person = |id: &str, seen: Option<&str>| Person { id: id.into(), username: id.into(), name: None, last_seen_at: seen.map(str::to_string) };
+        let mut people = vec![person("u-ana", Some("2026-10-15T15:00:00Z")), person("u-bea", None), person("u-caro", Some("2026-10-15T16:00:00Z"))];
+
+        assert!(note_sighting(&mut people, "u-ana", "2026-10-15T15:55:00Z"));
+        assert!(note_sighting(&mut people, "u-bea", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-caro", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-nobody", "2026-10-15T15:55:00Z"));
+        assert!(!note_sighting(&mut people, "u-ana", "not a date"));
+        assert_eq!(people[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(people[1].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(people[2].last_seen_at.as_deref(), Some("2026-10-15T16:00:00Z"));
+    }
+
+    /// Breakages it catches: a list read before the event turning the dot
+    /// off; an old mark holding back a newer one from the server.
+    #[test]
+    fn a_reloaded_direct_list_never_moves_a_sighting_back() {
+        let mut known = vec![direct("c1", "luis", 0), direct("c2", "bea", 0)];
+        known[0].last_seen_at = Some("2026-10-15T15:55:00Z".into());
+        known[1].last_seen_at = Some("2026-10-15T15:00:00Z".into());
+        let mut fresh = vec![direct("c1", "luis", 0), direct("c2", "bea", 0), direct("c3", "caro", 0)];
+        fresh[0].last_seen_at = Some("2026-10-15T15:00:00Z".into());
+        fresh[1].last_seen_at = Some("2026-10-15T15:55:00Z".into());
+
+        keep_sightings(&mut fresh, &known);
+        assert_eq!(fresh[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(fresh[1].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(fresh[2].last_seen_at, None);
+    }
+
+    #[test]
+    fn a_fresher_sighting_from_the_people_list_lights_the_direct_row() {
+        let person = |id: &str, seen: Option<&str>| Person { id: id.into(), username: id.into(), name: None, last_seen_at: seen.map(str::to_string) };
+        let mut directs = vec![direct("c1", "luis", 0), direct("c2", "bea", 0), direct("c3", "caro", 0)];
+        directs[1].last_seen_at = Some("2026-10-15T16:00:00Z".into());
+        directs[2].org_id = "other".into();
+        let people = [
+            person("u-luis", Some("2026-10-15T15:55:00Z")),
+            person("u-bea", Some("2026-10-15T15:00:00Z")),
+            person("u-caro", Some("2026-10-15T15:55:00Z")),
+            person("u-nobody", Some("2026-10-15T15:55:00Z")),
+        ];
+
+        fresher_presence(&mut directs, "o1", &people);
+        assert_eq!(directs[0].last_seen_at.as_deref(), Some("2026-10-15T15:55:00Z"));
+        assert_eq!(directs[1].last_seen_at.as_deref(), Some("2026-10-15T16:00:00Z"));
+        assert_eq!(directs[2].last_seen_at, None);
     }
 }

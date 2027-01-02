@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { Loader2, UserRound } from "lucide-react";
 import { toast } from "sonner";
 
+import { PasskeysSection } from "@/components/PasskeysSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { api, refreshSession } from "@/lib/api";
 import { useT } from "@/lib/i18n";
+import { isWebBuild } from "@/lib/platform";
 import { useAuthStore } from "@/store/auth.store";
 import type { APIResponse } from "@/types/auth";
 
@@ -105,6 +107,8 @@ export default function Profile() {
           {guardando && <Loader2 className="mr-1 size-3.5 animate-spin" />}
           {guardando ? t("nav:profile.saving") : t("nav:profile.save")}
         </Button>
+
+        {isWebBuild && <PasskeysSection />}
       </div>
     </div>
   );

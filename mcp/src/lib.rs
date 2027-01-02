@@ -21,6 +21,7 @@
 #![recursion_limit = "512"]
 
 pub mod ansible;
+mod ansible_vars;
 pub mod claude_code;
 pub mod desktop_update;
 pub mod dropped;
@@ -28,15 +29,21 @@ pub mod files;
 pub mod hooks_install;
 pub mod host;
 pub mod image;
+pub mod links;
+mod task_links;
 pub mod listen;
 pub mod listen_launchd;
 pub mod listen_service;
+mod listen_wait;
 pub mod op;
+pub mod interrupt;
+pub mod package;
 pub mod pdf;
 pub mod provision_cli;
 mod server;
 pub mod ssh_agent;
 pub mod text_file;
 pub mod update;
+pub mod pc;
 
 pub use server::{serve, tool_catalog, Host};

@@ -304,6 +304,22 @@ mod tests {
         assert!(!keyboard_after, "el hover sigue apagado");
     }
 
+    /// The browser is the main way in: its button sits above the username and
+    /// password form. Breaks it catches: putting it back under the password.
+    #[gpui_kit::test]
+    fn the_browser_button_comes_before_the_password_form(cx: &mut TestAppContext) {
+        let server = FakeServer::start();
+        server.install(cx);
+        let (window, _) = open(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let top = |id: &'static str| f32::from(window.find(id).bounds().origin.y);
+            assert!(top("sign-in-browser") < top("sign-in-username"));
+            assert!(top("sign-in-username") < top("sign-in-submit"));
+        })
+        .unwrap();
+    }
+
     /// Escribir usuario y contraseña y pulsar «Entrar» abre la app.
     ///
     /// Roturas que atrapa: que el botón no mande nada; que lo escrito no sea

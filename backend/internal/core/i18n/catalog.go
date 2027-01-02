@@ -17,6 +17,11 @@ var catalogo = map[string]map[Locale]string{
 		EN: "{{who}} wrote to you",
 		ES: "{{who}} te escribió",
 	},
+	// In a private group: who and where, never the text.
+	"notify.dm.group.wrote": {
+		EN: "{{who}} in {{group}}",
+		ES: "{{who}} en {{group}}",
+	},
 	"notify.dm.new": {
 		EN: "New direct message",
 		ES: "Mensaje directo nuevo",

@@ -6,7 +6,11 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useState } from "react";
 
-import { useAuth } from "@/hooks/use-auth";
+import { startSession, useAuth } from "@/hooks/use-auth";
+import { usePasskeySignIn } from "@/hooks/use-passkey-sign-in";
+import { passkeyErrorText } from "@/lib/passkey-errors";
+import { passkeyApi } from "@/lib/passkeys";
+import { PasskeyButton } from "@/components/PasskeyButton";
 import { publicAccount } from "@/lib/account-links";
 import { codigoDe } from "@/lib/api";
 import { phraseFor } from "@/lib/server-errors";
@@ -38,6 +42,19 @@ export default function Login() {
   const continueAsGuest = useAuthStore((s) => s.continueAsGuest);
   const signedIn = useAuthStore((s) => !!s.accessToken);
   const [error, setError] = useState<string | null>(null);
+
+  // Passkeys are bound to the web's origin, so only the web build offers them.
+  // The desktop app gets them by signing in through the browser.
+  const passkey = usePasskeySignIn({
+    enabled: isWebBuild && !signedIn,
+    begin: passkeyApi.signInOptions,
+    finish: async (answer) => {
+      setError(null);
+      startSession(await passkeyApi.signIn(answer));
+      navigate("/overview", { replace: true });
+    },
+    onError: (err) => setError(passkeyErrorText(err)),
+  });
 
   const enterAsGuest = () => {
     continueAsGuest();
@@ -146,7 +163,7 @@ export default function Login() {
               <Input
                 id="username"
                 placeholder="admin"
-                autoComplete="username"
+                autoComplete={passkey.supported ? "username webauthn" : "username"}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -190,6 +207,8 @@ export default function Login() {
               {isSubmitting ? t("common:misc.signingIn") : t("common:misc.signIn")}
             </Button>
           </form>
+
+          {passkey.supported && <PasskeyButton busy={passkey.busy} onClick={() => void passkey.start()} />}
 
           {isWebBuild && (
             <Link

@@ -29,6 +29,9 @@ type PushSubscription struct {
 	Endpoint string `gorm:"type:text;uniqueIndex;not null" json:"endpoint"`
 	P256dh   string `gorm:"type:varchar(200);not null" json:"-"`
 	Auth     string `gorm:"type:varchar(100);not null" json:"-"`
+	// SessionID is the signed-in device that subscribed, so closing it stops its
+	// pushes. Empty on rows from before it was recorded.
+	SessionID string `gorm:"type:varchar(36);not null;default:''" json:"-"`
 	// UserAgent: para que la persona reconozca cuál es cada dispositivo.
 	UserAgent string `gorm:"type:varchar(300)" json:"userAgent"`
 	// LastOkAt: el último aviso que el servicio de push aceptó. Uno que lleva

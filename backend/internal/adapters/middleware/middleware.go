@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -159,7 +160,7 @@ var patAuth PATAuthenticator
 // seenRecorder notes that an account is around. Optional: set at wiring time,
 // and absent in the tests that build the middleware on its own — which is why
 // this is a function and not a repository handle.
-type SeenRecorder func(userID string)
+type SeenRecorder func(userID string, orgIDs []string)
 
 var seenRecorder SeenRecorder
 
@@ -257,6 +258,15 @@ func AuthMiddleware(next http.Handler) http.Handler {
 			return
 		}
 
+		if err := handler.SessionAlive(claims); err != nil {
+			if errors.Is(err, handler.ErrSessionClosed) {
+				handler.SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", err.Error())
+				return
+			}
+			handler.SendErrorResponse(w, http.StatusInternalServerError, "Could not check the session", "session-check-failed")
+			return
+		}
+
 		// Una sesión de la versión web no toca lo que es sólo del escritorio
 		// (servidores, tokens personales). Ver domain.DesktopOnlyPath.
 		if claims.Web && domain.DesktopOnlyPath(r.URL.Path) {
@@ -269,7 +279,7 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		// access token path: a token is a machine, and "when was this person
 		// last around" is a question about people.
 		if seenRecorder != nil {
-			seenRecorder(claims.UserID)
+			seenRecorder(claims.UserID, claims.OrgIDs())
 		}
 
 		// Por dónde entró la escritura. Se lee aquí y no en cada handler porque
@@ -407,6 +417,11 @@ var patWritable = []struct {
 	// Enlazar a mano una PR a una tarea: añade un enlace y una línea al hilo,
 	// no pisa nada. Lo que se lee de GitHub lo lee la App de la org.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/git/prs/?$`), domain.ScopeTasksWrite},
+	// Typed links of a task to its documentation (command-and-control-764):
+	// link, review and remove, the same three the MCP calls.
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/?$`), domain.ScopeTasksWrite},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/[^/]+/review/?$`), domain.ScopeTasksWrite},
+	{http.MethodDelete, regexp.MustCompile(`^/api/v1/tasks/[^/]+/links/[^/]+$`), domain.ScopeTasksWrite},
 	// Enlazar una tarea con su to-do, mensaje o tarjeta de Basecamp (MCP
 	// `link_basecamp`): añade un enlace, como el de una PR. Soltarlo quita lo
 	// que alguien dejó, así que pide manage. El id es el del recording, un
@@ -418,6 +433,11 @@ var patWritable = []struct {
 	// «por contestar» que lee todo el equipo; el ensayo va por la misma ruta,
 	// y el handler pide además ser admin de la org.
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/basecamp/backfill/?$`), domain.ScopeTasksManage},
+	// La marca «no se espera respuesta» de una persona de Basecamp (MCP
+	// `basecamp_mark_person`, command-and-control-768). Manage: quita hilos de
+	// lo que el equipo ve como pendiente. El handler pide admin de la org y deja
+	// el emparejado con un usuario, que comparte esta ruta, para una persona.
+	{http.MethodPut, regexp.MustCompile(`^/api/v1/organizations/[^/]+/basecamp/people/[0-9]+$`), domain.ScopeTasksManage},
 	// Documentación: añadir al final de una sección y registrar una decisión.
 	//
 	// Las dos sólo añaden. `append` concatena en la base sin leer antes, así que
@@ -599,6 +619,10 @@ var patWritable = []struct {
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/servers/[^/]+/provisioning-requests/[^/]+/reverify$`), domain.ScopeServersManage},
 	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/server-templates/?$`), domain.ScopeServersManage},
 	{http.MethodPut, regexp.MustCompile(`^/api/v1/organizations/[^/]+/server-templates/[^/]+$`), domain.ScopeServersManage},
+	// Playbook packages: publishing a version proposes content, it runs
+	// nothing; running it keeps asking for a rehearsal and a person.
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/provisioning-packages/?$`), domain.ScopeServersManage},
+	{http.MethodPost, regexp.MustCompile(`^/api/v1/organizations/[^/]+/provisioning-packages/[^/]+/versions$`), domain.ScopeServersManage},
 	// Compartir una página fuera de la organización, y cerrar el enlace. Con su
 	// propio permiso: ver ScopeDocsShare. Listar —los de una página o los de
 	// toda la organización (`GET /organizations/{id}/doc-shares`,

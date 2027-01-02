@@ -13,12 +13,78 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**1-ene, grupos privados dentro de Directos: el servidor**
+(command-and-control-798): una conversación de varias personas que sólo existe
+para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin
+pantalla: las apps instaladas no los reciben (`groups=1` los pide). Deshacer:
+desplegar el servidor anterior, que arranca con grupos guardados y no los
+enseña.
+
+**1-ene, grupos privados: el core** (command-and-control-798): lista, hilo,
+líneas de sistema, crear, renombrar, personas y salir, para todas las apps. Con
+un servidor que no los conoce no se ofrecen. Sin pantalla todavía; la fachada
+móvil va en `command-and-control-798-mobile`, sobre la línea de Android.
+
+**24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
+relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
+`listen wait` con «Mi PC» (761) y marcar «no se espera respuesta» (768). Subida
+de versión en PR; publicar (`mcp-release.yml`, después `desktop-release.yml` con
+los tres sistemas) lo hace una persona. La app de Tauri (`vX.Y.Z`) y la de
+Android no salen en esta tanda. Deshacer el aviso de versión: revertir
+`mcp/VERSION` y `desktop/VERSION` en `main`.
+
+**24-dic, `basecamp_mark_person` con token personal**
+(command-and-control-768): la marca «no se espera respuesta» se puede poner con
+`tasks:manage` y siendo admin de la organización; emparejar a una persona con un
+usuario sigue pidiendo una sesión de persona. En `main` (#206); basta con
+el backend desplegado.
+
+**24-dic, enlaces con tipo de tarea a documentación** (command-and-control-764
+y 765): `satisfies`, `planned_in` y `documents`, a página o sección, con la
+versión leída; `get_task` trae primero lo que hay que cumplir, con su texto, y
+si cambió. En `main` (#204, #207), revisado y con el backend desplegado; el MCP
+y la nativa salen en la versión de arriba. Migración: columnas nuevas en
+`graph_links` e índice `idx_graph_links_typed`, sola al arrancar. Deshacer:
+`DELETE FROM graph_links WHERE rel IN ('satisfies','planned_in','documents'); DROP INDEX IF EXISTS idx_graph_links_typed; ALTER TABLE graph_links DROP COLUMN IF EXISTS linked_hash, DROP COLUMN IF EXISTS to_title, DROP COLUMN IF EXISTS to_heading, DROP COLUMN IF EXISTS reviewed_at, DROP COLUMN IF EXISTS reviewed_by;`
+
+**23-dic, contexto de cac en el repo de un cliente** (command-and-control-760):
+una carpeta o un repo se liga a un espacio en la máquina (`link_space`); los
+hooks y `get_context` lo usan, y sin contexto se dice en una línea.
+`install_skill` sigue la carpeta de skills enlazada dentro del home. En `main`
+(#201): tras instalar el MCP 1.52.0 faltan `install_hooks` y ligar la carpeta.
+
+**23-dic, «Mi PC», lo que dejó la revisión** (command-and-control-757): quitar
+un teléfono o desconectar corta su stream al momento; la escucha aguanta un
+registro cuya respuesta se perdió; el diálogo dice en el idioma de quien lee por
+qué no puede comprobar, deja borrar un acceso dañado y enseña cuándo se vinculó
+cada teléfono. En PR, sin publicar.
+
 **22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
 sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
 trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no
 sale del teléfono. Probada en el simulador contra un servidor de mentira, no en
 un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh` compila el core
 en una Mac, y las pruebas las corre `ios.yml`.
+
+**22-dic, «Mi PC» desde la computadora** (command-and-control-738): el
+escritorio tiene «Conectar esta PC» (QR, confirmar el teléfono, quitarlo,
+desconectar) y `cac-mcp pc listen|take|reply|status` recibe y contesta. Sale con
+el escritorio 0.1.23 y el MCP 1.51.0, sin publicar. El 0.1.23 no se publica
+hasta que «Dispositivos» (#187) esté en producción y `/api/v1/auth/sessions`
+conteste 401: antes, un teléfono quitado sigue entrando hasta 60 min.
+
+**22-dic, «Dispositivos»** (command-and-control-743/744, en PR, sin fusionar):
+ver dónde está abierta la cuenta y cerrar una sesión o las demás, en la web y en
+la nativa. Cerrar tiene efecto en la siguiente petición. Migración: tabla
+`session_families` y `linked_pcs.connected_by`; se deshace con
+`backend/rollback/device_sessions.sql`. Android manda su nombre cuando su
+fachada ponga `Config.device`.
+
+**22-dic, passkeys** (command-and-control-745 y 746), en PR: entrar y autorizar
+el escritorio con passkey en la web, administrarlas en el perfil y, en la
+nativa, el navegador como botón principal. El RP ID y el origen salen de
+`PUBLIC_WEB_URL`; tablas nuevas `passkeys` y `passkey_ceremonies`, con
+`backend/rollback/passkeys.sql`. Sin desplegar.
 
 **21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
 (`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la

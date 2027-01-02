@@ -691,6 +691,7 @@ impl Core {
     }
 
     fn json_request(&self, method: &str, path: &str, body: Option<String>, bearer: Option<&str>, extra: &[(&str, &str)]) -> Request {
+        let body = self.with_device(path, body);
         let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
         if let Some(token) = bearer {
             headers.push(("Authorization".to_string(), format!("Bearer {token}")));

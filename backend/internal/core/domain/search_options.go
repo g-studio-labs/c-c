@@ -16,6 +16,9 @@ import "strings"
 type SearchOptions struct {
 	People, Messages, DMs bool
 	WholeShortWords       bool
+	// Groups: the private groups too, among the DMs. Only for a client that
+	// says it knows them (`groups=1`).
+	Groups bool
 }
 
 // SearchForPeople: la paleta de la app, con todo.

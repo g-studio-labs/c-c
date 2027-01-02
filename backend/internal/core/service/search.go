@@ -173,7 +173,7 @@ func (s *SearchService) searchWith(query string, p searchPlan, qv *queryVector, 
 		}
 	}
 	if opts.DMs {
-		if out.DMs, err = s.repo.DMs(query, orgID, userID, limit); err != nil {
+		if out.DMs, err = s.repo.DMs(query, orgID, userID, limit, opts.Groups); err != nil {
 			return out, err
 		}
 	}

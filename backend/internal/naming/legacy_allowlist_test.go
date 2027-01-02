@@ -596,7 +596,6 @@ var legacySpanishIdentifiers = []string{
 	"internal/core/service/decision_supersedes_test.go:registro",
 	"internal/core/service/decision_supersedes_test.go:todas",
 	"internal/core/service/decision_supersedes_test.go:vieja",
-	"internal/core/service/dm.go:clave",
 	"internal/core/service/dm.go:por",
 	"internal/core/service/dm_attachment_test.go:otro",
 	"internal/core/service/dm_attachment_test.go:quien",

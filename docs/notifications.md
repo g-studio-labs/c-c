@@ -36,6 +36,9 @@ Todos los eventos que emite el backend, y qué deja cada uno.
 | `task:comment` | `task.go:814` | **Sí** | `task:comment` | los implicados, nunca el autor |
 | `chat:message` | `chat.go:67` | **Sí** | `chat:message` · `chat:mention` | toda la org menos quien se salió · quien es nombrado |
 | `dm:message` | `dm.go:51` | **Sí** | `dm:message` | el destinatario |
+| `dm-group:message` (grupo privado) | `dm.go` (`publish`) | **Sí** | `dm:message` | cada miembro que puede leerlo, menos quien escribe |
+| `dm-group:changed`, `dm-group:reaction`, `dm-group:read` | `dm_group.go`, `dm.go` | No | — | cada miembro, menos quien lo causa |
+| `dm-group:removed` | `dm_group.go` | No; borra las filas de ese grupo | — | sólo quien deja de estar: lo quitan, sale, o deja la organización |
 | `report:status` | `report.go:609`, `task.go:550` | **Sí** | `task:status` | los implicados |
 | `task:new` con responsables | `task.go:419` | **Sí** | `task:assigned` | a quien se le asigna, nunca a quien asigna |
 | `task:update` que cambia responsables | `task.go:498` | **Sí** | `task:assigned` | **sólo a los nuevos** — ver abajo |
@@ -371,6 +374,15 @@ misma condición en `chat.go`: sin Valkey no se anotaba ni una notificación, as
 que una configuración sin bus dejaba de avisar a todo el mundo sin dar ningún
 error. Están separados desde entonces (`publicarAlStream` / `anotarAvisos`) y
 conviene que sigan así.
+
+## 5 bis · «Mi PC» no pasa por aquí
+
+La conversación con las sesiones de la computadora de una persona
+(command-and-control-738) no anota notificaciones ni eventos en el diario de la
+escucha: el diario lo lee un token personal, y esa conversación no. Publica
+`pc:message` en el hub, sólo a su dueño, y las sesiones la reciben con
+`cac-mcp pc listen`. Código: `service/linked_pc.go`; guardián:
+`TestTheConversationStaysOutOfTheTokenJournal`.
 
 ## 6 · Ver también
 

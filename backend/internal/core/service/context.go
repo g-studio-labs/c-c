@@ -143,6 +143,17 @@ func (s *ContextService) MapWith(orgID, spaceID string, repo *domain.ContextRepo
 		if err := s.decorateTasks(tree.Key, tasks); err != nil {
 			return out, err
 		}
+		// An extra: without it the map still says what is in progress.
+		ids := make([]string, len(tasks))
+		for i := range tasks {
+			ids[i] = tasks[i].ID
+		}
+		if counts, err := s.tasks.RequirementCounts(orgID, ids); err == nil {
+			for i := range tasks {
+				c := counts[tasks[i].ID]
+				tasks[i].Requirements = &c
+			}
+		}
 		out.InProgress = append(out.InProgress, tasks...)
 	}
 

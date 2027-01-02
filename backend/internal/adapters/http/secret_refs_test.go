@@ -41,6 +41,8 @@ func TestNoSecretTypeCarriesAValue(t *testing.T) {
 		domain.CreateProvisioningRequest{}, domain.DecideProvisioningRequest{},
 		domain.CreateServerTemplateRequest{}, domain.PutServerTemplateRequest{},
 		domain.EffectiveConfig{}, domain.ServerConnection{},
+		domain.ProvisioningPackage{}, domain.ProvisioningPackageVersion{}, domain.PublishPackageVersionRequest{},
+		domain.PackageFile{}, domain.PackageViolation{}, domain.ConfigPackage{},
 	} {
 		checkFields(t, reflect.TypeOf(v), forbidden)
 	}

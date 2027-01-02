@@ -168,6 +168,10 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
                 )}
               </div>
 
+              {!welcome && (
+                <p className="text-xs text-muted-foreground">{t("common:passkey.keptOnPasswordChange")}</p>
+              )}
+
               {error && (
                 <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
                   {error}

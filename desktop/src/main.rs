@@ -29,9 +29,12 @@ mod comms;
 mod crash_log;
 mod crash_report;
 mod connect;
+mod linked_pc;
 mod decision_form;
+mod devices;
 mod decision_links;
 mod diagrams;
+mod doc_coverage;
 mod doc_manage;
 mod doc_points;
 mod doc_review;
@@ -44,11 +47,16 @@ mod editor_menu;
 mod file_log;
 mod files;
 mod goals;
+mod group_work;
+mod groups;
+#[cfg(test)]
+mod groups_tests;
 #[cfg(target_os = "macos")]
 mod heic_macos;
 mod identity;
 mod inbox;
 mod notice_prefs;
+mod onepassword;
 mod channel_dialog;
 mod lang;
 mod links;
@@ -183,6 +191,12 @@ fn main() {
     let server_url = system::server_url(var);
     let mut config = Config::new(server_url.clone());
     config.client = Some("desktop".to_string());
+    config.device = Some(cac_core::Device {
+        kind: "desktop".into(),
+        name: system::device_name(),
+        os: system::Os::current().wire_name().into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+    });
     let system_language = system::system_language(system::Os::current(), var, system::preferred_languages);
 
     // El «abrir URL» del sistema (macOS lo manda así, no en los argumentos,
@@ -237,6 +251,10 @@ fn main() {
             std::process::exit(1);
         }
         sound::install(Arc::new(sound::Speaker::new()), cx);
+        // Without `op` there is no global, and the sign-in screen offers nothing.
+        if let Some(found) = onepassword::OnePassword::find(system::Os::current(), std::env::var_os("PATH"), &server_url) {
+            cx.set_global(found);
+        }
         if let Some(dir) = logs_folder.clone() {
             cx.set_global(file_log::LogsFolder(dir));
         }

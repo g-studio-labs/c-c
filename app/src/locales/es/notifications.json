@@ -107,5 +107,6 @@
     "replyTeam": "Alguien del equipo contestó",
     "meetingNow": "Empieza ahora",
     "meetingNowIn": "Empieza ahora en #{{channel}}"
-  }
+  },
+  "wroteInGroup": "{{who}} en {{group}}"
 }

@@ -304,7 +304,7 @@ func isRangeError(err error) bool {
 // Sólo aquí, y sólo con un token de escritorio: uno de la web nunca vale en la
 // URL. Quitar cuando la v1.6.89 lleve un tiempo publicada.
 func legacyDesktopRecordingViewer(r *http.Request, orgID string) bool {
-	claims, err := repository.ValidateAccessToken(r.URL.Query().Get("token"))
+	claims, err := validAccess(r.URL.Query().Get("token"))
 	if err != nil || claims.Web {
 		return false
 	}

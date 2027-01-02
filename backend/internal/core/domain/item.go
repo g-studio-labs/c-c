@@ -159,6 +159,10 @@ type Item struct {
 	Category ReportCategory `gorm:"type:varchar(20);default:'other';index"   json:"category"`
 	Priority ItemPriority   `gorm:"type:varchar(10);default:'none';index"    json:"priority"`
 	Area     string         `gorm:"type:varchar(60)"                        json:"area"`
+	// TenantTags is what the tenant's app sent when it filed the item. They are
+	// linked to the board's tags as well, but kept apart because the team adds
+	// its own there and those must not reach the tenant.
+	TenantTags []string `gorm:"type:jsonb;serializer:json" json:"-"`
 	// Origin: 'user' (a person outside), 'system' (automated, deduped by title),
 	// 'internal' (raised in cac).
 	Origin string `gorm:"type:varchar(10);default:'user'" json:"origin"`

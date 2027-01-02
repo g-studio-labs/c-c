@@ -102,6 +102,7 @@ const (
 	FlagDestructive     = "destructive"
 	FlagChanges         = "changes"
 	FlagHostMismatch    = "host-mismatch"
+	FlagAgentPackage    = "agent-package"
 )
 
 var (
@@ -142,6 +143,8 @@ type ProvisioningCheck struct {
 	// fallido sólo quedaba «falló».
 	Failures []ProvisioningFailure `json:"failures" validate:"max=50,dive"`
 	LogTail  string                `json:"logTail"`
+	// Hash of the package that was rehearsed; empty without one.
+	PackageHash string `json:"packageHash" validate:"max=64"`
 }
 
 // ProvisioningFailure: una tarea que falló en un host, con el mensaje de
@@ -177,6 +180,13 @@ type ProvisioningRequest struct {
 	Rollback string `gorm:"type:varchar(64)" json:"rollback,omitempty"`
 	// La versión de la config con la que se ensayó y con la que correrá.
 	ConfigSeq int `gorm:"not null" json:"configSeq"`
+	// The package of that config version: the grant is good for this content
+	// only.
+	PackageID   string `gorm:"type:varchar(36);not null;default:''" json:"packageId,omitempty"`
+	PackageSeq  int    `gorm:"not null;default:0" json:"packageSeq,omitempty"`
+	PackageHash string `gorm:"type:varchar(64);not null;default:''" json:"packageHash,omitempty"`
+	// Published by an agent: never pre-authorized.
+	PackageFromAgent bool `gorm:"not null;default:false" json:"packageFromAgent,omitempty"`
 	// Por qué lo pide quien lo pide, en sus palabras.
 	Reason      string `gorm:"type:text" json:"reason"`
 	RequestedBy string `gorm:"type:varchar(36);not null" json:"requestedBy"`

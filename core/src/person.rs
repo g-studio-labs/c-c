@@ -114,6 +114,8 @@ pub(crate) struct Person {
     pub(crate) voice_audio: Mutex<()>,
     /// Qué ronda de preguntas por la ocupación es la vigente.
     pub(crate) occupancy_turn: AtomicU64,
+    /// Which round of Communication presence polling is the current one.
+    pub(crate) presence_turn: AtomicU64,
     /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
     pub(crate) ring_turn: AtomicU64,
     /// Qué carga del chat de la llamada es la vigente: una respuesta que

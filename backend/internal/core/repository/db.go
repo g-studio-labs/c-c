@@ -111,6 +111,8 @@ func DBConnection() {
 		&domain.ServerTemplate{},
 		&domain.ServerTemplateVersion{},
 		&domain.ServerConfigVersion{},
+		&domain.ProvisioningPackage{},
+		&domain.ProvisioningPackageVersion{},
 		&domain.Deployable{},
 		&domain.Deployment{},
 		&domain.ImageBuild{},
@@ -125,7 +127,14 @@ func DBConnection() {
 		&domain.SecretRotation{},
 		&domain.PersonalAccessToken{},
 		&domain.RefreshSession{},
+		&domain.SessionFamily{},
 		&domain.DesktopSignInRequest{},
+		&domain.Passkey{},
+		&domain.PasskeyCeremony{},
+		&domain.LinkedPC{},
+		&domain.PCMessage{},
+		&domain.PCSession{},
+		&domain.PCLink{},
 		&domain.TaskSpace{},
 		&domain.TaskFolder{},
 		&domain.TaskList{},
@@ -156,6 +165,7 @@ func DBConnection() {
 		// written against a space's channel cannot return a private message —
 		// see domain/dm.go.
 		&domain.DMConversation{},
+		&domain.DMMember{},
 		&domain.DMMessage{},
 		&domain.DMAttachment{},
 		&domain.DMRead{},
@@ -258,6 +268,10 @@ func DBConnection() {
 		lg.Error("backup indexes: " + err.Error())
 	}
 
+	// One typed link per task and target. See task_links.go.
+	if err := EnsureTaskLinkIndex(db); err != nil {
+		lg.Error("task link index: " + err.Error())
+	}
 	// La búsqueda de texto completo de la documentación. Ver search_index.go.
 	if err := EnsureSearchIndexes(db); err != nil {
 		lg.Error("search indexes: " + err.Error())

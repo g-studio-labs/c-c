@@ -94,7 +94,7 @@ func suscribir(t *testing.T, p *PushService, user, endpoint string) {
 	t.Helper()
 	req := domain.PushSubscribeRequest{Endpoint: endpoint}
 	req.Keys.P256dh, req.Keys.Auth = "p256", "auth"
-	if err := p.Subscribe(user, "Mozilla/5.0 (Android)", req); err != nil {
+	if err := p.Subscribe(user, "", "Mozilla/5.0 (Android)", req); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -199,7 +199,7 @@ func TestAPhoneOnlyGetsItsOwnersBell(t *testing.T) {
 	}
 	req := domain.PushSubscribeRequest{Endpoint: "https://fcm.googleapis.com/fcm/send/compartido"}
 	req.Keys.P256dh, req.Keys.Auth = "otra", "otra"
-	if err := p.Subscribe("u-ana", "", req); !errors.Is(err, repository.ErrPushNotYours) {
+	if err := p.Subscribe("u-ana", "", "", req); !errors.Is(err, repository.ErrPushNotYours) {
 		t.Fatalf("Ana se quedó el dispositivo de Bea: %v", err)
 	}
 	if subs, _ := repo.ForUser("u-bea"); len(subs) != 1 {
@@ -228,14 +228,14 @@ func TestOnlyRealPushServicesAndACap(t *testing.T) {
 	} {
 		req := domain.PushSubscribeRequest{Endpoint: bad}
 		req.Keys.P256dh, req.Keys.Auth = "p", "a"
-		if err := p.Subscribe("u-ana", "", req); !errors.Is(err, ErrBadPushEndpoint) {
+		if err := p.Subscribe("u-ana", "", "", req); !errors.Is(err, ErrBadPushEndpoint) {
 			t.Errorf("%s se aceptó: %v", bad, err)
 		}
 	}
 	for _, ok := range []string{"https://updates.push.services.mozilla.com/wpush/v2/x", "https://web.push.apple.com/x", "https://db5p.notify.windows.com/w/?token=x"} {
 		req := domain.PushSubscribeRequest{Endpoint: ok}
 		req.Keys.P256dh, req.Keys.Auth = "p", "a"
-		if err := p.Subscribe("u-bea", "", req); err != nil {
+		if err := p.Subscribe("u-bea", "", "", req); err != nil {
 			t.Errorf("%s se rechazó: %v", ok, err)
 		}
 	}
@@ -244,7 +244,7 @@ func TestOnlyRealPushServicesAndACap(t *testing.T) {
 	}
 	req := domain.PushSubscribeRequest{Endpoint: "https://fcm.googleapis.com/fcm/send/once"}
 	req.Keys.P256dh, req.Keys.Auth = "p", "a"
-	if err := p.Subscribe("u-carla", "", req); !errors.Is(err, ErrTooManyPushDevices) {
+	if err := p.Subscribe("u-carla", "", "", req); !errors.Is(err, ErrTooManyPushDevices) {
 		t.Errorf("el dispositivo número once se aceptó: %v", err)
 	}
 	suscribir(t, p, "u-carla", "https://fcm.googleapis.com/fcm/send/c3") // volver a suscribir uno que ya tiene
