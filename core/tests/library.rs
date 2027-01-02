@@ -149,7 +149,7 @@ impl World {
                 self.notes.retain(|note| note.0 != *id && note.1.as_deref() != Some(id));
                 ok(json!({ "deleted": 2 }))
             }
-            ("GET", ["docs"]) => ok(json!({ "list:l1": { "hasDoc": true } })),
+            ("GET", ["docs"]) => ok(if self.tabs.contains_key("l1/overview") { json!({ "list:l1": { "hasDoc": true } }) } else { json!({}) }),
             ("GET", ["docs", _, owner]) => ok(self.doc(owner)),
             ("PATCH", ["docs", _, owner]) => ok(json!({ "id": format!("doc-{owner}"), "orgId": "o1", "pinned": sent["pinned"] })),
             ("PUT", ["docs", _, owner, "tabs", tab]) => {
@@ -378,6 +378,7 @@ async fn what_is_written_offline_waits_on_this_machine_for_whoever_wrote_it() {
     again.library().ask(open_note("a", 1)).await;
     let notes = piece(&again, "notes");
     assert_eq!((&notes["detail"]["note"]["body"], notes["tree"].as_array().unwrap().len()), (&json!("offline"), 3));
+    assert_eq!(notes["error"], Value::Null, "it reads with no network: there is nothing to say");
 
     rig.world().offline = false;
     again.sign_in(person("eva"), "access2".into(), "refresh2".into()).unwrap();
@@ -390,6 +391,22 @@ async fn what_is_written_offline_waits_on_this_machine_for_whoever_wrote_it() {
     again.library().ask(LibraryAsk::DrainNotes).await;
     assert_eq!((rig.body_of("a").as_str(), rig.copies().len(), rig.asked("PATCH", "/api/v1/notes/a")), ("offline", 0, 1));
     assert_eq!(piece(&again, "notes")["pendingWrites"], json!({}));
+    let third = core_on(rig.address, rig.storage.clone(), rig.heard.clone());
+    assert_eq!(piece(&third, "notes")["pendingWrites"], json!({}), "nor is it kept as waiting once sent");
+}
+
+/// Breakage it catches: a browser keeps one record for whoever is in, and the
+/// next person reading the notes of the one before.
+#[tokio::test]
+async fn a_record_of_somebody_else_is_not_read() {
+    let rig = rig();
+    rig.ask(LibraryAsk::LoadNotes).await;
+    rig.ask(open_note("a", 1)).await;
+    let record = rig.storage.get("library-ana").unwrap();
+    rig.storage.set("library-eva", &record).unwrap();
+    rig.core.sign_in(person("eva"), "access2".into(), "refresh2".into()).unwrap();
+    let notes = piece(&rig.core, "notes");
+    assert_eq!((&notes["tree"], &notes["detail"]), (&json!([]), &Value::Null));
 }
 
 /// Breakage it catches: a save that arrived and whose answer did not, sent
@@ -567,6 +584,20 @@ async fn two_tabs_share_what_is_waiting_and_signing_out_forgets_it() {
     other.library().ask(LibraryAsk::DrainNotes).await;
     assert_eq!((rig.copies().len(), rig.asked("PATCH", "/api/v1/notes/a")), (0, 1), "sent by one of the two");
 
+    // While this one sends the first, the other sends the second, and newer.
+    rig.world().offline = true;
+    rig.ask(save_note("a", "tab one again", None, 2)).await;
+    rig.ask(save_note("c", "old", None, 2)).await;
+    rig.world().offline = false;
+    let gate = rig.hold("GET", "/api/v1/notes/a");
+    let draining = rig.start(LibraryAsk::DrainNotes);
+    gate.holds(1).await;
+    other.library().ask(open_note("c", 2)).await;
+    other.library().ask(save_note("c", "newer", Some("tab two"), 3)).await;
+    gate.open();
+    draining.await.unwrap();
+    assert_eq!((rig.body_of("a"), rig.body_of("c"), rig.copies().len()), ("tab one again".into(), "newer".into(), 0));
+
     assert!(rig.storage.0.lock().unwrap().keys().any(|key| key.starts_with("library-")));
     rig.core.logout().await;
     assert!(!rig.storage.0.lock().unwrap().keys().any(|key| key.starts_with("library-")));
@@ -666,6 +697,21 @@ async fn a_lost_answer_is_not_a_conflict_with_oneself() {
     assert_eq!(rig.world().tabs["l1/overview"], "by an agent");
 }
 
+/// Breakage it catches: a node shown with a document it does not have any more,
+/// because an earlier reading arrived last.
+#[tokio::test]
+async fn the_marks_are_the_last_ones_asked_for() {
+    let rig = rig();
+    let gate = rig.hold("GET", "/api/v1/docs/");
+    let late = rig.start(LibraryAsk::LoadDocMarks { org_id: "o1".into() });
+    gate.holds(1).await;
+    rig.world().tabs.clear();
+    rig.ask(LibraryAsk::LoadDocMarks { org_id: "o1".into() }).await;
+    gate.open();
+    late.await.unwrap();
+    assert_eq!(piece(&rig.core, "marks")["marks"], json!({}));
+}
+
 /// Breakage it catches: the document of a node already left painted in the
 /// one of now, and its change; and what changes a part taking the rest away.
 #[tokio::test]
@@ -727,6 +773,18 @@ async fn the_pages_are_those_of_the_open_document() {
     rig.ask(LibraryAsk::PeekPages { owner: list("l3") }).await;
     let pages = piece(&rig.core, "pages");
     assert_eq!((ids(&pages["tree"]), ids(&pages["pagesByOwner"]["list:l3"])), (vec!["p1", "p2", "p3"], vec!["of-l3"]));
+
+    rig.ask(LibraryAsk::LoadPages { owner: list("l2") }).await;
+    assert_eq!(ids(&piece(&rig.core, "pages")["tree"]), ["p1", "p2", "p3"], "asked for now, but of another document");
+
+    let gate = rig.hold("GET", "/api/v1/docs/list/l1/pages");
+    let late = rig.start(LibraryAsk::LoadPages { owner: list("l1") });
+    gate.holds(1).await;
+    rig.world().pages.pop();
+    rig.ask(LibraryAsk::LoadPages { owner: list("l1") }).await;
+    gate.open();
+    late.await.unwrap();
+    assert_eq!(ids(&piece(&rig.core, "pages")["tree"]), ["p1", "p2"], "an earlier reading does not bring it back");
 }
 
 /// Breakage it catches: a move that waits for the server to be seen, or is
@@ -748,8 +806,15 @@ async fn a_moved_page_is_seen_at_once_and_goes_back_if_refused() {
     let answer = rig.ask(drop("p3", "p1", LibraryDrop::Inside)).await;
     assert_eq!((failed(&answer), &piece(&rig.core, "pages")["tree"][2]["parentId"]), (Some("forbidden"), &Value::Null));
 
+    let gate = rig.hold("POST", "/api/v1/docs/list/l1/pages/p1/move");
+    let moving = rig.start(drop("p1", "p3", LibraryDrop::After));
+    gate.holds(1).await;
+    assert_eq!(ids(&piece(&rig.core, "pages")["tree"]), ["p2", "p3", "p1"]);
+    gate.open();
+    moving.await.unwrap();
+
     rig.ask(drop("p1", "p2", LibraryDrop::Inside)).await;
-    assert_eq!(rig.asked("POST", "/api/v1/docs/list/l1/pages/p1/move"), 0, "inside itself");
+    assert_eq!(rig.asked("POST", "/api/v1/docs/list/l1/pages/p1/move"), 1, "not inside itself");
 }
 
 /// Breakage it catches: a deleted page leaving its subpages in the tree or on
@@ -765,6 +830,7 @@ async fn saving_and_deleting_a_page_reach_the_tree() {
     rig.ask(save_page("p2", "newer", "text of p2")).await;
     gate.open();
     reading.await.unwrap();
+    assert_eq!(piece(&rig.core, "pages")["view"]["page"]["body"], "newer");
     let title = LibraryAsk::SavePage { owner: list("l1"), page_id: "p2".into(), title: Some("Renamed".into()), body: None, base_hash: None };
     rig.ask(title).await;
     let pages = piece(&rig.core, "pages");

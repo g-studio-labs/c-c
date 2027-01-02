@@ -58,11 +58,8 @@ impl LibraryData {
 
     /// What a save left, without reading the page again: it may be half
     /// written on the screen.
-    fn adopt_page(&mut self, owner: &LibraryOwner, page_id: &str, page: &Value) {
+    fn adopt_page(&mut self, page_id: &str, page: &Value) {
         self.page_saves += 1;
-        if !self.owns_pages(owner) {
-            return;
-        }
         if self.pages.active_page_id.as_deref() == Some(page_id) {
             if let Some(view) = self.pages.view.as_mut() {
                 view["page"] = page.clone();
@@ -235,7 +232,7 @@ impl Library {
             }
         }
         let Some(page) = self.save_text(Place::Page(owner, page_id), fields).await? else { return Ok(Value::Null) };
-        self.change(Part::Pages, |data| data.adopt_page(owner, page_id, &page));
+        self.change(Part::Pages, |data| data.adopt_page(page_id, &page));
         Ok(page["bodyHash"].clone())
     }
 
@@ -311,7 +308,7 @@ impl Library {
     pub(super) async fn restore_page_version(&self, owner: &LibraryOwner, page_id: &str, version_id: &str) -> Result<Value, ApiError> {
         let page = self.send("POST", &format!("{}/{page_id}/versions/{version_id}/restore", pages_path(owner)), Some(json!({}))).await?;
         if let Some(page) = page {
-            self.change(Part::Pages, |data| data.adopt_page(owner, page_id, &page));
+            self.change(Part::Pages, |data| data.adopt_page(page_id, &page));
         }
         Ok(Value::Null)
     }
