@@ -11,6 +11,8 @@ let base = "";
 const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   session: "core://session",
   myWork: "core://mywork",
+  voice: "core://voice",
+  callLists: "core://calls",
 };
 
 export const tauriBridge: CoreBridge = {

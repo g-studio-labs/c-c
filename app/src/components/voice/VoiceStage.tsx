@@ -21,12 +21,11 @@ import VideoSurface from "@/components/voice/VideoSurface";
 import VoiceTile from "@/components/voice/VoiceTile";
 import ScreenPicker from "@/components/voice/ScreenPicker";
 import { cn } from "@/lib/utils";
-import { guestLinkFor } from "@/lib/call-link";
 import { isWebBuild } from "@/lib/platform";
 import { phraseFor } from "@/lib/server-errors";
 import { engine } from "@/lib/voice-engine";
 import { isGuestIdentity, useCalls, type WaitingGuest } from "@/store/calls.store";
-import { meetScope, useRecordings } from "@/store/recordings.store";
+import { useRecordings } from "@/store/recordings.store";
 import { useVoice } from "@/store/voice.store";
 
 /**
@@ -91,24 +90,20 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
   const visitor = useVoice((s) => s.visitor);
   const enReunion = Boolean(meetId) || visitor;
   const nombreSala = enReunion ? (title ?? t("calls:untitled")) : `#${spaceName}`;
-  // De qué sala son la política y el botón de grabar: la del canal, o la de la
-  // reunión. Nunca la del canal estando en una reunión — ver `meetScope`.
-  const recScope = visitor ? null : (spaceId ?? (meetId ? meetScope(meetId) : null));
   // El chat de la sala es el hilo del canal; en una reunión, el del canal del
   // que cuelga. Un invitado no tiene sesión con la que escribirlo.
   const chatSpaceId = visitor ? null : (spaceId ?? meetSpaceId);
   // La llamada guardada, de la que cuelga su chat. El invitado no tiene sesión
   // de cac: entra con su enlace y su pase (`guestChat`), y sólo a «Llamada».
   const callSessionId = useVoice((s) => (s.visitor ? null : s.sessionId));
-  const guestChat = useVoice((s) => (s.visitor ? s.guestChat : null));
-  const hasChat = !!chatSpaceId || !!callSessionId || !!guestChat;
+  const guestChat = useVoice((s) => s.guestChat);
+  const hasChat = !!chatSpaceId || !!callSessionId || guestChat;
   const kick = useCalls((s) => s.kick);
-  const getInvite = useCalls((s) => s.get);
+  const guestLink = useCalls((s) => s.link);
   const orgId = useVoice((s) => s.orgId);
   // Quién espera para entrar a esta reunión. Sólo lo ve un miembro: es quien
   // decide.
   const esperan = useCalls((s) => (meetId && !visitor ? (s.waiting[meetId] ?? NADIE) : NADIE));
-  const loadWaiting = useCalls((s) => s.loadWaiting);
   const admit = useCalls((s) => s.admit);
   const rejectGuest = useCalls((s) => s.reject);
   const [porEnlace, setPorEnlace] = useState(false);
@@ -116,16 +111,14 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
   // sala, así que enciende el chip en todas las pantallas a la vez —incluida la
   // de quien entró después.
   const recording = useVoice((s) => s.recording);
-  const politica = useRecordings((s) => (recScope ? s.policy[recScope] : undefined));
+  const canRecord = useRecordings((s) => s.enabled);
+  const alreadyBy = useRecordings((s) => s.alreadyBy);
+  const clearAlready = useRecordings((s) => s.clearAlready);
   const startRecording = useRecordings((s) => s.start);
   const stopRecording = useRecordings((s) => s.stop);
   const grabacionEnVuelo = useRecordings((s) => s.inFlight);
-  const loadPolicy = useRecordings((s) => s.loadPolicy);
   const [consenting, setConsenting] = useState(false);
   const confirm = useConfirm();
-  // Se lee del estado en el momento, no por suscripción: sólo hace falta
-  // justo después de que la petición conteste.
-  const recordingError = () => useRecordings.getState().error;
 
   // Quién la empezó, por su nombre. Hace falta para el aviso de stop: no es lo
   // mismo cortar la tuya que la de otro, y quien pulsa tiene que saber cuál es
@@ -145,19 +138,17 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
       confirmText: t("recordings:stopConfirmAction"),
       destructive: true,
     });
-    if (ok) await stopRecording(recording.id);
+    if (ok) await stopRecording();
   };
 
-  // Se pregunta al entrar: de eso depende que el botón exista.
+  // Si dos pulsan a la vez gana uno, y al otro se le dice quién: sin esto su
+  // pulsación parecía no haber hecho nada.
   useEffect(() => {
-    if (recScope) void loadPolicy(recScope);
-  }, [recScope, loadPolicy]);
-
-  // Al entrar a la reunión se pide la lista; después la mantiene el stream
-  // (`call:knock`).
-  useEffect(() => {
-    if (meetId && !visitor) void loadWaiting(meetId).catch(() => {});
-  }, [meetId, visitor, loadWaiting]);
+    if (alreadyBy === null) return;
+    const name = gente.find((p) => p.identity === alreadyBy)?.name;
+    toast.info(name ? t("recordings:alreadyStarted", { name }) : t("recordings:alreadyStartedUnknown"));
+    clearAlready();
+  }, [alreadyBy, gente, clearAlready, t]);
 
   const decidir = async (guestId: string, si: boolean) => {
     if (!meetId) return;
@@ -165,7 +156,6 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
       await (si ? admit(meetId, guestId) : rejectGuest(meetId, guestId));
     } catch (e) {
       toast.error(phraseFor(String((e as Error)?.message ?? e), String(e)));
-      void loadWaiting(meetId).catch(() => {});
     }
   };
 
@@ -174,7 +164,7 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
     try {
       // En el clic, con la promesa del enlace: pedirlo antes y copiar después
       // pierde el gesto y WebKit lo rechaza (ver `copyText`).
-      await copyText(getInvite(meetId).then((inv) => guestLinkFor(inv.link)));
+      await copyText(guestLink());
       toast.success(t("calls:linkCopied"));
     } catch (e) {
       toast.error(phraseFor(String((e as Error)?.message ?? e), String(e)));
@@ -191,7 +181,7 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
     });
     if (!ok) return;
     try {
-      await kick(meetId, identity);
+      await kick(identity);
       toast.success(t("calls:removed", { name: nombre }));
     } catch (e) {
       toast.error(String((e as Error)?.message ?? e));
@@ -530,11 +520,11 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
         // hay nada que leer.
         canReport={!isWebBuild}
         recording={Boolean(recording)}
-        recordingInFlight={Boolean(grabacionEnVuelo)}
+        recordingInFlight={grabacionEnVuelo}
         // Sin política, o con la grabación apagada en el servidor, **no hay
         // botón**: pasar `undefined` es lo que hace que no se pinte.
         onRecord={
-          politica?.enabled && recScope
+          canRecord && !visitor
             ? () => {
                 // **Parar también pregunta**, y no por simetría: el botón vive
                 // entre el de silenciarse y el de compartir pantalla, que se
@@ -552,26 +542,9 @@ export default function VoiceStage({ spaceName = "" }: { spaceName?: string }) {
       <RecordingConsentDialog
         open={consenting}
         onOpenChange={setConsenting}
-        inFlight={Boolean(grabacionEnVuelo)}
+        inFlight={grabacionEnVuelo}
         onConfirm={() => {
-          if (!recScope) return;
-          void (async () => {
-            const empezo = await startRecording(recScope);
-            setConsenting(false);
-            // Si dos pulsan a la vez, **gana uno** —lo decide el índice único
-            // de la base, no una comprobación previa— y al otro le llega un
-            // 409. Hasta ahora su pulsación se veía como si no hubiera hecho
-            // nada: aparecía el chip y no se sabía por qué. Ahora se le dice.
-            if (!empezo && recordingError() === "already-recording") {
-              const quien = useRecordings.getState().policy[recScope]?.active?.startedBy;
-              const nombre = (gente ?? []).find((p) => p.identity === quien)?.name;
-              toast.info(
-                nombre
-                  ? t("recordings:alreadyStarted", { name: nombre })
-                  : t("recordings:alreadyStartedUnknown"),
-              );
-            }
-          })();
+          void startRecording().then(() => setConsenting(false));
         }}
       />
     </div>

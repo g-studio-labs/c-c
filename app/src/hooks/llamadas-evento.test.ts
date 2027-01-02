@@ -9,8 +9,7 @@ describe("los avisos de las llamadas", () => {
   // quien está en esa reunión y a quien la abrió.
   it("la sala de espera avisa sólo a quien le toca", () => {
     const f = fuente();
-    const rama = f.slice(f.indexOf('case "call:knock":'), f.indexOf('case "voice.ring.cancel":'));
-    expect(rama).toContain("onKnock(");
+    const rama = f.slice(f.indexOf('case "call:knock":'), f.indexOf("default:", f.indexOf('case "call:knock":')));
     expect(rama).toMatch(/aqui \|\| mia/);
   });
 });

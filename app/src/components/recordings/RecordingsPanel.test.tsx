@@ -34,11 +34,13 @@ afterEach(cleanup);
 function rec(over: Partial<Recording> = {}): Recording {
   return {
     id: "rec-1",
-    orgId: "org-1",
     spaceId: "esp-1",
     startedBy: "u-ana",
     startedByName: "Ana",
     status: "ready",
+    endedAt: null,
+    finalBytes: null,
+    error: null,
     startedAt: "2026-09-18T00:00:00Z",
     finalContentType: "video/mp4",
     durationMs: 185_000,

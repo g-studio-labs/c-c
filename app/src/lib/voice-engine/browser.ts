@@ -1,8 +1,10 @@
 import type * as LK from "livekit-client";
 
+import type { CallEngine, VideoSource, VoiceEvent } from "cac-web";
+
 import { recordingFromMetadata } from "@/lib/recording-metadata";
 
-import type { Device, DeviceList, MicReading, VoiceEngine, VoiceEvent } from "./types";
+import type { Device, DeviceList, MicReading, VoiceEngine } from "./types";
 
 /**
  * El motor del build web (W3): `livekit-client`, en la propia página.
@@ -12,7 +14,7 @@ import type { Device, DeviceList, MicReading, VoiceEngine, VoiceEvent } from "./
  * de Rust; ver `docs/voz.md` §2 y §9.
  *
  * **Habla el idioma de eventos del de Rust**, y es la regla de este fichero:
- * cada evento de LiveKit se traduce al `VoiceEvent` que el store ya entiende,
+ * cada evento de LiveKit se traduce al `VoiceEvent` que el core ya entiende,
  * con los mismos nombres —`ParticipantRemoved`, no `PARTICIPANT_REMOVED`—. Si
  * aquí se inventara un dialecto, la pantalla tendría que saber con qué motor
  * habla, y eso es justo lo que se quiere evitar.
@@ -29,13 +31,15 @@ const LATENCIA_CADA_MS = 2000;
 /** Cuánto vive el micrófono de prueba del medidor sin que nadie lo mire. */
 const PRUEBA_HASTA_MS = 1500;
 
-export interface BrowserEngine extends VoiceEngine {
+export interface BrowserEngine extends VoiceEngine, CallEngine {
+  /** Quién oye lo que pasa en la sala: un core, el último que lo pida. */
+  listen(heard: (e: VoiceEvent) => void): void;
   /**
    * Pinta la cámara o la pantalla de alguien en un `<video>`. Devuelve con qué
    * soltarlo. Si la pista todavía no ha llegado, no hace nada: quien lo pinta
    * vuelve a intentarlo cuando `onTracksChanged` avise.
    */
-  attachVideo(identity: string, source: "camera" | "screen", el: HTMLVideoElement): (() => void) | null;
+  attachVideo(identity: string, source: VideoSource, el: HTMLVideoElement): (() => void) | null;
   /** Avisa cuando cambian las pistas de vídeo. Devuelve con qué darse de baja. */
   onTracksChanged(cb: () => void): () => void;
 }
@@ -43,11 +47,8 @@ export interface BrowserEngine extends VoiceEngine {
 export function createBrowserEngine(load: () => Promise<LKModule> = () => import("livekit-client")): BrowserEngine {
   let lk: LKModule | null = null;
   let room: LK.Room | null = null;
-  let emit: (e: VoiceEvent) => void = () => {};
+  let heard: (e: VoiceEvent) => void = () => {};
   let sordo = false;
-  // Salir es cosa nuestra: la desconexión que provoca no es un error que
-  // enseñar.
-  let saliendo = false;
   let reloj: ReturnType<typeof setInterval> | null = null;
   const preferido: { mic?: string; cam?: string; ruido?: boolean } = {};
   /**
@@ -62,6 +63,11 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     autoGainControl: preferido.ruido ?? true,
     echoCancellation: true,
   });
+  /**
+   * Entradas que se dejaron a medias. El core cuelga también la que llega
+   * tarde, y para entonces puede haber otra sala abierta: esa no se toca.
+   */
+  let abandoned = 0;
   const audios = new Map<string, HTMLMediaElement>();
   const oyentes = new Set<() => void>();
   const avisar = () => oyentes.forEach((cb) => cb());
@@ -74,10 +80,10 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     ultima: number;
   } | null = null;
 
-  const fuenteDe = (s: LK.Track.Source): "camera" | "screen" | "mic" | null => {
+  const fuenteDe = (s: LK.Track.Source): VideoSource | "mic" | null => {
     if (!lk) return null;
-    if (s === lk.Track.Source.Camera) return "camera";
-    if (s === lk.Track.Source.ScreenShare) return "screen";
+    if (s === lk.Track.Source.Camera) return "Camera";
+    if (s === lk.Track.Source.ScreenShare) return "Screen";
     if (s === lk.Track.Source.Microphone) return "mic";
     return null;
   };
@@ -107,6 +113,11 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
 
   const conectar = (r: LK.Room, L: LKModule) => {
     const E = L.RoomEvent;
+    // Lo que llegue de una sala que ya se dejó no es de la de ahora. También
+    // el corte que provoca salir: no es un error que enseñar.
+    const emit = (e: VoiceEvent) => {
+      if (room === r) heard(e);
+    };
     r.on(E.ParticipantConnected, (p) => {
       emit({ kind: "joined", identity: p.identity, name: p.name || p.identity });
       volumen(p);
@@ -123,14 +134,14 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
       .on(E.TrackMuted, (pub, p) => {
         const f = fuenteDe(pub.source);
         if (f === "mic") emit({ kind: "muted", identity: p.identity, muted: true });
-        else if (f === "camera" && p.identity !== r.localParticipant.identity)
-          emit({ kind: "video", identity: p.identity, source: "camera", enabled: false });
+        else if (f === "Camera" && p.identity !== r.localParticipant.identity)
+          emit({ kind: "video", identity: p.identity, source: "Camera", enabled: false });
       })
       .on(E.TrackUnmuted, (pub, p) => {
         const f = fuenteDe(pub.source);
         if (f === "mic") emit({ kind: "muted", identity: p.identity, muted: false });
-        else if (f === "camera" && p.identity !== r.localParticipant.identity && pub.track)
-          emit({ kind: "video", identity: p.identity, source: "camera", enabled: true });
+        else if (f === "Camera" && p.identity !== r.localParticipant.identity && pub.track)
+          emit({ kind: "video", identity: p.identity, source: "Camera", enabled: true });
       })
       .on(E.TrackSubscribed, (track, pub, p) => {
         if (track.kind === L.Track.Kind.Audio) {
@@ -145,7 +156,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
           return;
         }
         const f = fuenteDe(pub.source);
-        if (f === "camera" || f === "screen") {
+        if (f === "Camera" || f === "Screen") {
           emit({ kind: "video", identity: p.identity, source: f, enabled: !pub.isMuted });
           avisar();
         }
@@ -159,7 +170,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
           return;
         }
         const f = fuenteDe(pub.source);
-        if (f === "camera" || f === "screen") {
+        if (f === "Camera" || f === "Screen") {
           emit({ kind: "video", identity: p.identity, source: f, enabled: false });
           avisar();
         }
@@ -170,17 +181,21 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
         // botón de «dejar de compartir»—, y el store tiene que enterarse o el
         // botón de la app se queda encendido.
         const f = fuenteDe(pub.source);
-        if (f === "screen" || f === "camera")
+        if (f === "Screen" || f === "Camera")
           emit({ kind: "video", identity: r.localParticipant.identity, source: f, enabled: false });
         avisar();
       })
       .on(E.RoomMetadataChanged, (md) => emit(recordingEvent(md)))
       .on(E.Disconnected, (r2) => {
-        const era = saliendo;
+        if (room !== r) return;
         limpiar();
-        if (!era) emit({ kind: "disconnected", reason: motivo(r2) });
+        heard({ kind: "disconnected", reason: motivo(r2) });
       });
   };
+
+  /** Lo último que se pidió de la cámara y de la pantalla, y lo que aún está en camino. */
+  const asked: Partial<Record<VideoSource, symbol>> = {};
+  const busy: Partial<Record<VideoSource, Promise<void>>> = {};
 
   const limpiar = () => {
     if (reloj) clearInterval(reloj);
@@ -188,15 +203,49 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     for (const el of audios.values()) el.remove();
     audios.clear();
     room = null;
+    // Un permiso que nadie contestó en la sala de antes no retiene la siguiente.
+    delete busy.Camera;
+    delete busy.Screen;
     avisar();
+  };
+
+  /**
+   * Encender o apagar lo tuyo, de uno en uno: entre pulsar y que salga imagen
+   * hay un permiso que alguien puede tardar en contestar, y apagar mientras
+   * tanto tiene que ganar. Se cuenta cómo quedó de verdad, y sólo lo último.
+   */
+  const publish = (source: VideoSource, on: boolean, act: (r: LK.Room) => Promise<unknown>) => {
+    const r = room;
+    if (!r) return;
+    const turn = (asked[source] = Symbol());
+    const say = (e: VoiceEvent) => {
+      if (room === r && asked[source] === turn) heard(e);
+    };
+    const identity = r.localParticipant.identity;
+    busy[source] = (busy[source] ?? Promise.resolve()).then(async () => {
+      if (room !== r) return;
+      try {
+        await act(r);
+        say({ kind: "video", identity, source, enabled: on });
+      } catch (e) {
+        // Si lo que falló fue apagarla, se sigue viendo: pintarla apagada
+        // diría que nadie te ve mientras te ven.
+        if (!on) say({ kind: "video", identity, source, enabled: true });
+        say({ kind: "videoFailed", source, code: errorDeMedios(e, source === "Camera" ? "cam" : "screen") });
+      }
+      avisar();
+    });
   };
 
   const nombreDe = (kind: MediaDeviceKind): "mic" | "cam" => (kind === "audioinput" ? "mic" : "cam");
 
   const engine: BrowserEngine = {
-    async join({ url, token, onEvent }) {
-      emit = onEvent;
-      saliendo = false;
+    listen(to) {
+      heard = to;
+    },
+
+    async join(url, token, noise) {
+      preferido.ruido = noise;
       const L = (lk ??= await load());
       const r = new L.Room({
         adaptiveStream: true,
@@ -204,82 +253,86 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
         audioCaptureDefaults: captura(),
         videoCaptureDefaults: preferido.cam ? { deviceId: preferido.cam } : undefined,
       });
+      const before = room;
+      limpiar();
       room = r;
       conectar(r, L);
-      await r.connect(url, token);
-      // El clic de «entrar» es el gesto que el navegador exige para sonar.
-      // Si aun así no deja, la siguiente interacción lo desbloquea.
-      await r.startAudio().catch(() => {});
+      void before?.disconnect();
+      let mic: LK.LocalTrack | undefined;
       try {
-        await r.localParticipant.setMicrophoneEnabled(true);
+        await r.connect(url, token);
+        // El clic de «entrar» es el gesto que el navegador exige para sonar.
+        // Si aun así no deja, la siguiente interacción lo desbloquea.
+        await r.startAudio().catch(() => {});
+        try {
+          [mic] = await r.localParticipant.createTracks({ audio: captura() });
+        } catch (e) {
+          throw new Error(errorDeMedios(e, "mic"));
+        }
+        if (room !== r) throw new Error("voice-abandoned");
+        // Cerrado: lo abre el core, que sabe si la persona se silenció
+        // mientras conectaba.
+        await mic.mute();
+        await r.localParticipant.publishTrack(mic);
+        if (room !== r) throw new Error("voice-abandoned");
       } catch (e) {
-        throw new Error(errorDeMedios(e, "mic"));
+        if (room !== r) {
+          abandoned += 1;
+          mic?.stop();
+        }
+        throw e;
       }
 
       const yo = r.localParticipant.identity;
-      emit({ kind: "connected", identity: yo });
+      heard({ kind: "connected", identity: yo });
       for (const p of r.remoteParticipants.values()) {
-        emit({ kind: "joined", identity: p.identity, name: p.name || p.identity });
-        const mic = p.getTrackPublication(L.Track.Source.Microphone);
-        if (mic) emit({ kind: "muted", identity: p.identity, muted: mic.isMuted });
+        heard({ kind: "joined", identity: p.identity, name: p.name || p.identity });
+        const pub = p.getTrackPublication(L.Track.Source.Microphone);
+        if (pub) heard({ kind: "muted", identity: p.identity, muted: pub.isMuted });
       }
       // Quien entra con la grabación en marcha lo sabe por aquí, no por un
       // cambio: el metadata ya estaba puesto antes de que llegara.
-      emit(recordingEvent(r.metadata));
+      heard(recordingEvent(r.metadata));
 
       reloj = setInterval(() => {
         const rtt = (r as unknown as { engine?: { client?: { rtt?: number } } }).engine?.client?.rtt;
-        if (typeof rtt === "number" && rtt > 0) emit({ kind: "latency", ms: Math.round(rtt) });
+        if (typeof rtt === "number" && rtt > 0) heard({ kind: "latency", ms: Math.round(rtt) });
       }, LATENCIA_CADA_MS);
       return yo;
     },
 
-    // Recargar la página **es** colgar: la sala vivía en ella.
-    attach: async () => null,
-
     async leave() {
-      saliendo = true;
+      if (abandoned > 0) {
+        abandoned -= 1;
+        return;
+      }
       const r = room;
       limpiar();
       await r?.disconnect();
     },
 
-    async setMic(enabled) {
-      await room?.localParticipant.setMicrophoneEnabled(enabled);
+    setMic(on) {
+      void room?.localParticipant.setMicrophoneEnabled(on).catch(() => {});
     },
 
-    async setDeaf(enabled) {
-      sordo = enabled;
+    setDeaf(on) {
+      sordo = on;
       for (const p of room?.remoteParticipants.values() ?? []) volumen(p);
-      if (enabled) await room?.localParticipant.setMicrophoneEnabled(false);
     },
 
-    async setCamera(enabled) {
-      if (!room) throw new Error("voice-not-in-room");
-      try {
-        await room.localParticipant.setCameraEnabled(enabled, preferido.cam ? { deviceId: preferido.cam } : undefined);
-      } catch (e) {
-        throw new Error(errorDeMedios(e, "cam"));
-      }
-      avisar();
+    setCamera(on) {
+      publish("Camera", on, (r) =>
+        r.localParticipant.setCameraEnabled(on, preferido.cam ? { deviceId: preferido.cam } : undefined),
+      );
     },
 
-    // Elige el diálogo del navegador.
-    screenSources: async () => [],
-
-    async shareScreen() {
-      if (!room) throw new Error("voice-not-in-room");
-      try {
-        await room.localParticipant.setScreenShareEnabled(true, { audio: true });
-      } catch (e) {
-        throw new Error(errorDeMedios(e, "screen"));
-      }
-      avisar();
+    // Cuál, lo elige el diálogo del navegador.
+    shareScreen() {
+      publish("Screen", true, (r) => r.localParticipant.setScreenShareEnabled(true, { audio: true }));
     },
 
-    async stopShare() {
-      await room?.localParticipant.setScreenShareEnabled(false);
-      avisar();
+    stopShare() {
+      publish("Screen", false, (r) => r.localParticipant.setScreenShareEnabled(false));
     },
 
     canShareScreen: () =>
@@ -301,12 +354,13 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
       return { mics: de("audioinput"), cams: de("videoinput") };
     },
 
-    async setNoiseSuppression(on) {
+    setNoiseSuppression(on) {
       preferido.ruido = on;
       // En caliente: se reinicia la pista del micro con las restricciones
       // nuevas. Fuera de una llamada basta con recordarlo para la siguiente.
-      const pista = room?.localParticipant.getTrackPublication(lk!.Track.Source.Microphone)?.track;
-      if (pista && "restartTrack" in pista) await (pista as { restartTrack: (o: object) => Promise<void> }).restartTrack(captura());
+      const pista = lk && room?.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track;
+      if (pista && "restartTrack" in pista)
+        void (pista as { restartTrack: (o: object) => Promise<void> }).restartTrack(captura()).catch(() => {});
     },
 
     async setDevice(kind, deviceId) {
@@ -350,7 +404,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
         identity === room.localParticipant.identity
           ? room.localParticipant
           : room.remoteParticipants.get(identity);
-      const pub = p?.getTrackPublication(source === "camera" ? lk.Track.Source.Camera : lk.Track.Source.ScreenShare);
+      const pub = p?.getTrackPublication(source === "Camera" ? lk.Track.Source.Camera : lk.Track.Source.ScreenShare);
       const track = pub?.track;
       if (!track) return null;
       track.attach(el);
@@ -430,7 +484,7 @@ export function recordingEvent(raw: string | undefined): VoiceEvent {
 function errorDeMedios(e: unknown, que: "mic" | "cam" | "screen"): string {
   const nombre = (e as { name?: string })?.name;
   if (nombre === "NotAllowedError" || nombre === "SecurityError") {
-    return que === "mic" ? "voice-mic-denied-web" : que === "cam" ? "voice-camera-denied-web" : "voice-share-cancelled";
+    return que === "mic" ? "voice-mic-denied-web" : que === "cam" ? "voice-camera-denied-web" : "voice-share-refused-web";
   }
   if (nombre === "NotFoundError" || nombre === "OverconstrainedError") {
     return que === "mic" ? "voice-no-mic" : que === "cam" ? "voice-no-camera" : "voice-no-screen-capture";

@@ -10,10 +10,7 @@ import { horaCorta } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth.store";
-import { useCallChat, type GuestChatPass } from "@/store/call-chat.store";
-
-/** Cada cuánto pregunta el invitado, que no tiene avisos en vivo. */
-const GUEST_POLL_MS = 3000;
+import { useCallChat } from "@/store/call-chat.store";
 
 /**
  * El chat de **la llamada**: la pestaña «Llamada» del panel. Lo escrito aquí
@@ -23,13 +20,14 @@ const GUEST_POLL_MS = 3000;
  * Igual de pobre que el del canal, y por lo mismo: texto plano con enlaces que
  * se pulsan. Lo tuyo se retira mientras dura la llamada; al terminar, el chat
  * queda tal cual.
+ *
+ * `canReact`: reaccionar es de los miembros (v1); el invitado las ve.
  */
-export default function CallChat({ sessionId, guest }: { sessionId?: string | null; guest?: GuestChatPass | null }) {
+export default function CallChat({ canReact }: { canReact: boolean }) {
   const { t } = useT();
   const messages = useCallChat((s) => s.messages);
   const loading = useCallChat((s) => s.loading);
-  const load = useCallChat((s) => s.load);
-  const loadAsGuest = useCallChat((s) => s.loadAsGuest);
+  const setOpen = useCallChat((s) => s.setOpen);
   const react = useCallChat((s) => s.react);
   const post = useCallChat((s) => s.post);
   const withdraw = useCallChat((s) => s.withdraw);
@@ -38,24 +36,12 @@ export default function CallChat({ sessionId, guest }: { sessionId?: string | nu
   const [sending, setSending] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
-  // Un miembro pide el chat al abrirlo y luego lo trae el aviso en vivo. El
-  // invitado no tiene avisos: pregunta cada pocos segundos **mientras está
-  // dentro**, y deja de preguntar al salir (al desmontarse el panel).
-  const guestToken = guest?.token;
-  const guestPass = guest?.pass;
+  // Mientras se ve, lo que llega no cuenta como nuevo; y a un invitado, que no
+  // tiene avisos en vivo, el core se lo va preguntando.
   useEffect(() => {
-    if (sessionId) {
-      void load(sessionId).catch(() => {});
-      return;
-    }
-    if (!guestToken || !guestPass) return;
-    const pass = { token: guestToken, pass: guestPass };
-    void loadAsGuest(pass).catch(() => {});
-    const timer = window.setInterval(() => void loadAsGuest(pass).catch(() => {}), GUEST_POLL_MS);
-    return () => window.clearInterval(timer);
-  }, [sessionId, guestToken, guestPass, load, loadAsGuest]);
-  // Reaccionar es de los miembros (v1): el invitado las ve.
-  const canReact = !!sessionId;
+    setOpen(true);
+    return () => setOpen(false);
+  }, [setOpen]);
 
   // Al fondo con cada mensaje: en una llamada lo que importa es lo último.
   useEffect(() => {

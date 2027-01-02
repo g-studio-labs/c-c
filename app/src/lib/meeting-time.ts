@@ -139,7 +139,7 @@ export function readableWeekdays(weekdays: string | undefined, lng = "en"): stri
  * que se pueda escribir una prueba sin montar media aplicación.
  */
 export function readableRule(
-  m: { freq: string; interval?: number; weekdays?: string; monthDay?: number },
+  m: { freq: string; interval?: number; weekdays?: string | null; monthDay?: number | null },
   t: Translate,
   lng = "en",
 ): string {
@@ -151,7 +151,7 @@ export function readableRule(
       break;
     case "weekly": {
       parts.push(every > 1 ? t("common:recurrence.everyWeeks", { count: every }) : t("common:recurrence.weekly"));
-      const days = readableWeekdays(m.weekdays, lng);
+      const days = readableWeekdays(m.weekdays ?? undefined, lng);
       if (days) parts.push(days);
       break;
     }

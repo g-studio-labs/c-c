@@ -194,6 +194,7 @@
   "voice-mic-denied-web": "The browser didn't allow the microphone. Allow it from the address bar and join again.",
   "voice-camera-denied-web": "The browser didn't allow the camera. Allow it from the address bar and try again.",
   "voice-share-cancelled": "Screen sharing was cancelled.",
+  "voice-share-refused-web": "Screen sharing was cancelled.",
   "voice-no-camera": "No camera was found.",
   "voice-mic-busy": "Another program is using the microphone.",
   "voice-camera-busy": "Another program is using the camera.",

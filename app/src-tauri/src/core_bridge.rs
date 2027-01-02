@@ -8,9 +8,11 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cac_core::{Config, Core, FileStorage, Listener, MyWorkState, Session, WorkLens, WorkScope};
+use cac_core::{CallListsState, Config, Core, FileStorage, Listener, MyWorkState, Session, VoiceState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::calls_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
 pub const SESSION_EVENT: &str = "core://session";
@@ -75,6 +77,14 @@ impl Listener for Forward {
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
     }
+
+    fn voice_changed(&self, state: VoiceState) {
+        let _ = self.app.emit(calls_bridge::VOICE_EVENT, state);
+    }
+
+    fn call_lists_changed(&self, state: CallListsState) {
+        let _ = self.app.emit(calls_bridge::LISTS_EVENT, state);
+    }
 }
 
 /// Arranca el core y devuelve la sesión que hubiera guardada.
@@ -100,7 +110,9 @@ pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) ->
         )
         .map_err(|e| e.to_string())?;
         // Si otro `core_init` llegó antes, gana el suyo: son la misma cosa.
-        let _ = slot.0.set(core);
+        if slot.0.set(core).is_ok() {
+            calls_bridge::attach(slot.get()?);
+        }
     }
     Ok(view(slot.get()?))
 }

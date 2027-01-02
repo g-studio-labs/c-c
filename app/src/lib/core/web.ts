@@ -7,6 +7,9 @@ let core: CacCore | null = null;
 let arrived!: (up: CacCore) => void;
 const up = new Promise<CacCore>((resolve) => (arrived = resolve));
 
+/** The core itself, once it is up: for the pieces that live in their own file. */
+export const theCore = () => up;
+
 const heard = new Map<string, (state: never) => void>();
 
 const REQUEST_TIMEOUT_MS = 12_000;

@@ -13,36 +13,27 @@ vi.mock("@/lib/api", () => ({
 
 import GuestInviteDialog from "@/components/voice/GuestInviteDialog";
 import { useCalls } from "@/store/calls.store";
-import { useVoice } from "@/store/voice.store";
+import { toast } from "sonner";
 
 afterEach(cleanup);
 
-const ring = vi.fn(async () => {});
-const entrarEnReunion = vi.fn(async () => {});
-const create = vi.fn(async (_a: { moveCall?: boolean }) => ({
+const invite = {
   id: "inv-9", orgId: "org-1", spaceId: "esp-1", title: "Con el cliente", createdBy: "u-ana",
   expiresAt: "2026-10-09T00:00:00Z", maxGuests: 0, link: "inv-9.firma", occupants: [],
-}));
+};
+const create = vi.fn(async () => invite as never);
+const inviteFromCall = vi.fn(async () => ({ invite, movedWithMe: 2 }) as never);
 
 beforeEach(() => {
-  ring.mockClear();
-  entrarEnReunion.mockClear();
+  inviteFromCall.mockClear();
   create.mockClear();
+  vi.mocked(toast.info).mockClear();
   Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
   useCalls.setState({
     bySpace: {},
     load: vi.fn(async () => {}),
-    ring,
     create,
-  });
-  useVoice.setState({
-    entrarEnReunion,
-    yo: "u-ana",
-    gente: [
-      { identity: "u-ana", name: "Ana" },
-      { identity: "u-bea", name: "Bea" },
-      { identity: "u-cris", name: "Cris" },
-    ],
+    inviteFromCall,
   });
 });
 
@@ -51,7 +42,7 @@ beforeEach(() => {
 // la reunión. A quienes estaban ya no se les llama para que te sigan: se
 // vienen solos (lo hace el servidor con `moveCall`; ver call_move_test.go).
 describe("invitar por enlace desde la llamada", () => {
-  it("muda la llamada entera, sin llamar a nadie para que te siga", async () => {
+  it("muda la llamada entera y dice cuántos vienen", async () => {
     render(
       <MemoryRouter>
         <GuestInviteDialog open onOpenChange={() => {}} orgId="org-1" spaceId="esp-1" fromCall />
@@ -59,11 +50,9 @@ describe("invitar por enlace desde la llamada", () => {
     );
     fireEvent.change(screen.getByLabelText("What it's about"), { target: { value: "Con el cliente" } });
     fireEvent.click(screen.getByRole("button", { name: /Create link and move/ }));
-    await vi.waitFor(() => expect(entrarEnReunion).toHaveBeenCalledWith("inv-9"));
-    expect(create.mock.calls[0][0].moveCall).toBe(true);
-    // El timbre era el arreglo de antes: con la mudanza, sonarle a quien ya se
-    // está mudando le pondría una llamada encima de la reunión.
-    expect(ring).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(toast.info).toHaveBeenCalledWith(expect.stringContaining("2")));
+    expect(inviteFromCall).toHaveBeenCalledWith("Con el cliente", expect.any(Number));
+    expect(create).not.toHaveBeenCalled();
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("https://cac.example/app/join#inv-9.firma");
   });
 
@@ -77,9 +66,8 @@ describe("invitar por enlace desde la llamada", () => {
     fireEvent.change(screen.getByLabelText("What it's about"), { target: { value: "Con el cliente" } });
     fireEvent.click(screen.getByRole("button", { name: /^Create link$/ }));
     await vi.waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalled());
-    expect(entrarEnReunion).not.toHaveBeenCalled();
-    expect(create.mock.calls[0][0].moveCall).toBeFalsy();
-    expect(ring).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(inviteFromCall).not.toHaveBeenCalled();
   });
 });
 

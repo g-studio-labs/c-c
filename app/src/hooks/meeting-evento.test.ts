@@ -40,17 +40,12 @@ describe("dar de alta el evento de una reunión", () => {
 
 });
 
-// La mudanza de una llamada: el mismo alta en dos sitios, y sin fila en la
-// campana — es un cambio de sala, no algo que quede pendiente de leer.
-describe("dar de alta la mudanza de una llamada", () => {
-  const fuente = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
-
-  it("el repartidor la atiende", () => {
-    expect(fuente()).toContain('case "voice.moved":');
-  });
-
+// Una mudanza o un mensaje del chat de la llamada los atiende el core
+// (`callsHeard`, guardado en `lib/core/calls.test.ts`): aquí sólo que no suenen.
+describe("lo de la llamada en la que estás", () => {
   it("no deja fila en la campana", () => {
     expect(tocaLaCampana("voice.moved")).toBe(false);
+    expect(tocaLaCampana("call:message")).toBe(false);
   });
 });
 
@@ -60,14 +55,5 @@ describe("dar de alta la lectura de un directo", () => {
   it("el repartidor la atiende y la campana no suena", () => {
     expect(source()).toContain('case "dm:read":');
     expect(tocaLaCampana("dm:read")).toBe(false);
-  });
-});
-
-// Un mensaje del chat de una llamada: llega a la org y no deja fila.
-describe("dar de alta el chat de la llamada", () => {
-  const source = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
-  it("el repartidor lo atiende y la campana no suena", () => {
-    expect(source()).toContain('case "call:message":');
-    expect(tocaLaCampana("call:message")).toBe(false);
   });
 });

@@ -1,6 +1,7 @@
 mod agent_install;
 mod host;
 mod ansible;
+mod calls_bridge;
 mod secrets;
 mod op_env;
 mod paste_guard;
@@ -789,17 +790,9 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_close,
             pty::pty_close_all,
-            voice::voice_join,
-            voice::voice_attach,
-            voice::voice_leave,
-            voice::voice_set_mic,
-            voice::voice_set_noise_suppression,
+            calls_bridge::calls_ask,
+            calls_bridge::calls_state,
             webview_crash::take_webview_crash,
-            voice::voice_set_deaf,
-            voice::voice_set_camera,
-            voice::voice_share_screen,
-            voice::voice_screen_sources,
-            voice::voice_stop_share,
             voice::voice_diagnostics,
             voice::voice_test_camera,
             voice::voice_report,

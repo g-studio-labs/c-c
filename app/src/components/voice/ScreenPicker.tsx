@@ -27,7 +27,7 @@ export default function ScreenPicker() {
             <li key={f.id}>
               <button
                 type="button"
-                onClick={() => void compartirPantalla(f.id)}
+                onClick={() => void compartirPantalla(f)}
                 className="flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left text-sm hover:bg-accent"
               >
                 <Monitor className="size-4 shrink-0 text-muted-foreground" />

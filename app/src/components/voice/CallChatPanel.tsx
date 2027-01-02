@@ -7,7 +7,6 @@ import CallChat from "@/components/voice/CallChat";
 import VoiceChat from "@/components/voice/VoiceChat";
 import { useT } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import type { GuestChatPass } from "@/store/call-chat.store";
 
 type Tab = "call" | "channel";
 
@@ -23,20 +22,20 @@ type Tab = "call" | "channel";
  */
 export default function CallChatPanel({
   sessionId,
-  guest = null,
+  guest = false,
   spaceId,
   spaceName,
   onClose,
 }: {
   sessionId: string | null;
-  /** El invitado: entra al chat de la llamada con su enlace y su pase. */
-  guest?: GuestChatPass | null;
+  /** Un invitado con chat: no tiene `sessionId`, lo lleva el core con su pase. */
+  guest?: boolean;
   spaceId: string | null;
   spaceName: string;
   onClose: () => void;
 }) {
   const { t } = useT();
-  const hasCall = !!sessionId || !!guest;
+  const hasCall = !!sessionId || guest;
   const [tab, setTab] = useState<Tab>(hasCall ? "call" : "channel");
   const shown: Tab = tab === "call" && !hasCall ? "channel" : tab === "channel" && !spaceId ? "call" : tab;
   const tabBar = useSlidingIndicator<HTMLDivElement>(shown);
@@ -77,7 +76,7 @@ export default function CallChatPanel({
         </button>
       </header>
       {shown === "call" && hasCall ? (
-        <CallChat sessionId={sessionId} guest={guest} />
+        <CallChat canReact={!!sessionId} />
       ) : spaceId ? (
         <VoiceChat spaceId={spaceId} spaceName={spaceName} />
       ) : null}

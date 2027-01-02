@@ -421,6 +421,7 @@ function MeetingCard({
   const confirm = useConfirm();
   const orgId = useOrgsStore((s) => s.currentOrgId);
   const update = useMeetingsStore((s) => s.update);
+  const setPaused = useMeetingsStore((s) => s.setPaused);
   const remove = useMeetingsStore((s) => s.remove);
   const setExcluded = useMeetingsStore((s) => s.setExcluded);
   const [peopleOpen, setPeopleOpen] = useState(false);
@@ -591,7 +592,7 @@ function MeetingCard({
             variant="ghost"
             onClick={() =>
               orgId &&
-              update(m.id, orgId, { paused: !m.paused }).catch((e) => toast.error(String(e)))
+              setPaused(m.id, orgId, !m.paused).catch((e) => toast.error(String(e)))
             }
           >
             {m.paused ? (

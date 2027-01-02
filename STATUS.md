@@ -13,6 +13,15 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**2-ene, las llamadas de la web por el core** (command-and-control-817, parte
+de la 714): quién llama, el timbre, la sala de espera, el chat de la llamada,
+las grabaciones, las invitaciones y las reuniones los decide `cac-core` también
+en la web y en la app de Tauri (`core/src/call_asks.rs` es la única puerta). La
+página conserva el motor: micrófono, cámara, pantalla y LiveKit
+(`app/src/lib/voice-engine/browser.ts`); en Tauri, `voice.rs`. De paso, sacar a
+un invitado vuelve a funcionar: la identidad iba escapada y el servidor la
+rechazaba. En rama local, sin publicar.
+
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe
 para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin

@@ -63,6 +63,8 @@ export default function JoinCall() {
   const [entro, setEntro] = useState(false);
   // En la sala de espera: pidió entrar y nadie de dentro ha decidido todavía.
   const [esperando, setEsperando] = useState(false);
+  // Ya le dejaron, y la llamada aún no ha empezado a conectar.
+  const [connecting, setConnecting] = useState(false);
 
   const estado = useVoice((s) => s.estado);
   const errorDeLlamada = useVoice((s) => s.error);
@@ -88,20 +90,22 @@ export default function JoinCall() {
     }
     setEsperando(false);
     setEntro(true);
-    await entrarComoInvitado({
-      url: entrada.url,
-      token: entrada.token,
-      room: entrada.room ?? "",
-      identity: entrada.identity ?? "",
-      name: entrada.name,
-      pass: entrada.pass,
-      title: entrada.title,
-      inviteToken: token,
-    });
-    const v = useVoice.getState();
-    if (v.estado === "dentro") {
-      if (!conMic && v.mic) await v.alternarMic();
-      if (conCamara && !v.cam) await v.alternarCam();
+    setConnecting(true);
+    try {
+      await entrarComoInvitado({
+        url: entrada.url,
+        token: entrada.token,
+        identity: entrada.identity ?? "",
+        pass: entrada.pass,
+        title: entrada.title,
+        inviteToken: token,
+        mic: conMic,
+        camera: conCamara,
+      });
+    } catch (e) {
+      setFallo(codigoDe(e) || String((e as Error)?.message ?? e));
+    } finally {
+      setConnecting(false);
     }
   };
 
@@ -172,6 +176,16 @@ export default function JoinCall() {
       <div className="flex h-dvh min-h-0 flex-col bg-background">
         <VoiceStage />
       </div>
+    );
+  }
+
+  if (connecting) {
+    return (
+      <Pantalla>
+        <CardContent className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> {t("calls:opening")}
+        </CardContent>
+      </Pantalla>
     );
   }
 
