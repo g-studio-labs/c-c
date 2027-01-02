@@ -755,7 +755,9 @@ async fn mount_people_once(server: &MockServer, answer: ResponseTemplate) {
 
 fn asking_people(core: &Core) -> tokio::task::JoinHandle<()> {
     let core = core.clone();
-    tokio::spawn(async move { core.comms().load_people().await })
+    tokio::spawn(async move {
+        core.comms().load_people().await;
+    })
 }
 
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";

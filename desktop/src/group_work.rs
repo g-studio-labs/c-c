@@ -301,13 +301,17 @@ impl GroupWork {
 }
 
 /// Whether a failure is not worth saying: one is not in that group any more.
-/// Unless that is what it says, and the conversation is not saying it itself.
+/// Unless that is what it says, while it is true and the conversation is not
+/// saying it itself.
 fn settled(error: &ApiError, conversation_id: &str, comms: &CommsState, cx: &App) -> bool {
     let told = comms.closed_group.as_ref().is_some_and(|closed| closed.conversation_id == conversation_id);
     let says_so = matches!(error, ApiError::Server { code, .. } if code == "not-in-group");
+    if says_so {
+        return told || comms.directs.iter().any(|direct| direct.conversation_id == conversation_id);
+    }
     // By its people and not by the list, which is empty while an organization
     // loads: a change is asked for with them read, and leaving drops them.
-    told || !says_so && Backend::core(cx).comms().group_sheet(conversation_id, locale(cx)).is_none()
+    told || Backend::core(cx).comms().group_sheet(conversation_id, locale(cx)).is_none()
 }
 
 fn no_answer() -> ApiError {

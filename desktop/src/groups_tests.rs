@@ -758,6 +758,19 @@ fn a_group_is_created_in_the_organization_it_was_written_in(cx: &mut TestAppCont
     stop(cx);
 }
 
+/// A new name for `g1` from its sheet, held, with Luis in front meanwhile.
+fn rename_and_read_luis(window: AnyWindowHandle, fake: &Fake, cx: &mut TestAppContext) -> Gate {
+    let gate = fake.hold();
+    click(window, "group-rename", cx);
+    press(window, "enter", cx);
+    wait_until(cx, "it is on its way", |_| gate.held() == 1);
+    press(window, "escape", cx);
+    press(window, "escape", cx);
+    click(window, "comms-direct-c1", cx);
+    wait_until(cx, "reading Luis", |cx| label(window, "conversation-title", cx) == "Luis");
+    gate
+}
+
 /// Breakages: a failure with the name of a group one is no longer in, kept
 /// until it is closed by hand or said again on being back in it; a change lost
 /// without a word because one was taken out while reading something else.
@@ -766,24 +779,14 @@ fn a_failure_goes_with_the_group(cx: &mut TestAppContext) {
     let (server, fake) = server(|group| group.refuse = Some((500, "internal")));
     let (window, workspace) = open_with_workspace(&server, cx);
     let work = cx.update(|cx| workspace.read(cx).comms.read(cx).group_work.clone());
-    let rename_and_read_luis = |cx: &mut TestAppContext| {
-        let gate = fake.hold();
-        click(window, "group-rename", cx);
-        press(window, "enter", cx);
-        wait_until(cx, "it is on its way", |_| gate.held() == 1);
-        press(window, "escape", cx);
-        press(window, "escape", cx);
-        click(window, "comms-direct-c1", cx);
-        wait_until(cx, "reading Luis", |cx| label(window, "conversation-title", cx) == "Luis");
-        gate
-    };
     open_sheet(window, cx);
-    rename_and_read_luis(cx).open();
+    rename_and_read_luis(window, &fake, cx).open();
     wait_until(cx, "the notice", |cx| label(window, "group-notice", cx).starts_with("Plan · Cambiar el nombre: Plan. "));
     fake.set(|group| group.inside = false);
     reread_list(cx);
     wait_until(cx, "out of the list", |cx| !on_screen(window, "comms-direct-g1", cx));
-    assert!(!on_screen(window, "group-notice", cx), "it outlives the group");
+    // The list is read from the core; the notice goes when its change is heard.
+    wait_until(cx, "the notice goes with the group", |cx| !on_screen(window, "group-notice", cx));
 
     fake.set(|group| group.inside = true);
     reread_list(cx);
@@ -792,11 +795,32 @@ fn a_failure_goes_with_the_group(cx: &mut TestAppContext) {
     assert!(!on_screen(window, "group-problem", cx), "an old failure on being back");
 
     fake.set(|group| group.refuse = Some((404, "not-found")));
-    let gate = rename_and_read_luis(cx);
+    let gate = rename_and_read_luis(window, &fake, cx);
     fake.set(|group| group.inside = false);
     gate.open();
     wait_until(cx, "answered", |cx| !cx.update(|cx| work.read(cx).is_changing("g1")));
     wait_until(cx, "why it was not done", |cx| label(window, "group-notice", cx) == "Plan · Cambiar el nombre: Plan. Ya no estás en ese grupo.");
+    stop(cx);
+}
+
+/// Breakages: «you are not in that group any more» left on screen, or said in
+/// its sheet, once one is in it again; not said while it is true.
+#[gpui_kit::test]
+fn being_out_is_not_said_once_one_is_back(cx: &mut TestAppContext) {
+    let (server, fake) = server(|group| group.refuse = Some((404, "not-found")));
+    let window = open(&server, cx);
+    open_sheet(window, cx);
+    let gate = rename_and_read_luis(window, &fake, cx);
+    fake.set(|group| group.inside = false);
+    gate.open();
+    wait_until(cx, "why it was not done", |cx| label(window, "group-notice", cx) == "Plan · Cambiar el nombre: Plan. Ya no estás en ese grupo.");
+
+    fake.set(|group| group.inside = true);
+    reread_list(cx);
+    wait_until(cx, "back in the list", |cx| on_screen(window, "comms-direct-g1", cx));
+    wait_until(cx, "it is not true any more", |cx| !on_screen(window, "group-notice", cx));
+    open_sheet(window, cx);
+    assert!(!on_screen(window, "group-problem", cx), "said among its members");
     stop(cx);
 }
 

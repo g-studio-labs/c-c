@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cac_core::{Announcement, ApiError, CommsState, Config, Conversation, Core, Listener, Locale, NoticeTarget, Session, Storage, ThreadLine};
+use cac_core::{Announcement, ApiError, CommsState, Config, Conversation, Core, Listener, Locale, NoticeTarget, ServerEvent, Session, Storage, ThreadLine};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
@@ -40,11 +40,16 @@ impl MemoryStorage {
 struct Recorder {
     comms: Mutex<Vec<CommsState>>,
     notices: Mutex<Vec<Announcement>>,
+    /// Looked at on every change of Communication, as a screen would.
+    looks: Mutex<Option<Box<dyn Fn(&CommsState) + Send>>>,
 }
 
 impl Listener for Recorder {
     fn session_changed(&self, _session: Option<Session>) {}
     fn comms_changed(&self, state: CommsState) {
+        if let Some(look) = self.looks.lock().unwrap().as_ref() {
+            look(&state);
+        }
         self.comms.lock().unwrap().push(state);
     }
     fn announce(&self, announcement: Announcement) {
@@ -937,6 +942,72 @@ async fn loading_the_people_says_whether_it_failed() {
     rig.core.stream().stop();
 }
 
+/// Breakage it catches: the list read again, older than the arrival, putting
+/// out the dot of a pair.
+#[tokio::test]
+async fn a_list_read_again_keeps_who_showed_up() {
+    let rig = rig().await;
+    rig.core.open_workspace().await;
+    let seen = || rig.core.comms().state().directs.iter().find(|direct| direct.conversation_id == "c1").and_then(|direct| direct.last_seen_at.clone());
+    assert_eq!(seen(), None);
+    let at = "2026-10-15T15:10:00Z";
+    rig.core.stream().deliver(ServerEvent { event: "presence:changed".into(), data: json!({ "userId": "u2", "lastSeenAt": at }).to_string() });
+    assert_eq!(seen().as_deref(), Some(at));
+    rig.core.counters().refresh().await;
+    assert_eq!(seen().as_deref(), Some(at));
+    assert!(listed(&rig));
+    rig.core.stream().stop();
+}
+
+/// Created, and taken out while the list is read.
+///
+/// Breakage it catches: a group one is not in any more given as created, for
+/// the screen to open.
+#[tokio::test]
+async fn a_group_lost_while_it_was_created_is_not_given() {
+    for in_front in [true, false] {
+        let rig = rig_with(|group| group.inside = false).await;
+        rig.core.open_workspace().await;
+        let list = rig.held("GET", "/api/v1/dm/", rig.now_listed()).await;
+        let core = rig.core.clone();
+        let creating = tokio::spawn(async move {
+            let people = vec!["u2".to_string()];
+            if in_front { core.comms().create_group("Viaje", people).await } else { core.comms().make_group("o1", "Viaje", people).await }
+        });
+        until("the list is on its way", || list.held() == 1).await;
+        rig.change(|group| group.inside = false);
+        rig.core.stream().deliver(ServerEvent { event: "dm-group:removed".into(), data: json!({ "conversationId": "g1" }).to_string() });
+        list.open();
+        assert_eq!(code(creating.await.unwrap()), "not-in-group", "in front: {in_front}");
+        assert_ne!(rig.core.comms().state().selected, Some(g1()));
+        rig.core.stream().stop();
+    }
+}
+
+/// Breakage it catches: the screen told that the group left the list with its
+/// people still kept, and nothing telling it again once they are gone.
+#[tokio::test]
+async fn its_people_are_gone_when_the_screen_hears_of_it() {
+    let rig = rig().await;
+    rig.open_group().await;
+    rig.core.comms().load_group("g1").await.unwrap();
+    assert!(rig.core.comms().group_sheet("g1", Locale::Es).is_some());
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (core, kept) = (rig.core.clone(), heard.clone());
+    *rig.recorder.looks.lock().unwrap() = Some(Box::new(move |state| {
+        if !state.directs.iter().any(|direct| direct.conversation_id == "g1") {
+            kept.lock().unwrap().push(core.comms().group_sheet("g1", Locale::Es).is_some());
+        }
+    }));
+    rig.change(|group| group.inside = false);
+    rig.core.chat().refresh().await;
+    rig.assert_closed(Some("Ya no estás en este grupo."));
+    let heard = heard.lock().unwrap().clone();
+    assert!(!heard.is_empty() && !heard.contains(&true), "{heard:?}");
+    *rig.recorder.looks.lock().unwrap() = None;
+    rig.core.stream().stop();
+}
+
 // ── What arrives late ───────────────────────────────────────────────────
 
 impl Rig {
@@ -1148,6 +1219,31 @@ async fn a_late_tray_is_not_for_the_next_person() {
         let state = rig.core.inbox().state();
         assert!(state.feed.items.is_empty() && !state.loaded && !state.failed, "signing out: {signing_out}: {state:?}");
         assert_eq!(rig.core.counters().state().notifications, Some(0), "signing out: {signing_out}");
+        rig.core.stream().stop();
+    }
+}
+
+/// Ana's list of people is on its way when Eva comes in on top of her.
+///
+/// Breakages it catches: Eva without people, because they were «already being
+/// asked for»; Ana's list kept for Eva, or lighting up her directs.
+#[tokio::test]
+async fn a_people_list_on_its_way_is_not_the_one_of_the_next_person() {
+    for signing_out in [true, false] {
+        let rig = rig().await;
+        rig.core.open_workspace().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        let late = rig.held("GET", "/api/v1/users/search", ok(json!([{ "id": "u2", "username": "luis", "name": "Of Ana", "lastSeenAt": now }]))).await;
+        let core = rig.core.clone();
+        let loading = tokio::spawn(async move { core.comms().load_people().await });
+        until("it is on its way", || late.held() == 1).await;
+        rig.eva_comes_in(signing_out).await;
+        until("Eva has her people", || !rig.core.comms().people("").is_empty()).await;
+        late.open();
+        assert!(!loading.await.unwrap());
+        assert!(!rig.core.comms().people("").iter().any(|person| person.name.as_deref() == Some("Of Ana")), "signing out: {signing_out}");
+        let directs = rig.core.comms().state().directs;
+        assert!(!directs.iter().any(|direct| direct.last_seen_at.is_some()), "signing out: {signing_out}");
         rig.core.stream().stop();
     }
 }

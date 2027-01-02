@@ -264,11 +264,16 @@ impl Counters {
         });
     }
 
+    /// From here on, what was asked for of that group before is refused.
+    /// Without telling the screen: [`Self::let_go_of_group`] does.
+    pub(crate) fn note_left(&self, conversation_id: &str) {
+        self.core.inner.counters.lock().expect("counters lock").stays.left(conversation_id);
+    }
+
     /// A part of `Comms::let_go_of_group`, which is what has to be called. The
     /// server takes the rows of the group out of the bell, so it is counted again.
     pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
         self.update(|data| {
-            data.stays.left(conversation_id);
             data.groups.retain(|group| group.conversation_id != conversation_id);
             if let Some(rows) = data.dms.as_mut() {
                 rows.retain(|direct| direct.conversation_id != conversation_id);

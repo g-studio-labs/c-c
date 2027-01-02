@@ -292,6 +292,11 @@ impl Comms {
         let name = self.group_name_of(conversation_id);
         let places = {
             let mut data = self.data();
+            // First of all it is noted as gone: the rest refuses what comes
+            // late. And its people go before the screen hears of it, which
+            // looks at them to know whether one is still in.
+            self.core.counters().note_left(conversation_id);
+            data.groups.details.remove(conversation_id);
             let org_id = data.places.iter().find(|(_, place)| **place == here).map(|(org_id, _)| org_id.clone());
             org_id.and_then(|org_id| {
                 data.places.remove(&org_id);
@@ -301,9 +306,7 @@ impl Comms {
             })
         };
         self.store_places(places);
-        // First of all it is noted as gone: the rest refuses what comes late.
         self.core.counters().let_go_of_group(conversation_id);
-        self.data().groups.details.remove(conversation_id);
         self.core.chat().let_go_of_group(&here);
         self.core.notices().let_go_of_group(&here);
         self.core.inbox().let_go_of_group(conversation_id);
