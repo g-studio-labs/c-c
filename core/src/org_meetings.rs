@@ -19,6 +19,7 @@ use crate::texts::{text, text_count, text_with, Locale};
 
 /// Una reunión periódica. Espejo de `Meeting` en `meetings.store.ts`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Meeting {
@@ -71,8 +72,9 @@ impl MeetingRoom {
 }
 
 /// Lo que se manda al crear o editar. Lo que no se nombra no se toca.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase", default)]
 pub struct MeetingDraft {
     pub title: String,
     pub wall_time: String,
@@ -497,7 +499,8 @@ pub fn toggled_exclusion(meeting: &Meeting, user_id: &str) -> Vec<String> {
 /// Una vez concreta de una reunión, ya expandida por el servidor
 /// (`MeetingOccurrence` en `meetings.store.ts`): la regla, con sus cambios de
 /// hora, tiene una sola implementación y no es esta.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MeetingOccurrence {

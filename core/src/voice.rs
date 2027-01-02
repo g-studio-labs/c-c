@@ -106,6 +106,7 @@ pub trait VoiceEngine: Send + Sync {
 /// Una pantalla o una ventana que se puede compartir. `id` es del motor y
 /// sólo vale mientras dura la llamada; `title` puede venir vacío.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ScreenSource {
     pub id: String,
@@ -114,6 +115,7 @@ pub struct ScreenSource {
 
 /// Lo que se puede compartir, en dos grupos: así se enseña en el selector.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ScreenSources {
     pub screens: Vec<ScreenSource>,
@@ -142,6 +144,7 @@ impl ScreenSources {
 /// pulsar pasa a `Starting`, y sólo el motor lo pasa a `On`. Apagar sí es
 /// inmediato: el motor no puede fallar en soltar algo que ya tiene.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Publishing {
     #[default]
@@ -158,6 +161,7 @@ impl Publishing {
 
 /// De qué es un vídeo: la cámara de alguien o la pantalla que comparte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum VideoSource {
     Camera,
@@ -166,6 +170,7 @@ pub enum VideoSource {
 
 /// Lo que alguien llevó al escenario pulsando su recuadro.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VoiceFocus {
     pub identity: String,
@@ -174,8 +179,10 @@ pub struct VoiceFocus {
 
 /// Lo que cuenta el motor de lo que pasa en la sala. Los mismos que el motor
 /// de Tauri (`VoiceEvent` en `app/src-tauri/src/voice.rs`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum VoiceEvent {
     /// Ya dentro, con esta identidad.
     Connected { identity: String },
@@ -209,6 +216,7 @@ pub enum VoiceEvent {
 
 /// En qué punto está la llamada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum VoicePhase {
     #[default]
@@ -220,6 +228,7 @@ pub enum VoicePhase {
 
 /// Alguien en una sala.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(default)]
 pub struct VoicePeer {
@@ -229,6 +238,7 @@ pub struct VoicePeer {
 
 /// Quién graba la llamada, para el chip REC.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VoiceRecording {
     pub id: String,
@@ -239,6 +249,7 @@ pub struct VoiceRecording {
 /// Algo salió mal. `code` es la etiqueta (`voice-no-mic`); `message`, lo que
 /// llegó, para cuando la etiqueta no está en el catálogo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VoiceError {
     pub code: String,
@@ -250,6 +261,7 @@ pub struct VoiceError {
 
 /// La reunión a la que se mudó una llamada.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct MovedCall {
@@ -260,6 +272,7 @@ pub struct MovedCall {
 /// Empieza una reunión de la agenda (`meeting:reminder`, `domain.MeetingRing`):
 /// la tarjeta de «Empieza ahora», que se va sola al caducar.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct MeetingStart {
@@ -278,6 +291,7 @@ pub struct MeetingStart {
 
 /// Una llamada tuya que todavía no ha contestado nadie.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct OutgoingRing {
     pub user_id: String,
@@ -290,6 +304,7 @@ pub struct OutgoingRing {
 
 /// Quién llama (`domain.VoiceCaller`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(default)]
 pub struct VoiceCaller {
@@ -299,6 +314,7 @@ pub struct VoiceCaller {
 
 /// Te llaman (`domain.VoiceRing`, el evento `voice.ring`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct IncomingRing {
@@ -320,6 +336,7 @@ pub struct IncomingRing {
 /// La voz, entera: la sala en la que estás, el timbre y quién anda por los
 /// canales.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct VoiceState {
     pub phase: VoicePhase,
@@ -335,6 +352,12 @@ pub struct VoiceState {
     pub session_id: Option<String>,
     /// El título de la reunión.
     pub title: Option<String>,
+    /// In with a link and no account (`call_guest`). It outlives a cut, so
+    /// that the screen of after knows there is a call to go back to.
+    pub visitor: bool,
+    /// A guest reads and writes the chat of the call with their own pass,
+    /// without a `session_id`.
+    pub guest_chat: bool,
     /// De qué organización y canal es la sala: la llamada sigue al cambiar
     /// de organización, y entonces el árbol ya no sabe cómo se llama.
     pub org_id: Option<String>,
@@ -432,6 +455,8 @@ impl Default for VoiceState {
             meet_space_id: None,
             session_id: None,
             title: None,
+            visitor: false,
+            guest_chat: false,
             org_id: None,
             space_name: None,
             stage_open: false,
@@ -481,7 +506,7 @@ impl VoiceState {
     /// la última llamada encendido en la siguiente es la clase de mentira que
     /// nadie se para a comprobar. Quien se silenció sigue silenciado: si se
     /// cae o no conecta y vuelve a entrar, no entra hablando.
-    fn outside(&self) -> VoiceState {
+    pub(crate) fn outside(&self) -> VoiceState {
         VoiceState {
             incoming: self.incoming.clone(),
             moved: self.moved.clone(),
@@ -498,7 +523,7 @@ impl VoiceState {
     }
 
     /// Entrando a una sala: como fuera, y sordo quien ya lo estuviera.
-    fn entering(&self) -> VoiceState {
+    pub(crate) fn entering(&self) -> VoiceState {
         VoiceState { phase: VoicePhase::Joining, stage_open: true, deaf: self.deaf, ..self.outside() }
     }
 
@@ -827,6 +852,13 @@ pub(crate) struct VoiceData {
     pub(crate) state: VoiceState,
     /// De qué organización es la ocupación que se tiene.
     pub(crate) occupancy_org: Option<String>,
+    /// The organization whoever watches said it was for, where the one of the
+    /// screen is not kept here (`Voice::watch_org`).
+    pub(crate) watched_org: Option<String>,
+    /// How a guest proves who they are, for the chat of the call.
+    pub(crate) guest: Option<crate::call_guest::GuestPass>,
+    /// Which round of asking for a guest's chat is the current one.
+    pub(crate) guest_round: u64,
     /// Cuántos miran la ocupación ahora.
     pub(crate) watchers: usize,
     /// Si se ha leído la preferencia de ruido.
@@ -851,7 +883,7 @@ impl Voice {
     }
 
     pub fn state(&self) -> VoiceState {
-        let current = self.core.orgs().state().current_org_id;
+        let current = self.looked_org();
         let mut data = self.data();
         if !data.restored {
             data.restored = true;
@@ -863,6 +895,11 @@ impl Voice {
             state.occupancy = HashMap::new();
         }
         state
+    }
+
+    fn looked_org(&self) -> Option<String> {
+        let watched = self.data().watched_org.clone();
+        watched.or_else(|| self.core.orgs().state().current_org_id)
     }
 
     pub(crate) fn change(&self, edit: impl FnOnce(&mut VoiceState)) {
@@ -877,11 +914,11 @@ impl Voice {
 
     /// Un turno nuevo: la entrada que estuviera en camino deja de ser la
     /// vigente.
-    fn next_turn(&self) -> u64 {
+    pub(crate) fn next_turn(&self) -> u64 {
         self.core.own().voice_turn.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn is_turn(&self, turn: u64) -> bool {
+    pub(crate) fn is_turn(&self, turn: u64) -> bool {
         self.core.own().voice_turn.load(Ordering::SeqCst) == turn
     }
 
@@ -982,14 +1019,14 @@ impl Voice {
     /// Sin motor (la app nativa en macOS y Windows, hoy) se dice en el acto:
     /// abrir la sala y pedir el pase para cerrarla al segundo era el
     /// parpadeo de «Entrar a voz» en Windows (command-and-control-585).
-    fn say_no_engine(&self, space_id: Option<String>) {
+    pub(crate) fn say_no_engine(&self, space_id: Option<String>) {
         self.change(|state| {
             *state = VoiceState { error: Some(VoiceError { code: "voice-not-in-this-app".into(), message: String::new(), space_id }), ..state.outside() }
         });
     }
 
     /// Conecta con un pase ya pedido. Común a canal y reunión.
-    async fn connect(&self, url: String, token: String, turn: u64, space_id: Option<String>) {
+    pub(crate) async fn connect(&self, url: String, token: String, turn: u64, space_id: Option<String>) {
         let Some(engine) = self.engine() else {
             self.say_no_engine(space_id);
             return;
@@ -1033,7 +1070,7 @@ impl Voice {
         self.leave_room(|state| VoiceState { mic: true, self_muted: false, ..state.outside() }).await;
     }
 
-    async fn leave_room(&self, after: impl FnOnce(&VoiceState) -> VoiceState) {
+    pub(crate) async fn leave_room(&self, after: impl FnOnce(&VoiceState) -> VoiceState) {
         if self.state().outgoing.is_some() {
             self.cancel_ring().await;
         }
@@ -1330,7 +1367,8 @@ impl Voice {
                 self.change(|state| {
                     let space_id = state.space_id.clone();
                     let error = disconnect_reason(&reason).map(|code| VoiceError { message: code.clone(), code, space_id });
-                    *state = VoiceState { error, ..state.outside() };
+                    let title = state.title.clone().filter(|_| state.visitor);
+                    *state = VoiceState { error, visitor: state.visitor, title, ..state.outside() };
                 });
                 // La sala soltó, pero el micrófono del motor sigue abierto
                 // hasta que se le diga: fuera de una sala no se publica nada.
@@ -1370,6 +1408,34 @@ impl Voice {
         }
     }
 
+    /// Starts watching, saying of which organization: for a screen that keeps
+    /// on its own which one it looks at. Another one is asked for right away,
+    /// and what there was of the one before is not painted.
+    pub fn watch_org(&self, org_id: &str) {
+        let (moved, first) = {
+            let mut data = self.data();
+            let moved = data.watched_org.as_deref() != Some(org_id);
+            data.watched_org = Some(org_id.to_string());
+            (moved, data.watchers == 0)
+        };
+        self.start_watching();
+        if moved && !first {
+            self.change(|_| {});
+            self.occupancy_soon();
+        }
+    }
+
+    /// A screen that just loaded over a core that was already running: nobody
+    /// of the one before is watching any more, and the call it finds goes on
+    /// small, because loading is not asking for it in full.
+    pub fn screen_opened(&self) {
+        self.core.own().occupancy_turn.fetch_add(1, Ordering::SeqCst);
+        self.data().watchers = 0;
+        if self.state().stage_open {
+            self.close_stage();
+        }
+    }
+
     pub fn stop_watching(&self) {
         let last = {
             let mut data = self.data();
@@ -1384,10 +1450,10 @@ impl Voice {
     /// Pregunta quién anda por los canales de la organización que se mira.
     /// Si falla, se queda lo que había: es informativo y se reintenta solo.
     pub async fn refresh_occupancy(&self) {
-        let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
+        let Some(org_id) = self.looked_org().filter(|id| !id.is_empty()) else { return };
         let path = format!("/api/v1/chat/voice-presence?orgId={org_id}");
         let Ok(found) = self.core.get::<HashMap<String, Vec<VoicePeer>>>(&path).await else { return };
-        if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
+        if self.looked_org().as_deref() != Some(org_id.as_str()) {
             return;
         }
         self.data().occupancy_org = Some(org_id);

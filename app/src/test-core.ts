@@ -1,4 +1,4 @@
-import type { CoreEvent, MyWorkState, OrgsState } from "cac-web";
+import type { CallListsState, CoreEvent, MyWorkState, OrgsState, VoiceState } from "cac-web";
 
 /**
  * Stands where the compiled core goes (`vitest.config.ts`). It remembers what
@@ -16,8 +16,22 @@ export const noWork: MyWorkState = {
   loading: false, error: null, loadedKey: null, brief: null,
 } as never;
 export const noOrgs: OrgsState = { orgs: [], currentOrgId: null, loading: false, error: null };
+/** Outside any call, as the core says it. */
+export const noCall: VoiceState = {
+  phase: "Out", space_id: null, meet_id: null, meet_space_id: null, session_id: null, title: null, visitor: false,
+  guest_chat: false, org_id: null, space_name: null, stage_open: false, people: [], speaking: [], self_speaking: false,
+  muted: {}, latency_ms: null, me: null, mic: true, self_muted: false, listen_only: null, deaf: false, recording: null,
+  recording_enabled: false, recording_busy: false, recording_error: null, recording_note: null, recording_seen: null,
+  recordings_rev: 0, error: null, outgoing: null, incoming: null, moved: null, meeting_start: null, occupancy: {},
+  noise_suppression: true, camera: "Off", camera_paused: false, sharing: "Off", picking: null, cameras: [], screens: [],
+  focus: null, faces_out: false, lobbies: [], knocks: [],
+  chat: { messages: [], open: false, unread: 0, loaded: false },
+};
+export const noCallLists: CallListsState = {
+  canRecord: {}, recordings: {}, loadingRecordings: [], invites: {}, meetingsOrg: null, meetings: [], loadingMeetings: false, agenda: [],
+};
 
-const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs, request: { status: 200, body: "" },
+const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs, voice: noCall, callLists: noCallLists, request: { status: 200, body: "" },
   tree: { spaces: [], general: null, orgId: null, loading: false, docMarks: {}, decided: {} },
   openList: { listId: null, board: null, loading: false },
   task: { taskId: null, detail: null, statuses: [], tags: [], team: [], agents: [], loading: false, crash: "No" },
@@ -26,6 +40,10 @@ const defaults: Record<string, unknown> = { session: { session: null, accessToke
 };
 
 export class CacCore {
+  static guest(baseUrl: string, onEvent: (event: CoreEvent) => void) {
+    asked.push(["guest", baseUrl]);
+    return new CacCore(baseUrl, onEvent);
+  }
   constructor(baseUrl: string, onEvent: (event: CoreEvent) => void) {
     asked.push(["new", baseUrl]);
     tell = onEvent;

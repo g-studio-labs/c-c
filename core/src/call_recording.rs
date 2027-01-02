@@ -41,6 +41,7 @@ struct CallStatus {
 /// Alguien se adelantó: la grabación ya había empezado cuando se pulsó.
 /// `by` es la identidad de quien la empezó; vacía si no se sabe.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct RecordingNote {
     pub by: String,

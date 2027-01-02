@@ -140,6 +140,7 @@ pub struct TabPage<T> {
 /// Una grabación de una llamada del canal. Espejo de
 /// `domain.RecordingResponse`, con lo que la lista usa.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Recording {
@@ -165,6 +166,9 @@ pub struct Recording {
     pub duration_ms: Option<i64>,
     #[serde(default)]
     pub has_screen: bool,
+    /// Why it failed, as the server told it.
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 impl Recording {
@@ -207,6 +211,7 @@ pub struct RecordingPolicy {
 
 /// Alguien dentro de una llamada.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CallOccupant {
     pub identity: String,
@@ -217,6 +222,7 @@ pub struct CallOccupant {
 /// Una llamada con invitados, para un miembro. Espejo de
 /// `domain.CallInviteResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CallInvite {

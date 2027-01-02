@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cac_core::comms_page::CommsEvent;
-use cac_core::{ActivityState, ActivityView, Announcement, CommsState, ConnectionState, Core, InboxState, LibraryChange, Listener, MyWorkState, OpenListState};
-use cac_core::{OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, WallState};
+use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, ConnectionState, Core, InboxState, LibraryChange, Listener, MyWorkState, OpenListState};
+use cac_core::{OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, VoiceState, WallState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -43,6 +43,8 @@ pub enum CoreEvent {
     Activity(Option<ActivityView>),
     Connection(ConnectionState),
     Comms(CommsEvent),
+    Voice(VoiceState),
+    CallLists(CallListsState),
     /// An event of the server, as it came. What it changes in the core comes
     /// on its own.
     Server(ServerEvent),
@@ -127,6 +129,12 @@ impl Listener for Forward {
     }
     fn announce(&self, announcement: Announcement) {
         self.send(|_| Some(CoreEvent::Comms(CommsEvent::Announce(announcement.into()))));
+    }
+    fn voice_changed(&self, state: VoiceState) {
+        self.send(|_| Some(CoreEvent::Voice(state)));
+    }
+    fn call_lists_changed(&self, state: CallListsState) {
+        self.send(|_| Some(CoreEvent::CallLists(state)));
     }
     fn server_event(&self, event: ServerEvent) {
         self.send(|_| Some(CoreEvent::Server(event)));

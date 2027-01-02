@@ -3,6 +3,7 @@ import { create } from "zustand";
 import { core, type SessionView } from "@/lib/core/bridge";
 import { connectLibraryToCore } from "@/lib/core/library";
 import { connectCommsToCore } from "@/lib/core/comms";
+import { connectCallsToCore } from "@/lib/core/calls";
 import { sit } from "@/lib/core/seat";
 import "@/store/comms-mirror";
 import { legacySession, useAuthStore } from "@/store/auth.store";
@@ -63,6 +64,7 @@ export async function startCoreSession(): Promise<void> {
   await connectLibraryToCore().catch(() => {});
   await Promise.all([connectTasksToCore(), connectActivityToCore()]).catch(() => {});
   await connectCommsToCore().catch(() => {});
+  await connectCallsToCore().catch(() => {});
 }
 
 export const useCoreStart = create<{ status: "starting" | "ready" | "failed" }>(() => ({ status: "starting" }));

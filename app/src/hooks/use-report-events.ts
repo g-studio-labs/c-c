@@ -17,7 +17,7 @@ import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
 import { core } from "@/lib/core/bridge";
 import { act, onComms, type AnnouncementView } from "@/lib/core/comms";
 import { useAuthStore } from "@/store/auth.store";
-import { useCalls, type CallKnock } from "@/store/calls.store";
+import type { CallKnock } from "@/store/calls.store";
 import { useDeploymentsStore, type DeployLogEvent } from "@/store/deployments.store";
 import type { Deployment, ImageBuild } from "@/types/deploy";
 import { useConnectionStore } from "@/store/connection.store";
@@ -25,10 +25,8 @@ import { useNotificationsStore } from "@/store/notifications.store";
 import { useBackupsStore } from "@/store/backups.store";
 import type { Backup, BackupLogEvent } from "@/types/backups";
 import { useInboxStore } from "@/store/inbox.store";
-import { meetScope, useRecordings, type Recording } from "@/store/recordings.store";
 import { useVoice, type TimbreEntrante } from "@/store/voice.store";
-import { useCallChat } from "@/store/call-chat.store";
-import { useMeetingsStore, type ReunionEntrante } from "@/store/meetings.store";
+import type { ReunionEntrante } from "@/store/meetings.store";
 import { useMyWorkStore } from "@/store/mywork.store";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
 import { bringToFront } from "@/lib/window-front";
@@ -410,33 +408,15 @@ export function useReportEvents() {
           );
           break;
         }
-        // Un mensaje en el chat de una llamada. Sin texto: si es la llamada en
-        // la que estás, se vuelve a pedir el chat; si no, nada.
-        case "call:message": {
-          const c = parse(data) as { sessionId?: string } | null;
-          if (c?.sessionId) void useCallChat.getState().onIncoming(c.sessionId);
-          break;
-        }
         // ── El timbre de la voz ─────────────────────────────────────────
         //
         // Dirigidos a una persona por el servidor, igual que un directo: que
         // lleguen ya significa que son tuyos. Y no pasan por `notify` con un
         // texto cualquiera — la llamada tiene tarjeta propia, y la notificación
         // del sistema es sólo para cuando la ventana no está delante.
-        // La llamada de un canal se mudó a una reunión con gente de fuera.
-        // Llega a toda la organización; se muda sólo quien está en esa
-        // llamada, y no quien la mudó, que ya va de camino.
-        case "voice.moved": {
-          const m = parse(data) as { spaceId?: string; inviteId?: string; title?: string; actorId?: string } | null;
-          if (!m?.spaceId || !m.inviteId) break;
-          if (m.actorId && m.actorId === useAuthStore.getState().session?.id) break;
-          void useVoice.getState().seguirMudanza(m.spaceId, m.inviteId, m.title ?? "");
-          break;
-        }
         case "voice.ring": {
           const t = parse(data) as unknown as TimbreEntrante | null;
           if (!t?.ringId) break;
-          useVoice.getState().alTimbrar(t);
           notify("voice.ring", `${t.from.name} is calling`, t.inviteId ? (t.title ?? "") : `Voice call in #${t.spaceName}`);
           break;
         }
@@ -478,34 +458,11 @@ export function useReportEvents() {
         case "meeting:reminder": {
           const t = parse(data) as unknown as ReunionEntrante | null;
           if (!t?.meetingId) break;
-          useMeetingsStore.getState().alSonar(t);
           notify(
             "meeting:reminder",
             t.title,
             t.spaceName ? `Starting now in #${t.spaceName}` : "Starting now",
           );
-          break;
-        }
-        /**
-         * El estado de una grabación cambió: empezó, paró, o ya está montada.
-         *
-         * **No enciende el chip REC** — de eso se encarga el metadata de la
-         * sala, que llega por el motor de voz y también a quien entra tarde.
-         * Esto es para las pantallas que **no** están en la llamada: la lista
-         * de grabaciones del canal pasa de «procesando…» a reproducible sola,
-         * sin que nadie recargue.
-         */
-        case "call:status": {
-          const c = parse(data) as unknown as {
-            spaceId?: string;
-            inviteId?: string | null;
-            recording?: Recording | null;
-          } | null;
-          if (!c?.spaceId) break;
-          // Una reunión con invitados se graba aparte del canal del que
-          // cuelga: su política va por su sala, y la fila se lista en el canal.
-          if (c.inviteId) useRecordings.getState().onStatus(meetScope(c.inviteId), c.recording ?? null, c.spaceId);
-          else useRecordings.getState().onStatus(c.spaceId, c.recording ?? null);
           break;
         }
         // La sala de espera de una reunión: alguien pide entrar, u otro
@@ -514,31 +471,12 @@ export function useReportEvents() {
         case "call:knock": {
           const k = parse(data) as unknown as CallKnock | null;
           if (!k?.inviteId) break;
-          useCalls.getState().onKnock(k);
           const v = useVoice.getState();
           const aqui = v.meetId === k.inviteId && v.estado !== "fuera";
           const mia = k.createdBy === useAuthStore.getState().session?.id;
           if (k.status === "waiting" && (aqui || mia)) {
             notify("call:knock", i18next.t("calls:knockTitle", { name: k.guest.name }), k.title);
           }
-          break;
-        }
-        case "voice.ring.cancel": {
-          const c = parse(data) as unknown as { from?: string } | null;
-          if (!c?.from) break;
-          useVoice.getState().alColgarTimbre(c.from);
-          break;
-        }
-        case "voice.ring.answered": {
-          const a = parse(data) as unknown as { spaceId?: string; inviteId?: string } | null;
-          if (!a) break;
-          useVoice.getState().onRingAnsweredElsewhere(a);
-          break;
-        }
-        case "voice.ring.declined": {
-          const d = parse(data) as unknown as { spaceId?: string; inviteId?: string; from?: string } | null;
-          if (!d) break;
-          useVoice.getState().onRingDeclinedElsewhere(d);
           break;
         }
         default:

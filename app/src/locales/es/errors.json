@@ -194,6 +194,7 @@
   "voice-mic-denied-web": "El navegador no dio permiso para el micrófono. Permítelo desde la barra de direcciones y vuelve a entrar.",
   "voice-camera-denied-web": "El navegador no dio permiso para la cámara. Permítela desde la barra de direcciones y vuelve a intentarlo.",
   "voice-share-cancelled": "Se canceló compartir pantalla.",
+  "voice-share-refused-web": "Se canceló compartir pantalla.",
   "voice-no-camera": "No se encontró ninguna cámara.",
   "voice-mic-busy": "Otro programa está usando el micrófono.",
   "voice-camera-busy": "Otro programa está usando la cámara.",

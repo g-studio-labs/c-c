@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { VoiceEvent } from "cac-web";
+
 import { createBrowserEngine } from "./browser";
-import type { VoiceEvent } from "./types";
 
 /**
  * Un `livekit-client` de mentira, con lo justo para que el motor hable con él:
@@ -39,9 +40,12 @@ class FakeRoom {
   remoteParticipants = new Map<string, ReturnType<typeof remoto>>();
   localParticipant = {
     identity: "u-ana",
-    setMicrophoneEnabled: vi.fn(async () => {}),
-    setCameraEnabled: vi.fn(async () => {}),
-    setScreenShareEnabled: vi.fn(async () => {}),
+    mic: { mute: vi.fn(async () => {}), stop: vi.fn() },
+    createTracks: vi.fn(async (): Promise<unknown[]> => [this.localParticipant.mic]),
+    publishTrack: vi.fn(async (_t: unknown) => {}),
+    setMicrophoneEnabled: vi.fn(async (_on: boolean) => {}),
+    setCameraEnabled: vi.fn(async (_on: boolean) => {}),
+    setScreenShareEnabled: vi.fn(async (_on: boolean) => {}),
     getTrackPublication: (_s?: unknown): unknown => undefined,
   };
   opts: Record<string, unknown> | undefined;
@@ -75,12 +79,8 @@ async function entrar(antes?: (r: FakeRoom) => void) {
   const engine = createBrowserEngine(async () => fakeLK as never);
   // La sala se crea dentro de `join`; lo que ya había antes de conectar se
   // prepara en cuanto existe, antes de que `connect` conteste.
-  const p = engine.join({
-    url: "wss://rtc.example",
-    token: "jwt",
-    meta: { spaceId: null, orgId: null, spaceName: null },
-    onEvent: (e) => eventos.push(e),
-  });
+  engine.listen((e) => eventos.push(e));
+  const p = engine.join("wss://rtc.example", "jwt", true);
   await Promise.resolve();
   await Promise.resolve();
   if (antes) antes(FakeRoom.last);
@@ -142,7 +142,7 @@ describe("el motor del navegador", () => {
   // Sordo es no oír a nadie, tampoco a quien entra después.
   it("con la sordera puesta, quien entra llega en silencio", async () => {
     const { engine, room } = await entrar();
-    await engine.setDeaf(true);
+    engine.setDeaf(true);
     const p = remoto("guest:g2");
     room.fire(RoomEvent.ParticipantConnected, p);
     expect(p.setVolume).toHaveBeenCalledWith(0, Source.Microphone);
@@ -152,7 +152,7 @@ describe("el motor del navegador", () => {
   it("tu pantalla retirada desde el navegador se avisa", async () => {
     const { eventos, room } = await entrar();
     room.fire(RoomEvent.LocalTrackUnpublished, { source: Source.ScreenShare });
-    expect(eventos[eventos.length - 1]).toEqual({ kind: "video", identity: "u-ana", source: "screen", enabled: false });
+    expect(eventos[eventos.length - 1]).toEqual({ kind: "video", identity: "u-ana", source: "Screen", enabled: false });
   });
 
   // Los que ya estaban dentro aparecen al entrar, con su nombre.
@@ -180,13 +180,7 @@ describe("la supresión de ruido en la web", () => {
 
   it("apagada antes de entrar, la sala nace sin ella (y con el eco)", async () => {
     const engine = createBrowserEngine(async () => fakeLK as never);
-    await engine.setNoiseSuppression(false);
-    await engine.join({
-      url: "wss://rtc.example",
-      token: "jwt",
-      meta: { spaceId: null, orgId: null, spaceName: null },
-      onEvent: () => {},
-    });
+    await engine.join("wss://rtc.example", "jwt", false);
     expect(capturaDe(FakeRoom.last)).toMatchObject({ noiseSuppression: false, autoGainControl: false, echoCancellation: true });
   });
 
@@ -197,7 +191,97 @@ describe("la supresión de ruido en la web", () => {
         s === Source.Microphone ? { track: { restartTrack } } : undefined;
     });
     void room;
-    await engine.setNoiseSuppression(false);
+    engine.setNoiseSuppression(false);
     expect(restartTrack).toHaveBeenCalledWith(expect.objectContaining({ noiseSuppression: false, echoCancellation: true }));
+  });
+});
+
+/**
+ * Lo que el core da por hecho del motor (`VoiceEngine` en `core/src/voice.rs`).
+ */
+describe("what the core counts on", () => {
+  it("goes in with the microphone closed", async () => {
+    const { room } = await entrar();
+    const { mic, publishTrack, setMicrophoneEnabled } = room.localParticipant;
+    expect(publishTrack).toHaveBeenCalledWith(mic);
+    expect(mic.mute.mock.invocationCallOrder[0]).toBeLessThan(publishTrack.mock.invocationCallOrder[0]);
+    expect(setMicrophoneEnabled).not.toHaveBeenCalled();
+  });
+
+  it("without a microphone it says why", async () => {
+    await expect(
+      entrar((r) => {
+        r.localParticipant.createTracks.mockRejectedValue(Object.assign(new Error("x"), { name: "NotFoundError" }));
+      }),
+    ).rejects.toThrow("voice-no-mic");
+  });
+
+  // The core hangs up the connection that came late as well, and by then there
+  // may be another room.
+  it("hanging up an entry that came late leaves the new room alone", async () => {
+    const engine = createBrowserEngine(async () => fakeLK as never);
+    let connect = () => {};
+    const slow = engine.join("wss://rtc.example", "one", true);
+    await Promise.resolve();
+    await Promise.resolve();
+    const first = FakeRoom.last;
+    first.connect.mockImplementation(async () => {});
+    first.startAudio.mockReturnValue(new Promise<void>((r) => (connect = r)));
+    await engine.leave();
+    const second = await engine.join("wss://rtc.example", "two", true).then(() => FakeRoom.last);
+    connect();
+    await expect(slow).rejects.toThrow();
+    await engine.leave();
+    expect(second.disconnect).not.toHaveBeenCalled();
+    await engine.leave();
+    expect(second.disconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("what an abandoned room says is not of the one there is now", async () => {
+    const { engine, eventos, room } = await entrar();
+    await engine.join("wss://rtc.example", "two", true);
+    const before = eventos.length;
+    room.fire(RoomEvent.ParticipantConnected, remoto("u-old"));
+    room.fire(RoomEvent.Disconnected, DisconnectReason.PARTICIPANT_REMOVED);
+    expect(eventos.slice(before)).toEqual([]);
+  });
+
+  it("tells the camera is on when it is, and why when it is not", async () => {
+    const { engine, eventos, room } = await entrar();
+    const before = eventos.length;
+    engine.setCamera(true);
+    await vi.waitFor(() =>
+      expect(eventos.slice(before)).toEqual([{ kind: "video", identity: "u-ana", source: "Camera", enabled: true }]),
+    );
+    room.localParticipant.setScreenShareEnabled.mockRejectedValue(Object.assign(new Error("x"), { name: "NotAllowedError" }));
+    engine.shareScreen();
+    await vi.waitFor(() =>
+      expect(eventos[eventos.length - 1]).toEqual({ kind: "videoFailed", source: "Screen", code: "voice-share-refused-web" }),
+    );
+  });
+
+  // Whoever turns it off before answering the permission wants it off.
+  it("turning the camera off while it was coming on wins", async () => {
+    const { engine, eventos, room } = await entrar();
+    const before = eventos.length;
+    let allow = () => {};
+    room.localParticipant.setCameraEnabled.mockImplementationOnce(() => new Promise<void>((r) => (allow = r)));
+    engine.setCamera(true);
+    engine.setCamera(false);
+    await Promise.resolve();
+    allow();
+    await vi.waitFor(() => expect(room.localParticipant.setCameraEnabled).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(eventos.slice(before)).toEqual([{ kind: "video", identity: "u-ana", source: "Camera", enabled: false }]),
+    );
+  });
+
+  it("a camera that did not turn off is still told as on", async () => {
+    const { engine, eventos, room } = await entrar();
+    room.localParticipant.setCameraEnabled.mockRejectedValue(new Error("busy"));
+    const before = eventos.length;
+    engine.setCamera(false);
+    await vi.waitFor(() => expect(eventos.slice(before).map((e) => e.kind)).toEqual(["video", "videoFailed"]));
+    expect(eventos[before]).toMatchObject({ enabled: true });
   });
 });

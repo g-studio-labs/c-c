@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::Held;
-use crate::{activity, chat, collections, comms, counters, inbox, library, notes, notice, notice_prefs, open_list, org_skills, overview, requests, voice, wall};
+use crate::{activity, call_lists, chat, collections, comms, counters, inbox, library, notes, notice, notice_prefs, open_list, org_skills, overview, requests, voice, wall};
 use crate::{ApiError, ConnectionState, Core, DocsState, Listener, MyWorkState, OrgsState, TaskState, TreeState};
 #[cfg(feature = "servers")]
 use crate::platform;
@@ -121,6 +121,9 @@ pub(crate) struct Person {
     pub(crate) my_work_turn: AtomicU64,
     pub(crate) my_work_loading_key: Mutex<Option<(u64, String)>>,
     pub(crate) voice: Mutex<voice::VoiceData>,
+    pub(crate) call_lists: Mutex<call_lists::CallListsState>,
+    /// Which reading of each call list is the current one.
+    pub(crate) call_list_turns: Mutex<std::collections::HashMap<String, u64>>,
     /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
     pub(crate) voice_turn: AtomicU64,
     /// Uno a la vez diciéndole al motor de voz cómo va el audio.
@@ -317,6 +320,7 @@ impl Core {
         self.tell(|to| to.overview_changed(self.overview().state()));
         self.tell(|to| to.org_skills_changed(self.org_skills().state()));
         self.tell(|to| to.voice_changed(self.voice().state()));
+        self.tell(|to| to.call_lists_changed(self.call_lists().state()));
         #[cfg(feature = "servers")]
         self.tell(|to| to.platform_changed(self.platform().state()));
         // The last one: whoever hears that someone came in finds a clean place.

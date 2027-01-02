@@ -485,6 +485,7 @@ impl Stream {
         self.core.library().server_event(&event);
         self.core.overview().server_event(&event);
         self.core.voice().server_event(&event);
+        self.core.call_lists().server_event(&event);
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
         self.core.tell(|to| to.server_event(event));

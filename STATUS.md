@@ -30,6 +30,12 @@ dice.
   (`Config.page`).
 - **Documentos** (816, `core/src/library/`): documentos, sus páginas, los `.md`
   de los repos y las notas. El editor y su reloj de guardado siguen en React.
+- **Llamadas** (817, `core/src/call_asks.rs`): quién llama, el timbre, la sala de
+  espera, el chat, las grabaciones, las invitaciones y las reuniones. Se queda en
+  la página el motor: micrófono, cámara, pantalla y LiveKit
+  (`app/src/lib/voice-engine/browser.ts`; en Tauri, `voice.rs`). De paso, sacar a
+  un invitado vuelve a funcionar: la identidad iba escapada y el servidor la
+  rechazaba.
 
 El stream de Tauri no es del core: le pasa **todo** lo que oye (`core_heard`), sin
 elegir en la página qué le toca.

@@ -22,21 +22,3 @@ describe("dar de alta el evento de una reunión", () => {
   });
 
 });
-
-// La mudanza de una llamada: el mismo alta en dos sitios, y sin fila en la
-// campana — es un cambio de sala, no algo que quede pendiente de leer.
-describe("dar de alta la mudanza de una llamada", () => {
-  const fuente = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
-
-  it("el repartidor la atiende", () => {
-    expect(fuente()).toContain('case "voice.moved":');
-  });
-});
-
-// Un mensaje del chat de una llamada: llega a la org.
-describe("dar de alta el chat de la llamada", () => {
-  const source = () => readFileSync(join(process.cwd(), "src/hooks/use-report-events.ts"), "utf-8");
-  it("el repartidor lo atiende", () => {
-    expect(source()).toContain('case "call:message":');
-  });
-});

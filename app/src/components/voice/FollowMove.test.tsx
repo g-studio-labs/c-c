@@ -7,9 +7,12 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
  * de pronto en otra sala, sin una palabra, parecería un fallo.
  * Mutantes: no navegar; no avisar; no limpiar (te devolvería allí cada vez).
  */
-const { info } = vi.hoisted(() => ({ info: vi.fn() }));
+const { info, invoke } = vi.hoisted(() => {
+  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  return { info: vi.fn(), invoke: vi.fn() };
+});
 vi.mock("sonner", () => ({ toast: { info } }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const { default: FollowMove } = await import("./FollowMove");
 const { useVoice } = await import("@/store/voice.store");
@@ -21,7 +24,7 @@ function Donde() {
 }
 
 describe("seguir la mudanza", () => {
-  it("lleva a la reunión, lo dice, y no se queda pendiente", () => {
+  it("lleva a la reunión, lo dice, y no se queda pendiente", async () => {
     const r = render(
       <MemoryRouter initialEntries={["/chat"]}>
         <FollowMove />
@@ -33,6 +36,6 @@ describe("seguir la mudanza", () => {
     act(() => useVoice.setState({ mudanza: { inviteId: "inv-1", title: "Con el cliente" } }));
     expect(r.getByTestId("donde").textContent).toBe("/call/inv-1");
     expect(info).toHaveBeenCalledWith(expect.stringContaining("Con el cliente"));
-    expect(useVoice.getState().mudanza).toBeNull();
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("calls_ask", { ask: { ask: "clearMoved" } }));
   });
 });

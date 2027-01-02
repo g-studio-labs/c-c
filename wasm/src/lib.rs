@@ -5,6 +5,7 @@
 //! that comes back through `CoreEvent`, whole each time. The TypeScript types
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
+pub mod calls;
 pub mod comms;
 pub mod events;
 pub mod library;

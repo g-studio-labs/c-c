@@ -1,6 +1,7 @@
 import type { LibraryAnswer, LibraryAsk, LibraryChange } from "cac-web";
 
 import { isTauri } from "@/lib/platform";
+import type { CallListsState, VoiceState } from "cac-web";
 import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
 import type { OpenTask } from "@/types/task";
@@ -138,6 +139,8 @@ export interface CoreStates {
   orgs: OrgsView;
   connection: ConnectionView;
   comms: CommsEvent;
+  voice: VoiceState;
+  callLists: CallListsState;
   /** An event of the server, as it came. */
   server: { event: string; data: string };
 }

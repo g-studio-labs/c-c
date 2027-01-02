@@ -97,7 +97,7 @@ export default function DeviceSettings({
               />
             ))}
           </Grupo>
-          <SupresionRuido onError={setError} />
+          <SupresionRuido />
           <Grupo icono={Video} titulo={t("common:last.camera")} vacio={t("common:last.noCamera")}>
             {lista.cams.map((d) => (
               <Fila
@@ -119,24 +119,16 @@ export default function DeviceSettings({
  * ventilador y teclado; apagado sale tal cual, que es lo que se quiere para
  * música o un instrumento. Se recuerda (`useAudioPrefs`) y se aplica en caliente.
  */
-function SupresionRuido({ onError }: { onError: (e: string) => void }) {
+function SupresionRuido() {
   const { t } = useT();
   const on = useAudioPrefs((s) => s.noiseSuppression);
   const guardar = useAudioPrefs((s) => s.setNoiseSuppression);
-  const cambiar = async () => {
-    guardar(!on);
-    try {
-      await engine.setNoiseSuppression(!on);
-    } catch (e) {
-      onError(String(e));
-    }
-  };
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
-      onClick={() => void cambiar()}
+      onClick={() => guardar(!on)}
       className="flex w-full items-start gap-2 rounded px-3 py-2 text-left text-xs hover:bg-accent"
     >
       <AudioLines className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />

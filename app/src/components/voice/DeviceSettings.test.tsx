@@ -10,7 +10,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * orden con el identificador correcto.
  */
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke } = vi.hoisted(() => {
+  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  return { invoke: vi.fn() };
+});
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 
 const { default: Ajustes } = await import("./DeviceSettings");
@@ -80,12 +83,13 @@ describe("los ajustes de dispositivos", () => {
 describe("la supresión de ruido", () => {
   it("encendida por defecto, y apagarla se recuerda y se manda", async () => {
     const { useAudioPrefs } = await import("@/store/audio-prefs.store");
+    await import("@/lib/core/calls");
     useAudioPrefs.setState({ noiseSuppression: true });
     render(<Ajustes />);
     const interruptor = await screen.findByRole("switch", { name: /Noise suppression/ });
     expect(interruptor.getAttribute("aria-checked")).toBe("true");
     fireEvent.click(interruptor);
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("voice_set_noise_suppression", { on: false }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("calls_ask", { ask: { ask: "setNoiseSuppression", on: false } }));
     expect(useAudioPrefs.getState().noiseSuppression).toBe(false);
     expect(interruptor.getAttribute("aria-checked")).toBe("false");
   });

@@ -35,22 +35,23 @@ import { useVoice } from "@/store/voice.store";
 afterEach(cleanup);
 
 const stop = vi.fn(async () => {});
-const start = vi.fn(async () => true);
+const start = vi.fn(async () => {});
+const clearAlready = vi.fn();
 
 beforeEach(() => {
   confirm.mockClear().mockResolvedValue(true);
   toastInfo.mockClear();
   stop.mockClear();
-  start.mockClear().mockResolvedValue(true);
+  start.mockClear().mockResolvedValue(undefined);
+  clearAlready.mockClear();
   useRecordings.setState({
-    policy: { "esp-1": { enabled: true, active: null } },
-    bySpace: {},
-    loading: {},
-    inFlight: null,
+    enabled: true,
+    alreadyBy: null,
+    inFlight: false,
     error: null,
     stop,
     start,
-    loadPolicy: vi.fn(async () => {}),
+    clearAlready,
   });
   useVoice.setState({
     spaceId: "esp-1",
@@ -84,7 +85,7 @@ describe("stop la grabación", () => {
     recordButton().click();
 
     await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(stop).toHaveBeenCalledWith("rec-1");
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 
   it("y si dices que no, no para", async () => {
@@ -137,26 +138,7 @@ describe("dos personas pulsando grabar", () => {
    * aparecía el chip y se quedaba adivinando.
    */
   it("a quien pierde se le dice quién empezó", async () => {
-    start.mockImplementation(async () => {
-      useRecordings.setState({
-        error: "already-recording",
-        policy: {
-          "esp-1": {
-            enabled: true,
-            active: {
-              id: "rec-1",
-              orgId: "o",
-              spaceId: "esp-1",
-              startedBy: "u-bea",
-              status: "recording",
-              startedAt: "",
-              hasScreen: false,
-            },
-          },
-        },
-      });
-      return false;
-    });
+    start.mockImplementation(async () => useRecordings.setState({ alreadyBy: "u-bea" }));
     render(<VoiceStage spaceName="General" />);
 
     recordButton().click();
@@ -166,6 +148,7 @@ describe("dos personas pulsando grabar", () => {
 
     await waitFor(() => expect(toastInfo).toHaveBeenCalled());
     expect(String(toastInfo.mock.calls[0][0])).toContain("Bea");
+    expect(clearAlready).toHaveBeenCalled();
   });
 
   /** Y si sale bien, no se dice nada raro. */

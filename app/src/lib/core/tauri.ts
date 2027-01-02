@@ -20,6 +20,8 @@ const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   task: "core://task",
   activity: "core://activity",
   comms: "core://comms",
+  voice: "core://voice",
+  callLists: "core://calls",
 };
 
 /** One behind another: the commands do not promise the order they arrive in. */
