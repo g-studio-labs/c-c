@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
+use std::sync::MutexGuard;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -204,14 +205,19 @@ impl Core {
         }
         let me = self.seated();
         let Some(owner) = me.person().held().map(|held| held.session.id) else { return };
+        // With the disk in hand: a save half done is still writing what there
+        // was, and compared with what was written before, clearing the box looks
+        // like no change and the text stays there.
+        let disk = me.inner.disk.lock().expect("disk lock");
         let (before, now) = (me.stored_record(&owner), me.record_of(&owner));
         if before == now {
             return;
         }
         if now.items() < before.items() {
-            me.write_record(&owner, &now);
+            me.write_record(&disk, &owner, &now);
             return;
         }
+        drop(disk);
         if me.own().saving_drafts.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -233,20 +239,22 @@ impl Core {
 
     /// Lo de `owner` tal como está ahora, esté dentro o no.
     pub(crate) fn save_drafts(&self, owner: &str) {
+        let disk = self.inner.disk.lock().expect("disk lock");
         let record = self.record_of(owner);
         if record != self.stored_record(owner) {
-            self.write_record(owner, &record);
+            self.write_record(&disk, owner, &record);
         }
     }
 
     /// Una respuesta llegó a lo apartado de alguien que está fuera: si ya no
     /// queda, se quita del disco.
     pub(crate) fn settled(&self, owner: &str) {
+        let disk = self.inner.disk.lock().expect("disk lock");
         let mut record = self.record_of(owner);
         if self.kept_of(owner).is_none() {
             (record.doc, record.note) = (None, None);
         }
-        self.write_record(owner, &record);
+        self.write_record(&disk, owner, &record);
     }
 
     /// Salió a mano: lo suyo no se queda en este aparato.
@@ -346,8 +354,9 @@ impl Core {
         Record { doc, note, comments, messages }
     }
 
-    fn write_record(&self, owner: &str, record: &Record) {
-        let _disk = self.inner.disk.lock().expect("disk lock");
+    /// The disk is taken before reading what is written: otherwise an older
+    /// record could land on top of a newer one.
+    fn write_record(&self, _disk: &MutexGuard<()>, owner: &str, record: &Record) {
         // Un guardado que esperaba su turno, de quien ya no está: lo suyo se
         // apartó al irse, y si salió a mano no debe volver al aparato.
         if self.is_gone() {
@@ -407,10 +416,12 @@ mod older_records {
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
+    use std::sync::mpsc::{channel, Receiver, Sender};
     use std::sync::{Arc, Mutex};
+    use std::time::Duration;
 
     use super::Record;
-    use crate::{CommentDraft, Config, Core, Listener, Session, Storage};
+    use crate::{CommentDraft, Config, Conversation, Core, Listener, Session, Storage};
 
     #[derive(Default)]
     struct Memory(Mutex<HashMap<String, String>>);
@@ -451,7 +462,62 @@ mod tests {
         sign_in("bob");
 
         let draft = CommentDraft { text: "late".into(), internal: true, sending: false, uploading: Vec::new(), failed: false, unconfirmed: false };
-        then.write_record("ana", &Record { doc: None, note: None, comments: vec![("t1".into(), draft)], messages: Vec::new() });
+        let disk = core.inner.disk.lock().unwrap();
+        then.write_record(&disk, "ana", &Record { doc: None, note: None, comments: vec![("t1".into(), draft)], messages: Vec::new() });
+
+        assert_eq!(storage.get("drafts-ana"), None);
+    }
+
+    /// A disk that stops halfway through its first write, until told to go on.
+    #[derive(Default)]
+    struct Slow {
+        disk: Memory,
+        halfway: Mutex<Option<(Sender<()>, Receiver<()>)>>,
+    }
+
+    impl Storage for Slow {
+        fn get(&self, key: &str) -> Option<String> {
+            self.disk.get(key)
+        }
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            let halfway = key.starts_with("drafts-").then(|| self.halfway.lock().unwrap().take()).flatten();
+            if let Some((reached, go_on)) = halfway {
+                reached.send(()).unwrap();
+                go_on.recv().unwrap();
+            }
+            self.disk.set(key, value)
+        }
+        fn remove(&self, key: &str) {
+            self.disk.remove(key);
+        }
+    }
+
+    /// Breakage it catches: a box cleared while a save was halfway leaving its
+    /// text on disk, to come back the next time the app opens.
+    #[test]
+    fn a_box_cleared_during_a_save_does_not_stay_on_disk() {
+        let ((reached, halfway), (go_on, wait)) = (channel(), channel());
+        let storage = Arc::new(Slow { halfway: Mutex::new(Some((reached, wait))), ..Slow::default() });
+        let core = Core::new(Config::new("http://127.0.0.1:9"), storage.clone(), Arc::new(Quiet)).unwrap();
+        core.sign_in(serde_json::from_value(serde_json::json!({ "id": "ana", "username": "ana" })).unwrap(), "access".into(), "refresh".into()).unwrap();
+        let here = Conversation::Direct { conversation_id: "c1".into() };
+        core.chat().write_draft(here.clone(), "half written".into());
+        let saving = std::thread::spawn({
+            let core = core.clone();
+            move || core.flush_drafts()
+        });
+        halfway.recv().unwrap();
+
+        let (cleared, clearing) = channel();
+        let clear = std::thread::spawn(move || {
+            core.chat().write_draft(here, String::new());
+            cleared.send(()).unwrap();
+        });
+        // Either it does not wait for the save, or it is waiting for it.
+        let _ = clearing.recv_timeout(Duration::from_millis(300));
+        go_on.send(()).unwrap();
+        saving.join().unwrap();
+        clear.join().unwrap();
 
         assert_eq!(storage.get("drafts-ana"), None);
     }
