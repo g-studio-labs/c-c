@@ -1,5 +1,12 @@
 package dev.guzstudio.cac.ui
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.FilterChip
+import java.time.LocalDate
+import uniffi.cac_core.OrgMember
+import uniffi.cac_core.FilterOptions
+import androidx.compose.runtime.produceState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -85,10 +92,9 @@ private val LENSES = listOf(
     WorkLens.ALL to "all",
 )
 
-private fun filterBy(query: String) = TaskFilter(query = query, assignee = "", priority = "", tag = "", category = "", area = "")
 
 /** What the list says, all of it from the core and from the same moment. */
-private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String)
+private class WorkContent(val groups: List<WorkGroup>, val emptyReason: String, val total: Int, val options: FilterOptions)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,15 +105,29 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     var refreshing by remember { mutableStateOf(false) }
     var content by remember { mutableStateOf<WorkContent?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
+    var writing by rememberSaveable { mutableStateOf(false) }
     val state = stage.myWork
+    // What was picked belongs to what is in view, as on the web: moving elsewhere
+    // with a filter on would leave the list empty without saying why.
+    var picks by rememberSaveable(state.scope?.id, stage.orgs.currentOrgId) { mutableStateOf(listOf("", "", "", "", "")) }
+    var filtering by rememberSaveable { mutableStateOf(false) }
+    val members by produceState(emptyList<OrgMember>(), stage.orgs.currentOrgId) { value = repository.core().workMembers() }
+    val filter = workFilter(query, picks)
+    var byDate by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { byDate = repository.core().workByDate() }
 
     // The organization decides what «today» is, and the tree the order of the spaces.
-    LaunchedEffect(state, stage.orgs, stage.tree.spaces, texts, query) {
+    LaunchedEffect(state, stage.orgs, stage.tree.spaces, texts, filter, members, byDate) {
         val core = repository.core()
+        val dated = byDate ?: return@LaunchedEffect
+        // The phone's own day: what is «today» in an agenda is where its reader is.
+        val today = LocalDate.now().toString()
         content = withContext(Dispatchers.Default) {
             WorkContent(
-                groups = core.myWorkGroups(filterBy(query), texts.locale),
+                groups = if (dated) core.myWorkAgenda(filter, texts.locale, today) else core.myWorkGroups(filter, texts.locale),
                 emptyReason = core.myWorkEmptyReason(),
+                total = core.myWorkGroups(workFilter("", emptyList()), texts.locale).sumOf { it.rows.size },
+                options = core.myWorkFilterOptions(members, filter),
             )
         }
     }
@@ -115,22 +135,28 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
     Column(Modifier.fillMaxSize()) {
         WorkHeader(
             stage,
+            onNew = { writing = true },
             count = content?.groups?.sumOf { it.rows.size }.takeUnless { state.loading },
             onScope = { scope.launch { repository.core().showScope(it) } },
             onLens = { scope.launch { repository.core().showLens(it) } },
             onClosed = { scope.launch { repository.core().showClosed(it) } },
         )
-        Field(
-            value = query,
-            onChange = { query = it },
-            placeholder = texts["work:board.filter.search"],
-            icon = R.drawable.ic_search,
-            keyboard = KeyboardOptions(imeAction = ImeAction.Search),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp).testTag("work-search"),
-            trailing = if (query.isEmpty()) null else {
-                { IconButton(onClick = { query = "" }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp)) } }
-            },
-        )
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                Field(
+                    value = query,
+                    onChange = { query = it },
+                    placeholder = texts["work:board.filter.search"],
+                    icon = R.drawable.ic_search,
+                    keyboard = KeyboardOptions(imeAction = ImeAction.Search),
+                    modifier = Modifier.testTag("work-search"),
+                    trailing = if (query.isEmpty()) null else {
+                        { IconButton(onClick = { query = "" }) { Icon(painterResource(R.drawable.ic_close), texts["work:board.filter.clear"], Modifier.size(18.dp)) } }
+                    },
+                )
+            }
+            content?.options?.takeIf { it.anything() }?.let { FilterButton(picks.count(String::isNotEmpty)) { filtering = true } }
+        }
         HorizontalDivider()
         PullToRefreshBox(
             isRefreshing = refreshing,
@@ -151,8 +177,19 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             LazyColumn(Modifier.fillMaxSize().testTag("work-list"), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
                 when {
                     shown == null -> skeleton(texts)
-                    shown.groups.isNotEmpty() -> groups(shown) { navigator.open(Route.Task(it)) }
-                    query.isNotBlank() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"])
+                    shown.groups.isNotEmpty() -> {
+                        item(key = "grouping") {
+                            Grouping(byDate == true) { chosen ->
+                                byDate = chosen
+                                scope.launch { repository.core().setWorkByDate(chosen) }
+                            }
+                        }
+                        groups(shown) { navigator.open(Route.Task(it)) }
+                    }
+                    filter.narrows() && state.tasks.isNotEmpty() -> message(texts["work:board.filter.noMatch"], texts["work:board.filter.clear"]) {
+                        query = ""
+                        picks = listOf("", "", "", "", "")
+                    }
                     state.error != null -> message(texts[shown.emptyReason], texts["nav:updater.retry"]) { scope.launch { repository.core().openWorkspace() } }
                     stage.orgs.currentOrgId == null -> message(texts["common:misc.noOrgsYet"])
                     state.loading || state.loadedKey == null -> skeleton(texts)
@@ -161,11 +198,30 @@ fun MyWorkScreen(repository: CoreRepository, stage: Stage.Ready) {
             }
         }
     }
+    content?.takeIf { filtering }?.let { shown ->
+        FilterSheet(shown.options, picks, shown.groups.sumOf { it.rows.size }, shown.total, onPicks = { picks = it }) { filtering = false }
+    }
+    if (writing) {
+        NewTaskScreen(onClose = { writing = false }) { id ->
+            writing = false
+            navigator.open(Route.Task(id))
+        }
+    }
+}
+
+@Composable
+private fun Grouping(byDate: Boolean, choose: (Boolean) -> Unit) {
+    val texts = LocalTexts.current
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(!byDate, { choose(false) }, { Text(texts["work:myWork.grouping.space"], Modifier.padding(vertical = 6.dp)) })
+        FilterChip(byDate, { choose(true) }, { Text(texts["work:myWork.grouping.date"], Modifier.padding(vertical = 6.dp)) })
+    }
 }
 
 /** The web's header on a phone: what is in view, where it looks and which tasks, in two rows. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun WorkHeader(stage: Stage.Ready, count: Int?, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
+private fun WorkHeader(stage: Stage.Ready, count: Int?, onNew: () -> Unit, onScope: (WorkScope?) -> Unit, onLens: (WorkLens) -> Unit, onClosed: (Boolean) -> Unit) {
     val texts = LocalTexts.current
     val state = stage.myWork
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
@@ -182,9 +238,11 @@ private fun WorkHeader(stage: Stage.Ready, count: Int?, onScope: (WorkScope?) ->
                     if (state.includeClosed) MaterialTheme.colorScheme.primary else quiet,
                 )
             }
+            IconButton(onNew) { Icon(painterResource(R.drawable.ic_plus), texts["work:myWork.newTask"], Modifier.size(22.dp), MaterialTheme.colorScheme.primary) }
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
-            Choice(state.scope?.name ?: texts["work:myWork.everywhere"], texts["work:myWork.scopePicker"], Modifier.weight(1f, fill = false), icon = R.drawable.ic_folder) { choosingScope = true }
+        // With large text the two do not fit side by side: the second one goes under, neither is cut.
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Choice(state.scope?.name ?: texts["work:myWork.everywhere"], texts["work:myWork.scopePicker"], icon = R.drawable.ic_folder) { choosingScope = true }
             Text("·", color = quiet)
             LensPicker(state.lens, onLens)
         }

@@ -1,7 +1,9 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -22,6 +24,9 @@ type AuthHandler interface {
 	UpdateMe(w http.ResponseWriter, r *http.Request)
 	SetLocale(w http.ResponseWriter, r *http.Request)
 	URLTicket(w http.ResponseWriter, r *http.Request)
+	ListSessions(w http.ResponseWriter, r *http.Request)
+	CloseSession(w http.ResponseWriter, r *http.Request)
+	CloseOtherSessions(w http.ResponseWriter, r *http.Request)
 }
 
 // loginLimiter throttles failed logins per username to blunt brute force. A
@@ -130,6 +135,8 @@ func (h *authHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	device := domain.DescribeDevice(req.Device, r.UserAgent(), req.Client == "web")
+	req.Device = &device
 	result, err := h.authService.Login(req)
 	if err != nil {
 		h.limiter.fail(key)
@@ -156,7 +163,12 @@ func (h *authHandler) RefreshToken(w http.ResponseWriter, r *http.Request) {
 	}
 
 	token := strings.TrimPrefix(authHeader, "Bearer ")
-	result, err := h.authService.RefreshToken(token)
+	// The body is optional: a client says what it is so its session is named.
+	var body domain.DeviceBody
+	_ = json.NewDecoder(io.LimitReader(r.Body, 4<<10)).Decode(&body)
+	claims, _ := r.Context().Value(repository.AccessRefreshKey).(*domain.ClaimsRefresh)
+	web := claims != nil && claims.Web
+	result, err := h.authService.RefreshToken(token, domain.DescribeDevice(body.Device, r.UserAgent(), web))
 	if err != nil {
 		// 401 sólo cuando el refresh no vale. La app cierra la sesión ante un
 		// 401, y desde que el refresh pasa por la base un fallo de Postgres no
@@ -287,7 +299,8 @@ func (h *authHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Las demás sesiones quedan cerradas; ésta recibe tokens nuevos.
-	tokens, err := h.authService.ChangePassword(claims.UserID, req.CurrentPassword, req.NewPassword, claims.Web)
+	tokens, err := h.authService.ChangePassword(claims.UserID, req.CurrentPassword, req.NewPassword, claims.Web,
+		domain.DescribeDevice(req.Device, r.UserAgent(), claims.Web))
 	if err != nil {
 		SendErrorResponse(w, http.StatusBadRequest, "Could not change password", err.Error())
 		return

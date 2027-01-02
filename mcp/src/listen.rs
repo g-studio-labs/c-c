@@ -46,7 +46,7 @@ const TOKEN_REVOKED: &str = "token:revoked";
 /// empezar: el `seq` baja, y lo confirmado de cada consumidor también.
 pub const RESET: &str = "reset";
 
-const USAGE: &str = "Usage: cac-mcp listen run | install | uninstall | status | follow --consumer <name> [--project <id|name>] [--type <type>] [--mine] [--once] | ack --consumer <name> <seq>";
+const USAGE: &str = "Usage: cac-mcp listen run | install | uninstall | status | wait --consumer <name> [--pc] | follow --consumer <name> [--project <id|name>] [--type <type>] [--mine] [--once] | ack --consumer <name> <seq>";
 
 // ── Dónde vive cada cosa ────────────────────────────────────────────────────
 
@@ -306,11 +306,15 @@ fn private_options() -> OpenOptions {
 
 /// Escribe al lado y renombra: quien lee ve el estado viejo o el nuevo, nunca
 /// uno a medias.
-fn write_atomic(path: &Path, value: &Value) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, value: &Value) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("json.tmp");
+    // El temporal lleva el nombre entero: cambiando la extensión, `listen.alive`
+    // y `listen.json` compartían uno y la marca de vida pisaba el cursor.
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
     {
         let mut file = private_options().write(true).create(true).truncate(true).open(&tmp)?;
         file.write_all(&serde_json::to_vec_pretty(value).map_err(io::Error::other)?)?;
@@ -1076,6 +1080,7 @@ pub fn follow(events: &Path, state_dir: &Path, consumer: &str, filter: &Filter, 
 pub fn main(args: &[&str]) -> i32 {
     match args {
         ["run"] => run_command(),
+        ["wait", rest @ ..] => crate::listen_wait::main(rest),
         ["follow", rest @ ..] => follow_command(rest),
         ["ack", rest @ ..] => ack_command(rest),
         ["install" | "uninstall" | "status"] => crate::listen_service::main(args),
@@ -1086,7 +1091,7 @@ pub fn main(args: &[&str]) -> i32 {
     }
 }
 
-fn dirs() -> Result<(PathBuf, PathBuf), String> {
+pub(crate) fn dirs() -> Result<(PathBuf, PathBuf), String> {
     let events = events_file().ok_or("cac-mcp listen: no home folder to keep the events in")?;
     let state = crate::update::state_dir().ok_or("cac-mcp listen: no home folder to keep the state in")?;
     Ok((events, state))
@@ -1100,7 +1105,7 @@ fn run_command() -> i32 {
             return 1;
         }
     };
-    let listener = match Listener::new(Journal::new(events.clone(), state)) {
+    let listener = match Listener::new(Journal::new(events.clone(), state.clone())) {
         Ok(l) => l,
         Err(e) => {
             eprintln!("cac-mcp listen: could not open {}: {e}", events.display());
@@ -1115,6 +1120,7 @@ fn run_command() -> i32 {
         }
     };
     eprintln!("cac-mcp listen: writing events to {}", events.display());
+    crate::listen_wait::serve(state);
     runtime.block_on(listener.run(&credentials));
     0
 }
@@ -1642,6 +1648,18 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
+    /// Rotura que detecta: dos ficheros del mismo nombre y distinta extensión
+    /// escribiéndose a través del mismo temporal.
+    #[test]
+    fn files_that_share_a_stem_do_not_share_a_temporary() {
+        let dir = std::env::temp_dir().join(format!("cac-listen-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        // Ocupa el temporal de `listen.json`: quien lo quiera usar, falla.
+        std::fs::create_dir_all(dir.join("listen.json.tmp")).unwrap();
+        super::write_atomic(&dir.join("listen.alive"), &serde_json::json!({})).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::fake::{envelope, FakeCac};
     use super::*;
     use std::collections::HashMap;

@@ -5,10 +5,13 @@
 //! tablero de todos sin responsable ni fecha, y eso lo ve gente que puede
 //! actuar sobre ella mientras está mal.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::edit::shown_name;
 use super::{Choice, NewTask, Task, Tasks, UserSummary};
 use crate::mywork::{ScopeKind, WorkScope};
-use crate::tree::{find_folder, FolderTree, SpaceTree};
+use crate::person::Person;
+use crate::tree::{find_folder, FolderTree, ListSummary, SpaceTree};
 use crate::ApiError;
 
 /// Una lista donde puede nacer una tarea.
@@ -43,10 +46,16 @@ impl Destinations {
     }
 }
 
+/// El canal de una lista es el suyo o, si no tiene, el de su espacio, como
+/// resuelve el servidor (`EffectiveChannel`); la carpeta no cuenta.
+fn for_client(list: &ListSummary, space: &SpaceTree) -> bool {
+    [&list.project_id, &space.project_id].into_iter().flatten().any(|id| !id.is_empty())
+}
+
 /// `only` es la carpeta a la vista, si la hay: hasta llegar a ella no se
 /// ofrece nada, y de ella para abajo todo. El camino se sigue llevando desde
 /// el espacio, se ofrezca o no lo de en medio.
-fn folder_lists(folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &mut Vec<Destination>) {
+fn folder_lists(space: &SpaceTree, folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &mut Vec<Destination>) {
     for folder in folders {
         let here = format!("{prefix} / {}", folder.name);
         let only = only.filter(|only| *only != folder.id);
@@ -55,11 +64,11 @@ fn folder_lists(folders: &[FolderTree], prefix: &str, only: Option<&str>, out: &
                 out.push(Destination {
                     list_id: list.id.clone(),
                     label: format!("{here} / {}", list.name),
-                    client: list.project_id.is_some(),
+                    client: for_client(list, space),
                 });
             }
         }
-        folder_lists(&folder.folders, &here, only, out);
+        folder_lists(space, &folder.folders, &here, only, out);
     }
 }
 
@@ -88,11 +97,11 @@ pub fn destinations(spaces: &[SpaceTree], org_id: Option<&str>, scope: Option<&W
                 options.push(Destination {
                     list_id: list.id.clone(),
                     label: format!("{} / {}", space.name, list.name),
-                    client: list.project_id.is_some(),
+                    client: for_client(list, space),
                 });
             }
         }
-        folder_lists(&space.folders, &space.name, folder, &mut options);
+        folder_lists(space, &space.folders, &space.name, folder, &mut options);
     }
     // Sin mirar si lo acotado es una lista: con un espacio a la vista sólo
     // quedan sus listas, y ninguna lleva el id de su espacio. Con una carpeta
@@ -109,6 +118,8 @@ pub fn destinations(spaces: &[SpaceTree], org_id: Option<&str>, scope: Option<&W
 pub struct TaskDraft {
     pub list_id: String,
     pub title: String,
+    /// Markdown; vacía si no se escribió.
+    pub description: String,
     pub priority: String,
     /// `YYYY-MM-DD`.
     pub due_day: Option<String>,
@@ -135,6 +146,7 @@ pub fn drafted(draft: &TaskDraft) -> Result<NewTask, ApiError> {
     }
     Ok(NewTask {
         title: title.to_string(),
+        description: Some(draft.description.trim().to_string()).filter(|description| !description.is_empty()),
         priority: Some(draft.priority.clone()).filter(|priority| !priority.is_empty()),
         due_day: draft.due_day.clone(),
         assignee_ids: draft.assignee_id.iter().cloned().collect(),
@@ -142,6 +154,25 @@ pub fn drafted(draft: &TaskDraft) -> Result<NewTask, ApiError> {
         status_id: draft.status_id.clone().filter(|id| !id.is_empty()),
         ..NewTask::default()
     })
+}
+
+/// Que hay una creándose: un segundo toque, o el de quien giró el teléfono y
+/// volvió a pulsar, no crea otra. Se suelta también si la petición se corta.
+struct Raising<'a>(&'a AtomicBool);
+
+impl<'a> Raising<'a> {
+    fn begin(person: &'a Person) -> Result<Self, ApiError> {
+        if person.raising.swap(true, Ordering::SeqCst) {
+            return Err(super::refused("already-creating", "A task is already being created"));
+        }
+        Ok(Self(&person.raising))
+    }
+}
+
+impl Drop for Raising<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 impl Tasks {
@@ -174,6 +205,7 @@ impl Tasks {
     /// tareas de cada lista.
     pub async fn raise(&self, draft: TaskDraft) -> Result<Task, ApiError> {
         let task = drafted(&draft)?;
+        let _one = Raising::begin(self.core.own())?;
         let created = self.create(&draft.list_id, task).await?;
         if let Some(org_id) = self.core.orgs().state().current_org_id {
             self.core.tree().load(&org_id).await;

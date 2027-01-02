@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +76,7 @@ internal fun NotesScreen(repository: CoreRepository, stage: Stage.Ready, onClose
         when {
             edit != null -> act { cancelNoteEdit() }
             now?.openId != null -> act { closeNote() }
+            now?.trashOpen == true -> act { closeNoteTrash() }
             else -> onClose()
         }
     }
@@ -84,6 +86,7 @@ internal fun NotesScreen(repository: CoreRepository, stage: Stage.Ready, onClose
         when {
             edit != null -> NoteEditor(repository, edit, ::back)
             now?.openId != null -> NoteReader(repository, now, ::back)
+            now?.trashOpen == true -> NoteTrashList(repository, now, ::back)
             else -> NoteTree(repository, now, ::back)
         }
     }
@@ -126,6 +129,7 @@ private fun NoteTree(repository: CoreRepository, view: NotesView?, onBack: () ->
     var query by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(query) { repository.core().searchNotes(query) }
     DocBar(texts["work:notes.title"], onBack) {
+        IconButton({ act { openNoteTrash() } }) { Icon(painterResource(R.drawable.ic_trash), texts["work:notes.trash"], Modifier.size(20.dp)) }
         IconButton({ act { createNote(null) } }) { Icon(painterResource(R.drawable.ic_note_new), texts["work:notes.newPage"], Modifier.size(22.dp)) }
     }
     view?.let { NoteNotices(repository, it) }
@@ -164,6 +168,35 @@ private fun NoteTree(repository: CoreRepository, view: NotesView?, onBack: () ->
                         Text(row.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         if (row.favorite) Icon(painterResource(R.drawable.ic_note_starred), texts["work:notes.favorites"], Modifier.size(14.dp), LocalPalette.current.warning)
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteTrashList(repository: CoreRepository, view: NotesView, onBack: () -> Unit) {
+    val texts = LocalTexts.current
+    val scope = rememberCoroutineScope()
+    fun act(what: suspend CacCore.() -> Unit) {
+        scope.launch { repository.core().what() }
+    }
+    DocBar(texts["work:notes.trash"], onBack) {
+        if (view.trash.isNotEmpty()) TextButton({ act { askEmptyNoteTrash() } }) { Text(texts["work:notes.emptyTrash"], color = MaterialTheme.colorScheme.error) }
+    }
+    NoteNotices(repository, view)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        if (view.trash.isEmpty()) {
+            // A trash that could not be read is not an empty one.
+            if (view.trashLoading) skeleton(texts) else if (view.problem == null) message(texts["work:notes.trashEmpty"])
+        }
+        items(view.trash, key = { it.id }) { row ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Text(row.title, style = MaterialTheme.typography.bodyMedium)
+                if (row.deleted.isNotEmpty()) Text(row.deleted, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton({ act { restoreNote(row.id) } }, Modifier.heightIn(min = 48.dp)) { Text(texts["work:notes.restore"]) }
+                    TextButton({ act { askPurgeNote(row.id) } }, Modifier.heightIn(min = 48.dp)) { Text(texts["work:notes.deleteForever"], color = MaterialTheme.colorScheme.error) }
                 }
             }
         }

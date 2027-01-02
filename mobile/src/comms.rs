@@ -327,7 +327,11 @@ impl CacCore {
     }
 
     /// Before offering who to write to. Then [`Self::people`].
-    pub async fn load_people(&self) {
+    ///
+    /// `false` if they could not be read. With [`Self::people`] empty, that is
+    /// «it did not load», with a way to try again; `true` is «there is nobody
+    /// else». What was read before stays, so with people to show, show them.
+    pub async fn load_people(&self) -> bool {
         self.run(|core| async move { core.comms().load_people().await }).await
     }
 

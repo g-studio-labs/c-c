@@ -9,7 +9,7 @@ enlaces (command-and-control-318). La regla estaba en la memoria y en la
 skill, y aun así se olvidaba: aquí aparece cuando toca, como `cac-prompt` con
 los servidores.
 
-Sólo en un repo atado a un espacio de cac, y sólo global: el repo del
+Sólo donde hay un espacio de cac (repo atado o liga local), y sólo global: el repo del
 cliente lo comparte gente que no usa cac. Va como `additionalContext`, para
 el modelo. Ante cualquier fallo, calla.
 """
@@ -19,7 +19,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cac_hooks import cac_config, in_progress, read_input, repo_of, shadowed  # noqa: E402
+from cac_hooks import cac_config, in_progress, read_input, shadowed  # noqa: E402
 
 ATLASSIAN = re.compile(r"^mcp__.*Atlassian.*__(createJiraIssue|editJiraIssue|transitionJiraIssue)$")
 KEY = re.compile(r"\b[A-Z][A-Z0-9]{1,15}-[0-9]{1,7}\b")
@@ -55,12 +55,11 @@ def main():
     key = jira_key(args if isinstance(args, dict) else {}, inp.get("tool_response"))
     if not key:
         return
-    _, repo = repo_of(inp.get("cwd") or os.getcwd())
     cfg = cac_config()
-    if not cfg or not repo:
+    if not cfg:
         return
-    tasks = in_progress(cfg, repo)
-    if tasks is None:  # repo sin atar: no es de cac
+    tasks = in_progress(cfg, inp.get("cwd") or os.getcwd())
+    if tasks is None:  # ni atado ni ligado: no es de cac
         return
     print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
                                              "additionalContext": message(m.group(1), key, tasks)}},

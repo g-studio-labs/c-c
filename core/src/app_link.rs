@@ -412,7 +412,7 @@ impl Core {
     async fn open_linked_task(&self, written: &str) -> bool {
         self.overview().leave();
         self.requests().leave();
-        if !self.tasks().open_written(written).await {
+        if !matches!(self.tasks().open_written(written).await, Ok(true)) {
             return false;
         }
         let state = self.tasks().state();

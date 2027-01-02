@@ -9,8 +9,16 @@ se abra desde una subcarpeta: la raíz la da git, no el cwd. Por eso el mismo
 `settings.json` está en la raíz, en `app/` y en `backend/`: Claude Code sólo
 lee el de la carpeta donde se abre.
 
-Nunca imprimen el token ni rompen la sesión: ante cualquier fallo (sin remote,
-sin token, cac caído, repo no atado) callan y devuelven 0.
+Nunca imprimen el token ni rompen la sesión: ante cualquier fallo devuelven 0.
+Callan todos menos `cac-session`, que dice en una línea por qué no hay contexto
+(command-and-control-760).
+
+Un repo de un cliente no puede atarse en cac (la App no está en su
+organización) y la carpeta desde la que se trabaja puede no ser un repo: para
+eso está la **liga local** (`links.json`, en la configuración de la persona y
+nunca dentro de un repo), que escribe la herramienta `link_space` del MCP. Un
+repo atado en cac sigue mandando. Las reglas de qué liga gana son las mismas
+que en `mcp/src/links.rs`, con los casos de `link_cases.json`.
 
 Desde el 5-nov-2026 también se instalan **globales** con `install_hooks` del
 MCP (command-and-control-317): copiados en `$CLAUDE_CONFIG_DIR/hooks/cac/` y
@@ -21,7 +29,8 @@ repos. En un repo que trae los suyos (éste), la copia global calla
 La versión de abajo se sube a mano al cambiar cualquier hook: es lo que hace
 que el MCP ofrezca actualizar la copia global.
 """
-# cac-hooks v9
+# cac-hooks v10
+import hashlib
 import json
 import os
 import re
@@ -37,12 +46,17 @@ TIMEOUT = 5
 VOCAB_TTL = 15 * 60
 
 
-def git(cwd, *args):
+def git_answer(cwd, *args):
+    """Lo que contesta git, o `None` si no contestó: no está, tardó o falló."""
     try:
         out = subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True, timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError):
-        return ""
-    return out.stdout.strip() if out.returncode == 0 else ""
+        return None
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def git(cwd, *args):
+    return git_answer(cwd, *args) or ""
 
 
 def github_repo(url):
@@ -69,15 +83,27 @@ def cac_config():
     return None
 
 
-def api(cfg, path, timeout=None):
-    """GET a cac; `None` si no contesta o no es un 200."""
+def fetch(cfg, path, timeout=None):
+    """GET a cac: (estado HTTP, data, código de error). El estado es 0 si no
+    contesta."""
     url, token = cfg
     req = urllib.request.Request(url + path, headers={"Authorization": "Bearer " + token})
     try:
         with urllib.request.urlopen(req, timeout=timeout or TIMEOUT) as r:
-            return json.load(r).get("data")
+            return 200, json.load(r).get("data"), ""
+    except urllib.error.HTTPError as e:
+        try:
+            code = str(json.load(e).get("error") or "")
+        except (ValueError, OSError, AttributeError):
+            code = ""
+        return e.code, None, code
     except (urllib.error.URLError, ValueError, OSError):
-        return None
+        return 0, None, ""
+
+
+def api(cfg, path, timeout=None):
+    """GET a cac; `None` si no contesta o no es un 200."""
+    return fetch(cfg, path, timeout)[1]
 
 
 # Lo que se espera a cac al contar: menos que una lectura, porque nadie espera
@@ -109,6 +135,189 @@ def repo_of(cwd):
     if not root:
         return "", ""
     return root, github_repo(git(root, "remote", "get-url", "origin"))
+
+
+# ── La liga local de una carpeta o un repo con un espacio ──
+
+def links_path():
+    env = os.environ.get("CAC_LINKS_FILE")
+    if env:
+        return env
+    home = os.path.expanduser("~")
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return os.path.join(base, "cac", "links.json")
+
+
+def _usable(link):
+    """Sólo textos, y sin nulos: un fichero editado a mano no tumba un hook."""
+    fields = [link.get(name) for name in ("folder", "repo", "spaceId", "spaceName")]
+    return bool(link.get("spaceId")) and all(f is None or (isinstance(f, str) and "\0" not in f) for f in fields)
+
+
+def load_links():
+    """(las ligas, por qué no se pudieron leer). Sin fichero no hay ligas."""
+    path = links_path()
+    try:
+        with open(path, encoding="utf-8") as f:
+            found = json.load(f)["links"]
+        return [link for link in found if isinstance(link, dict) and _usable(link)], ""
+    except FileNotFoundError:
+        return [], ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return [], f"no se entiende {path}"
+
+
+def _norm(path):
+    path = str(path or "").replace("\\", "/")
+    if path.startswith("//?/"):
+        path = path[4:]
+    path = path.rstrip("/")
+    return path.lower() if os.name == "nt" else path
+
+
+def _inside(path, folder):
+    return path == folder or path.startswith(folder + "/")
+
+
+def _links_at(links, at):
+    """(las ligas propias del sitio, la de una carpeta por encima)."""
+    here, root, main = _norm(at.get("dir")), _norm(at.get("root")), _norm(at.get("main"))
+    mirrored = main + here[len(root):] if root and main and main != root and _inside(here, root) else ""
+    folders = sorted(
+        ((_norm(link["folder"]), link) for link in links if link.get("folder")),
+        key=lambda f: len(f[0]), reverse=True,
+    )
+
+    def deepest(path, wanted):
+        return next((link for folder, link in folders if path and _inside(path, folder) and wanted(folder)), None)
+
+    repo = (at.get("repo") or "").lower()
+    by_repo = next((link for link in links if repo and str(link.get("repo") or "").lower() == repo), None)
+    if not root:
+        return deepest(here, lambda _: True) or by_repo, None
+    own = deepest(here, lambda f: _inside(f, root)) or deepest(mirrored, lambda f: _inside(f, main)) or by_repo
+    return own, deepest(here, lambda _: True) or deepest(mirrored, lambda _: True)
+
+
+def pick_link(links, at):
+    """La liga que vale en `at` (`dir`, `root`, `main`, `repo`, `remote`), la
+    más específica: la de una carpeta dentro del checkout, o dentro del checkout
+    principal si `dir` está en un worktree; si no, la del repo; y si no, la de
+    una carpeta por encima, que un checkout con remoto propio no toma: puede ser
+    de otro cliente."""
+    own, over = _links_at(links, at)
+    return own or (None if at.get("remote") else over)
+
+
+def above_link(links, at):
+    """La liga de arriba que este repo tiene sin confirmar."""
+    own, over = _links_at(links, at)
+    return over if at.get("remote") and not own else None
+
+
+def _exists(path):
+    """Si está. Lo que no se puede mirar cuenta como que sí."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def repo_signal(here):
+    """La carpeta más cercana, de `here` hacia arriba, con señales de ser un
+    repo (`.git`, `.bare` o un repo desnudo), o vacío si no hay ninguna. Se mira
+    en disco: que git calle no quiere decir que no lo haya."""
+    folder = here
+    while True:
+        if (_exists(os.path.join(folder, ".git")) or _exists(os.path.join(folder, ".bare"))
+                or all(_exists(os.path.join(folder, part)) for part in ("HEAD", "objects", "refs"))):
+            # Dentro de `.git` o de `.bare`, el repo es la carpeta que lo tiene.
+            return os.path.dirname(folder) if os.path.basename(folder) in (".git", ".bare") else folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return ""
+        folder = parent
+
+
+def place(cwd, run=None):
+    """Dónde se trabaja: la carpeta, la raíz de su checkout, la del checkout
+    principal (otra si es un worktree), el repo de GitHub y si tiene remoto.
+
+    Sólo se puede heredar la liga de arriba si no hay señal de repo o git
+    contesta con claridad que no tiene remoto. Si hay señal y git no contesta
+    (o habla de otro checkout), `unclear`: se trata como uno con remoto."""
+    run = run or git_answer
+    here = os.path.realpath(cwd or os.getcwd())
+    while not os.path.isdir(here) and os.path.dirname(here) != here:
+        here = os.path.dirname(here)
+    seen = repo_signal(here)
+    top = run(here, "rev-parse", "--show-toplevel")
+    root = os.path.realpath(top) if top else ""
+    remotes = None
+    if root and (not seen or root == seen):
+        remotes = run(root, "remote")
+    if seen and remotes is None:
+        return {"dir": here, "root": seen, "main": seen, "repo": "", "remote": True, "unclear": True}
+    if not root:
+        return {"dir": here, "root": "", "main": "", "repo": "", "remote": False, "unclear": False}
+    common = run(here, "rev-parse", "--git-common-dir")
+    common = os.path.realpath(os.path.join(here, common)) if common else ""
+    main = os.path.dirname(common) if os.path.basename(common) == ".git" else root
+    repo = github_repo(run(root, "remote", "get-url", "origin") or "")
+    return {"dir": here, "root": root, "main": main, "repo": repo, "remote": bool(remotes), "unclear": False}
+
+
+def local_link(at):
+    """(la liga, la de arriba sin confirmar, por qué no se pudo leer)."""
+    links, broken = load_links()
+    for link in links:
+        if link.get("folder"):
+            link["folder"] = os.path.realpath(link["folder"])
+    return pick_link(links, at), above_link(links, at), broken
+
+
+def _why(status):
+    if status in (401, 403):
+        return f"cac no acepta el token ({status})"
+    return "cac no contestó" + (f" ({status})" if status else "")
+
+
+def context_for(cfg, at, only, get=None):
+    """El mapa del espacio de `at`: primero el repo atado en cac, y si no la
+    liga local. Devuelve `data` y `link`, o `failure`: por qué no hay nada
+    (`unlinked` si sólo es que falta ligar)."""
+    get = get or (lambda path: fetch(cfg, path))
+    reason = "esta carpeta no está ligada a un espacio de cac"
+    if at["repo"]:
+        status, data, code = get("/api/v1/context?repo=" + at["repo"].replace("/", "%2F") + "&only=" + only)
+        if status == 200 and data:
+            return {"data": data, "link": None}
+        if code != "context-repo-not-linked":
+            return {"failure": _why(status)}
+        reason = f"el repo {at['repo']} no está ligado a un espacio en cac ni en esta máquina"
+    link, over, broken = local_link(at)
+    if over:
+        name = over.get("spaceName") or over["spaceId"]
+        why = ("aquí hay un repositorio y git no pudo decir cuál es" if at.get("unclear")
+               else "este repo tiene su propio remoto")
+        reason = (f"la carpeta de arriba ({over['folder']}) está ligada a {name}, y {why}, "
+                  f"así que no la toma. Si es del mismo cliente, confírmalo: link_space con folder {at['main']} "
+                  f"y spaceId {over['spaceId']}")
+    if not link:
+        return {"failure": broken or reason, "unlinked": not broken}
+    status, data, _ = get(f"/api/v1/context?spaceId={link['spaceId']}&only={only}")
+    if status == 200 and data:
+        return {"data": data, "link": link}
+    if status == 404:
+        name = link.get("spaceName") or link["spaceId"]
+        return {"failure": f"el espacio ligado ({name}) no existe o tu token no lo ve"}
+    return {"failure": _why(status)}
 
 
 def read_input():
@@ -189,6 +398,11 @@ def fold(s):
     return "".join(c for c in s if not unicodedata.combining(c))
 
 
+def account(cfg):
+    """De quién es lo cacheado: servidor y token, sin guardar el token."""
+    return hashlib.sha256("|".join(cfg).encode()).hexdigest()[:16]
+
+
 def incidents(cfg, org_id):
     """Los incidentes vigentes de la org del repo, cacheados por org. Sin cuerpo.
 
@@ -199,7 +413,7 @@ def incidents(cfg, org_id):
     if not org_id:
         return []
     safe = re.sub(r"[^A-Za-z0-9_-]", "", org_id)[:80]
-    path = os.path.join(cache_dir(), f"incidents-{safe}.json")
+    path = os.path.join(cache_dir(), f"incidents-{account(cfg)}-{safe}.json")
     try:
         with open(path, encoding="utf-8") as f:
             cached = json.load(f)
@@ -223,26 +437,30 @@ def incidents(cfg, org_id):
 TASKS_TTL = 5 * 60
 
 
-def repo_context(cfg, repo):
-    """Lo que el hook necesita del espacio al que está atado `repo`, cacheado
-    por repo: `space` (con su `orgId`) y `inProgress` (`ref`, título, handoff
-    y las claves de fuera que nombran, p. ej. `PROTEUS-224`). `None` si el
-    repo no está atado o cac no contesta."""
-    if not repo:
+def repo_context(cfg, cwd):
+    """Lo que un hook necesita del espacio donde se trabaja, cacheado: `space`
+    (con su `orgId`) y `inProgress` (`ref`, título, handoff y las claves de
+    fuera que nombran, p. ej. `ABC-224`). `None` si no hay espacio o cac
+    no contesta. La caché va por repo y liga, así que ligar o desligar se nota
+    al momento."""
+    at = place(cwd)
+    link, _, _ = local_link(at)
+    if not at["repo"] and not link:
         return None
-    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", repo)
-    path = os.path.join(cache_dir(), f"context-{safe}.json")
+    key = f"{account(cfg)}|{at['repo']}|{(link or {}).get('spaceId', '')}"
+    path = os.path.join(cache_dir(), f"context-{hashlib.sha256(key.encode()).hexdigest()[:32]}.json")
     try:
         with open(path, encoding="utf-8") as f:
             cached = json.load(f)
         if time.time() - cached.get("at", 0) < TASKS_TTL:
-            return cached.get("context") or {}
+            return cached.get("context")
     except (OSError, ValueError):
         pass
-    data = api(cfg, "/api/v1/context?repo=" + repo.replace("/", "%2F") + "&only=inProgress")
-    if data is None:
+    found = context_for(cfg, at, "inProgress")
+    data = found.get("data")
+    if data is None and not found.get("unlinked"):
         return None
-    ctx = {"space": data.get("space") or {}, "inProgress": data.get("inProgress") or []}
+    ctx = None if data is None else {"space": data.get("space") or {}, "inProgress": data.get("inProgress") or []}
     try:
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"at": time.time(), "context": ctx}, f)
@@ -251,17 +469,19 @@ def repo_context(cfg, repo):
     return ctx
 
 
-def in_progress(cfg, repo):
-    """Las tareas en curso del espacio del repo; `None` si no está atado o cac
-    no contesta (una lista vacía es un espacio sin nada en curso)."""
-    ctx = repo_context(cfg, repo)
+def in_progress(cfg, cwd):
+    """Las tareas en curso del espacio; `None` si no hay espacio o cac no
+    contesta (una lista vacía es un espacio sin nada en curso)."""
+    ctx = repo_context(cfg, cwd)
     return None if ctx is None else ctx.get("inProgress") or []
 
 
-def repo_org(cfg, repo):
-    """La org del espacio al que está atado `repo`, o vacío."""
-    return ((repo_context(cfg, repo) or {}).get("space") or {}).get("orgId") or ""
+def space_org(cfg, cwd):
+    """La org del espacio donde se trabaja, o vacío."""
+    return ((repo_context(cfg, cwd) or {}).get("space") or {}).get("orgId") or ""
 
+
+# ── Lo ya enseñado en cada sesión ──
 
 def seen_path(session):
     safe = re.sub(r"[^A-Za-z0-9_-]", "", session or "")[:80] or "sin-sesion"

@@ -19,6 +19,9 @@ import (
 )
 
 type TaskHandler interface {
+	SetTaskLink(http.ResponseWriter, *http.Request)
+	DeleteTaskLink(http.ResponseWriter, *http.Request)
+	ReviewTaskLink(http.ResponseWriter, *http.Request)
 	Tree(w http.ResponseWriter, r *http.Request)
 	ListOpen(w http.ResponseWriter, r *http.Request)
 	CreateSpace(w http.ResponseWriter, r *http.Request)
@@ -51,6 +54,12 @@ type TaskHandler interface {
 	ReactDM(w http.ResponseWriter, r *http.Request)
 	WithdrawDM(w http.ResponseWriter, r *http.Request)
 	MarkDMRead(w http.ResponseWriter, r *http.Request)
+	CreateDMGroup(w http.ResponseWriter, r *http.Request)
+	RenameDMGroup(w http.ResponseWriter, r *http.Request)
+	DMGroupMembers(w http.ResponseWriter, r *http.Request)
+	AddDMGroupMembers(w http.ResponseWriter, r *http.Request)
+	RemoveDMGroupMember(w http.ResponseWriter, r *http.Request)
+	LeaveDMGroup(w http.ResponseWriter, r *http.Request)
 	MarkChatRead(w http.ResponseWriter, r *http.Request)
 	ChatAgents(w http.ResponseWriter, r *http.Request)
 	SetChatAgents(w http.ResponseWriter, r *http.Request)
@@ -160,9 +169,11 @@ func mapTaskError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, domain.ErrAutonomyInPerson):
 		SendErrorResponse(w, http.StatusForbidden, err.Error(), "autonomy-in-person")
+	// Same body as authorizeOrg: task routes have one not-found answer.
+	case errors.Is(err, repository.ErrTaskNotFound):
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 	case errors.Is(err, repository.ErrSpaceNotFound),
 		errors.Is(err, repository.ErrListNotFound),
-		errors.Is(err, repository.ErrTaskNotFound),
 		errors.Is(err, repository.ErrStatusNotFound):
 		SendErrorResponse(w, http.StatusNotFound, "Not found", err.Error())
 	// 409 y no 403: quien pide tiene permiso de sobra —suele ser el admin— y la
@@ -1528,7 +1539,7 @@ func (h *taskHandler) AddComment(w http.ResponseWriter, r *http.Request) {
 func (h *taskHandler) commentScope(w http.ResponseWriter, r *http.Request) (*domain.TaskComment, bool) {
 	c, err := h.svc.FindComment(chi.URLParam(r, "commentId"))
 	if err != nil {
-		SendErrorResponse(w, http.StatusNotFound, "Comment not found", "not-found")
+		SendErrorResponse(w, http.StatusNotFound, "Not found", "not-found")
 		return nil, false
 	}
 	if _, ok := h.resolveTask(w, r, c.ItemID, true); !ok {

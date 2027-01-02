@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/guz-studio/cac/backend/internal/core/domain"
 	"github.com/guz-studio/cac/backend/internal/core/rank"
 	"gorm.io/gorm"
@@ -62,6 +63,35 @@ func (r *ReportRepository) CreateWithSeq(report *domain.Report) error {
 			report.Rank = rank.Between("", first)
 		}
 		return tx.Create(report).Error
+	})
+}
+
+// LinkTenantTags puts the tenant's labels on the card as tags of the
+// organization, reusing the ones that already exist whatever their case.
+func (r *ReportRepository) LinkTenantTags(report *domain.Report) error {
+	if len(report.TenantTags) == 0 {
+		return nil
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		tasks := &TaskRepository{db: tx}
+		ids := make([]string, 0, len(report.TenantTags))
+		for _, name := range report.TenantTags {
+			var known []domain.TaskTag
+			if err := tx.Where("org_id = ? AND LOWER(name) = LOWER(?)", report.OrgID, name).Order("name").Limit(1).Find(&known).Error; err != nil {
+				return err
+			}
+			if len(known) == 0 {
+				t := &domain.TaskTag{OrgID: report.OrgID, Name: name}
+				t.ID = uuid.NewString()
+				stored, _, err := tasks.CreateTagOnce(t)
+				if err != nil {
+					return err
+				}
+				known = append(known, *stored)
+			}
+			ids = append(ids, known[0].ID)
+		}
+		return tasks.SetTags(report.ID, ids)
 	})
 }
 
@@ -299,6 +329,12 @@ func (r *ReportRepository) List(orgIDs []string, q domain.ReportListQuery, super
 		if q.ReporterID != "" {
 			db = db.Where("r.reporter_id = ?", q.ReporterID)
 		}
+		if q.Area != "" {
+			db = db.Where("r.area = ?", q.Area)
+		}
+		if q.Tag != "" {
+			db = db.Where("r.tenant_tags @> jsonb_build_array(?::text)", q.Tag)
+		}
 		if q.From != nil {
 			db = db.Where("r.created_at >= ?", *q.From)
 		}
@@ -314,7 +350,7 @@ func (r *ReportRepository) List(orgIDs []string, q domain.ReportListQuery, super
 
 	err := filtered().
 		Select(`r.id, r.project_id, p.slug AS project_slug, p.name AS project_name,
-			r.seq, r.title, r.status, r.category, r.priority, r.area,
+			r.seq, r.title, r.status, r.category, r.priority, r.area, r.tenant_tags,
 			r.origin, r.reporter_name, r.reporter_email, r.reporter_id,
 			a.user_id AS assignee_user_id, u.username AS assignee_name,
 			(SELECT COUNT(*) FROM item_attachments i

@@ -19,6 +19,7 @@ use crate::backend::Backend;
 use crate::lang::{locale, tr};
 
 use super::provision::card;
+use super::provision::package_notice;
 use super::provision_engine::engine;
 use super::services::pill;
 
@@ -148,10 +149,13 @@ impl RequestsPanel {
         });
     }
 
-    fn reject(&mut self, request: &ProvisioningRequest, cx: &mut Context<Self>) {
+    fn reject(&mut self, request: &ProvisioningRequest, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
         let note = self.decisions.get(&request.id).map(|d| d.note.read(cx).value().to_string()).unwrap_or_default();
         let id = request.id.clone();
-        self.work(cx, move |core| Box::pin(async move { core.platform().decide_request(&id, false, &note, "", false).await }), Some("common:provisionRequests.rejected"));
+        let title = cac_core::text_with(locale(cx), "common:provisionRequests.rejectTitle", &[("playbook", &request.playbook), ("server", &server.name)]);
+        self.ask(PromptLevel::Warning, title, tr(cx, "common:provisionRequests.rejectBody"), tr(cx, "common:provisionRequests.reject"), window, cx, move |this, cx| {
+            this.work(cx, move |core| Box::pin(async move { core.platform().decide_request(&id, false, &note, "", false).await }), Some("common:provisionRequests.rejected"));
+        });
     }
 
     fn discard(&mut self, request: &ProvisioningRequest, window: &mut Window, cx: &mut Context<Self>) {
@@ -172,17 +176,23 @@ impl RequestsPanel {
 
     /// Correr una autorizada, o la verificación que se quedó sin correr.
     fn run(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
+        // Aprobada sobre un paquete: sus nombres salen de esa versión, y el
+        // core comprueba hash y riesgo con la copia antes de gastarla.
+        if !request.package_hash.is_empty() {
+            self.prompt_run(request, provision, None, server, window, cx);
+            return;
+        }
         let manifest = provision.project.as_ref().and_then(|p| p.manifest.as_ref());
         let matches_loaded = manifest
             .and_then(|m| m.playbook(&request.playbook))
             .is_some_and(|p| p.risk.as_deref().and_then(cac_core::Risk::parse) == Some(request.risk));
         if matches_loaded {
-            self.prompt_run(request, manifest, server, window, cx);
+            self.prompt_run(request, provision, manifest, server, window, cx);
             return;
         }
         // Re-read cac.playbooks.yml from disk before refusing: a git pull may have added
         // the playbook after the tab opened, or a missing playbook must not blame risk.
-        let (id, engine, server_copy) = (request.id.clone(), engine(cx), server.clone());
+        let (id, engine, server_copy, provision) = (request.id.clone(), engine(cx), server.clone(), provision.clone());
         self.busy = true;
         self.line = None;
         cx.notify();
@@ -193,7 +203,7 @@ impl RequestsPanel {
                 this.busy = false;
                 match result {
                     Ok((fresh_request, fresh_manifest)) => {
-                        this.prompt_run(&fresh_request, Some(&fresh_manifest), &server_copy, window, cx);
+                        this.prompt_run(&fresh_request, &provision, Some(&fresh_manifest), &server_copy, window, cx);
                     }
                     Err(error) => {
                         this.line = Some((provision_phrase(locale(cx), &error, "common:misc.errSave"), true));
@@ -206,8 +216,12 @@ impl RequestsPanel {
         .detach();
     }
 
-    fn prompt_run(&mut self, request: &ProvisioningRequest, manifest: Option<&AnsibleManifest>, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
-        let name_of = |id: &str| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone()).unwrap_or_else(|| id.to_string());
+    fn prompt_run(&mut self, request: &ProvisioningRequest, provision: &ProvisionState, manifest: Option<&AnsibleManifest>, server: &Server, window: &mut Window, cx: &mut Context<Self>) {
+        let version = provision.package_version(&request.package_hash);
+        let name_of = |id: &str| {
+            let fixed = version.and_then(|v| v.playbooks.iter().find(|p| p.id == id)).map(|p| p.name.clone());
+            fixed.or_else(|| manifest.and_then(|m| m.playbook(id)).map(|p| p.name.clone())).unwrap_or_else(|| id.to_string())
+        };
         let language = locale(cx);
         let verifying = request.status == "verifying";
         let shown = if verifying { name_of(&request.verify) } else { name_of(&request.playbook) };
@@ -218,6 +232,7 @@ impl RequestsPanel {
             let verify = if request.verify.is_empty() { "—".to_string() } else { request.verify.clone() };
             cac_core::text_with(language, "common:provision.confirmGrant", &[("seq", &request.config_seq.to_string()), ("verify", &verify)])
         };
+        let body = if request.package_hash.is_empty() { body } else { [body, package_notice(provision, &request.package_hash, cx)].join(" ") };
         let level = if request.risk == Risk::Destructive { PromptLevel::Critical } else { PromptLevel::Warning };
         let (id, engine) = (request.id.clone(), engine(cx));
         self.ask(level, title, body, tr(cx, "common:provision.run"), window, cx, move |this, cx| {
@@ -322,6 +337,10 @@ impl RequestsPanel {
             let block = |id: String, text: &str| div().id(SharedString::from(id)).w_full().min_w_0().overflow_x_scroll().p_2().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().children(text.lines().map(|line| div().whitespace_nowrap().child(line.to_string())).collect::<Vec<_>>()).test_support();
             column = column
                 .child(div().id(SharedString::from(format!("request-check-{id}"))).text_xs().text_color(muted).child(summary).test_support())
+                .when(awaiting && check.changed > 0, |c| {
+                    let text = cac_core::text_with(locale(cx), "common:provisionRequests.changedHelp", &[("count", &check.changed.to_string())]);
+                    c.child(div().id(SharedString::from(format!("request-changed-{id}"))).aria_label(text.clone()).text_xs().child(text).test_support())
+                })
                 .child(div().flex().flex_col().gap_1().children(failures.collect::<Vec<_>>()))
                 .child(div().flex().flex_col().children(tasks.collect::<Vec<_>>()))
                 .when(!check.diff.is_empty(), |c| c.child(toggle("diff", diff_open, "common:provisionRequests.showDiff", "common:provisionRequests.hideDiff", cx)).when(diff_open, |c| c.child(block(format!("request-diff-text-{id}"), &check.diff))))
@@ -333,11 +352,19 @@ impl RequestsPanel {
         if awaiting && !provision.permissions.decide {
             column = column.child(div().id(SharedString::from(format!("request-admin-decides-{id}"))).text_xs().text_color(muted).child(tr(cx, "common:provisionRequests.adminDecides")).test_support());
         }
+        if request.status == "expired" {
+            column = column.child(div().id(SharedString::from(format!("request-expired-{id}"))).text_xs().text_color(muted).child(tr(cx, "common:provisionRequests.expiredHelp")).test_support());
+        }
         if request.status == "approved" {
             let command = grant_command(&server.name, &request.id, &provision.project_dir);
             let (copied_id, shown_id) = (request.id.clone(), cac_core::text_with(locale(cx), "common:provisionRequests.requestId", &[("id", &request.id)]));
             let until = request.grant_expires_at.as_deref().and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()).map(|at| at.with_timezone(&chrono::Local).format("%H:%M").to_string());
             let (copied, target, run_provision, run_server) = (command.clone(), request.clone(), provision.clone(), server.clone());
+            let missing = provision.missing_for(request).map(|gaps| cac_core::missing_phrase(locale(cx), &gaps.vars, &gaps.secrets));
+            let stop = blocker.is_some() || self.busy || missing.is_some();
+            if let Some(why) = missing {
+                column = column.child(div().id(SharedString::from(format!("request-missing-{}", request.id))).aria_label(why.clone()).text_xs().text_color(warning).child(why).test_support());
+            }
             column = column.child(
                 div()
                     .flex()
@@ -365,7 +392,7 @@ impl RequestsPanel {
                             .items_center()
                             .gap_1()
                             .child(div().id(SharedString::from(format!("request-command-{id}"))).aria_label(command.clone()).flex_1().min_w_0().px_1p5().py_1().rounded(px(4.)).bg(theme.muted).font_family(mono.clone()).text_xs().child(command).test_support())
-                            .child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).disabled(blocker.is_some() || self.busy).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
+                            .child(Button::new(SharedString::from(format!("request-run-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.runNow")).disabled(stop).on_click(cx.listener(move |this, _, window, cx| this.run(&target, &run_provision, &run_server, window, cx))))
                             .child(Button::new(SharedString::from(format!("request-copy-{id}"))).ghost().xsmall().icon(Icon::new(Lucide::Copy)).tooltip(tr(cx, "common:provisionRequests.copy")).on_click(cx.listener(move |this, _, _, cx| {
                                 cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 this.line = Some((tr(cx, "common:provisionRequests.copied"), false));
@@ -425,7 +452,7 @@ impl RequestsPanel {
         let id = request.id.clone();
         let typed = decision.typed.read(cx).value().to_string();
         let ready = !self.busy && can_approve(request, &server.name, &typed, decision.acknowledged);
-        let (approving, rejecting, server_copy) = (request.clone(), request.clone(), server.clone());
+        let (approving, rejecting, server_copy, rejecting_server) = (request.clone(), request.clone(), server.clone(), server.clone());
         let acknowledging = id.clone();
         div()
             .flex()
@@ -453,8 +480,11 @@ impl RequestsPanel {
                     .flex()
                     .gap_2()
                     .child(Button::new(SharedString::from(format!("request-approve-{id}"))).primary().xsmall().label(tr(cx, "common:provisionRequests.approve")).disabled(!ready).on_click(cx.listener(move |this, _, window, cx| this.approve(&approving, &server_copy, window, cx))))
-                    .child(Button::new(SharedString::from(format!("request-reject-{id}"))).outline().xsmall().label(tr(cx, "common:provisionRequests.reject")).disabled(self.busy).on_click(cx.listener(move |this, _, _, cx| this.reject(&rejecting, cx)))),
+                    .child(Button::new(SharedString::from(format!("request-reject-{id}"))).outline().xsmall().label(tr(cx, "common:provisionRequests.reject")).disabled(self.busy).on_click(cx.listener(move |this, _, window, cx| this.reject(&rejecting, &rejecting_server, window, cx)))),
             )
+            .when(!can_approve(request, &server.name, &typed, decision.acknowledged), |column| {
+                column.child(div().id(SharedString::from(format!("request-why-{id}"))).text_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:provisionRequests.approveBlocked")).test_support())
+            })
             .into_any_element()
     }
 }
@@ -471,7 +501,9 @@ impl Render for RequestsPanel {
         let v2 = project.and_then(|p| p.manifest.as_ref()).is_some_and(|m| m.is_v2());
         let has_ansible = project.and_then(|p| p.tools.as_ref()).is_some_and(|t| t.ansible_playbook.is_some());
         let busy = state.provision_output.as_ref().is_some_and(|out| out.running);
-        let blocker = run_blocker(provision.permissions.run, v2, has_ansible, busy);
+        // Un paquete trae su manifiesto y su Ansible.
+        let fixed = provision.pinned().is_some();
+        let blocker = run_blocker(provision.permissions.run, v2 || fixed, has_ansible || fixed, busy);
         let (shown, hidden) = visible_requests(&provision.requests, self.show_all);
         let rows: Vec<AnyElement> = shown.iter().map(|request| self.row(request, &provision, &server, blocker, window, cx)).collect();
         let theme = cx.theme();

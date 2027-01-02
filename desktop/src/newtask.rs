@@ -133,6 +133,7 @@ impl NewTaskRow {
         let draft = TaskDraft {
             list_id: destination.list_id,
             title,
+            description: String::new(),
             priority: self.priority.clone(),
             due_day,
             assignee_id: self.assignee.clone(),

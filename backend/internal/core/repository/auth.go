@@ -76,14 +76,27 @@ func (r *AuthRepository) SoleAdminOrgCount(userID string) (int64, error) {
 	return n, err
 }
 
-// DeleteUser removes a user and all of their org memberships in one tx.
-func (r *AuthRepository) DeleteUser(id string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
+// DMs: the conversations, over the same connection.
+func (r *AuthRepository) DMs() *DMRepository { return NewDMRepository(r.db) }
+
+// DeleteUser removes a user and all of their org memberships in one tx. It
+// answers the line each private group they were in keeps.
+func (r *AuthRepository) DeleteUser(id string) ([]*domain.DMMessage, error) {
+	var left []*domain.DMMessage
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		if left, err = leaveGroupsOf(tx, id, ""); err != nil {
+			return err
+		}
 		if err := tx.Where("user_id = ?", id).Delete(&domain.OrgMembership{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&domain.Passkey{}).Error; err != nil {
 			return err
 		}
 		return tx.Delete(&domain.User{}, "id = ?", id).Error
 	})
+	return left, err
 }
 
 func (r *AuthRepository) FindByUsername(username string) (*domain.User, error) {
@@ -218,11 +231,18 @@ func (r *AuthRepository) SearchByUsername(query, excludeID string, limit int) ([
 // together would both read a stale timestamp and both decide to write, and the
 // point of this is that it is cheap. Written by the database or not at all.
 func (r *AuthRepository) TouchLastSeen(userID string) {
+	r.TouchLastSeenWrote(userID)
+}
+
+// TouchLastSeenWrote is TouchLastSeen that also says whether the mark moved,
+// so callers can announce a person showing up without a second query.
+func (r *AuthRepository) TouchLastSeenWrote(userID string) bool {
 	if userID == "" {
-		return
+		return false
 	}
-	r.db.Exec(`
+	res := r.db.Exec(`
 		UPDATE users SET last_seen_at = NOW()
 		WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < NOW() - INTERVAL '5 minutes')
 	`, userID)
+	return res.Error == nil && res.RowsAffected > 0
 }

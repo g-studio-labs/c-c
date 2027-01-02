@@ -39,3 +39,14 @@ pub enum ApiError {
     #[error("storage: {0}")]
     Storage(String),
 }
+
+impl ApiError {
+    /// Si con este fallo puede que el servidor haya guardado lo que se mandó.
+    pub fn in_doubt(&self) -> bool {
+        match self {
+            ApiError::Server { status, .. } => *status >= 500 || *status == 408,
+            ApiError::Network(_) | ApiError::SessionExpired => true,
+            ApiError::Storage(_) => false,
+        }
+    }
+}

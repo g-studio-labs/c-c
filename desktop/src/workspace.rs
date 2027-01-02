@@ -17,11 +17,13 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::create_org::{CreateOrgClosed, CreateOrgDialog};
+use crate::devices::DevicesView;
 use crate::account::{AccountNotice, PasswordClosed, PasswordDialog, ProfileView};
 use crate::backend::Backend;
 use crate::chat::ChatView;
 use crate::comms::CommsView;
 use crate::connect::{ConnectClosed, ConnectView};
+use crate::linked_pc::{LinkedPcClosed, LinkedPcView};
 use crate::theme::Leading as _;
 use crate::updater::{Manual, UpdateNotice};
 use crate::docs::DocsView;
@@ -84,6 +86,8 @@ enum Aside {
     Goals,
     /// El perfil, uno nuevo cada vez: lo escrito sin guardar no vuelve.
     Profile(Entity<ProfileView>),
+    /// Signed-in devices, read again each time it is opened.
+    Devices(Entity<DevicesView>),
 }
 
 impl Aside {
@@ -230,6 +234,10 @@ pub struct Workspace {
     /// nueva, y eso enciende el punto del menú de la cuenta.
     pub(crate) connect: Entity<ConnectView>,
     connect_open: bool,
+    linked_pc: Entity<LinkedPcView>,
+    linked_pc_open: bool,
+    /// The server has «Mi PC» (the app may ship before it does).
+    pc_offered: bool,
     /// El buscador de la barra (⌘K), mientras está abierto.
     palette: Option<Entity<crate::search::SearchPalette>>,
     _on_palette: Option<Subscription>,
@@ -239,7 +247,7 @@ pub struct Workspace {
     /// El menú de la cuenta, abierto. Lo lleva esta vista y no el menú para
     /// poder cerrarlo al abrir desde él algo que va encima.
     account_menu_open: bool,
-    _on_connect: [Subscription; 3],
+    _on_connect: [Subscription; 4],
     /// «Cambiar contraseña», abierto encima de todo. Uno nuevo cada vez: lo
     /// escrito en una vez no sigue en la siguiente.
     pub(crate) password: Option<(Entity<PasswordDialog>, Subscription)>,
@@ -256,6 +264,8 @@ pub struct Workspace {
     /// Mientras se está en comunicación se pregunta quién anda por la voz
     /// de los canales; al irse, se deja de preguntar.
     occupancy: Option<cac_core::OccupancyWatch>,
+    /// While Communication is on screen its presence dots are re-read.
+    presence: Option<cac_core::PresenceWatch>,
     /// La sala estaba a la vista en el último pintado: abrirla pliega el
     /// panel y cerrarla lo devuelve (`useEncogerEnLlamada.ts`).
     stage_was_shown: bool,
@@ -333,7 +343,14 @@ impl Workspace {
         crate::zip_viewer::on_open_zip(cx, move |url, file_name, window, cx| {
             let _ = this.update(cx, |this, cx| this.open_zip(url, file_name, window, cx));
         });
+        let linked_pc = cx.new(LinkedPcView::new);
         let on_connect = [
+            cx.subscribe_in(&linked_pc, window, |this, _, _: &LinkedPcClosed, window, cx| {
+                this.linked_pc_open = false;
+                this.linked_pc.update(cx, |view, _| view.closed());
+                window.focus(&this.focus_anchor, cx);
+                cx.notify();
+            }),
             // Lo que sabe cambia desde otro hilo (mirar la máquina, instalar):
             // el punto del menú se repinta con ello.
             cx.observe(&connect, |_, _, cx| cx.notify()),
@@ -384,6 +401,7 @@ impl Workspace {
             rearranging: false,
             inbox: Default::default(),
             occupancy: None,
+            presence: None,
             stage_was_shown: false,
             video: cx.new(crate::voice_video::VideoWall::new),
             folded_for_call: false,
@@ -397,6 +415,9 @@ impl Workspace {
             was_picking: false,
             connect,
             connect_open: false,
+            linked_pc,
+            linked_pc_open: false,
+            pc_offered: false,
             palette: None,
             _on_palette: None,
             _on_palette_action: None,
@@ -483,6 +504,31 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Asks whether the server has «Mi PC». No answer keeps what was known.
+    fn check_linked_pc(&mut self, cx: &mut Context<Self>) {
+        let answer = Backend::ask(cx, |core| async move { core.has_linked_pc().await });
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(offered)) = answer.await else { return };
+            this.update(cx, |this, cx| {
+                this.pc_offered = offered;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn open_linked_pc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        self.linked_pc_open = true;
+        let focus = self.linked_pc.update(cx, |view, cx| {
+            view.opened(cx);
+            view.focus_handle(cx)
+        });
+        window.focus(&focus, cx);
+        cx.notify();
+    }
+
     /// Abre la carpeta del diario (`file_log.rs`) en el gestor de ficheros,
     /// por `cac_mcp::host` como todo lo que se lanza. Si no se pudo, lo dice
     /// junto a la cuenta.
@@ -503,6 +549,12 @@ impl Workspace {
         self.account_menu_open = false;
         let view = cx.new(|cx| ProfileView::new(window, cx));
         self.open_aside(Aside::Profile(view), cx);
+    }
+
+    fn open_devices(&mut self, cx: &mut Context<Self>) {
+        self.account_menu_open = false;
+        let view = cx.new(DevicesView::new);
+        self.open_aside(Aside::Devices(view), cx);
     }
 
     /// Si el riel enciende el botón de la organización.
@@ -1105,15 +1157,20 @@ impl Workspace {
             .on_open_change(move |open, _, cx| {
                 this.update(cx, |this, cx| {
                     this.account_menu_open = *open;
+                    if *open {
+                        this.check_linked_pc(cx);
+                    }
                     cx.notify();
                 })
                 .ok();
             })
             .trigger(trigger);
         let check_updater = self.updater.clone();
+        let pc_offered = self.pc_offered;
         menu.content(move |_, _, cx| {
             let opener = opener.clone();
             let inbox_opener = opener.clone();
+            let pc_opener = opener.clone();
             let update_hint = tr(cx, "nav:mcp.updateAvailable");
             let here = locale(cx);
             let theme_chosen = Backend::core(cx).theme();
@@ -1174,6 +1231,15 @@ impl Workspace {
                 })
                 .child({
                     let opener = opener.clone();
+                    Self::account_row("account-devices", Lucide::Monitor, tr(cx, "nav:devices.title"), false, cx)
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            opener.update(cx, |this, cx| this.open_devices(cx)).ok();
+                        })
+                        .test_support()
+                })
+                .child({
+                    let opener = opener.clone();
                     Self::account_row("account-password", Lucide::KeyRound, tr(cx, "nav:account.changePassword"), false, cx)
                         .cursor_pointer()
                         .on_click(move |_, window, cx| {
@@ -1203,6 +1269,15 @@ impl Workspace {
                         })
                         .test_support(),
                 )
+                .children(pc_offered.then(|| {
+                    let opener = pc_opener.clone();
+                    Self::account_row("account-pc", Lucide::Smartphone, tr(cx, "common:pc.connect"), false, cx)
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            opener.update(cx, |this, cx| this.open_linked_pc(window, cx)).ok();
+                        })
+                        .test_support()
+                }))
                 .child({
                     let opener = inbox_opener.clone();
                     Self::account_row("account-logs", Lucide::FolderOpen, tr(cx, "nav:account.openLogs"), false, cx)
@@ -1472,7 +1547,7 @@ impl Workspace {
         match &aside {
             Aside::Organization => self.organization.update(cx, |view, cx| view.reopened(cx)),
             Aside::Invitations => self.received.update(cx, |view, cx| view.load(cx)),
-            Aside::Goals | Aside::Profile(_) => {}
+            Aside::Goals | Aside::Profile(_) | Aside::Devices(_) => {}
         }
         self.aside = Some(aside);
         self.aside_seen = Self::opened(cx);
@@ -2592,6 +2667,11 @@ impl Render for Workspace {
         } else if !on_comms {
             self.occupancy = None;
         }
+        if on_comms && self.presence.is_none() {
+            self.presence = Some(Backend::within(cx, |core| core.comms().watch_presence()));
+        } else if !on_comms {
+            self.presence = None;
+        }
         // Abrir la sala pliega el panel, que roba el ancho que se viene a
         // mirar; cerrarla lo devuelve como estaba. Sin guardarlo: es de esta
         // llamada, no una preferencia.
@@ -2685,11 +2765,12 @@ impl Render for Workspace {
                 Aside::Invitations => self.received.clone().into_any_element(),
                 Aside::Goals => self.goals.clone().into_any_element(),
                 Aside::Profile(view) => view.clone().into_any_element(),
+                Aside::Devices(view) => view.clone().into_any_element(),
             }
         } else if snapshot.comms.on_screen && snapshot.comms.on_wall {
             self.wall.clone().into_any_element()
         } else if snapshot.comms.on_screen {
-            crate::comms::conversation(&self.chat, &self.channel_tabs, cx)
+            crate::comms::conversation(&self.comms, &self.chat, &self.channel_tabs, cx)
         } else if snapshot.platform.on_screen {
             self.servers.clone().into_any_element()
         } else if snapshot.docs.repo_target.is_some() {
@@ -2707,8 +2788,8 @@ impl Render for Workspace {
         } else {
             self.my_work.clone().into_any_element()
         };
-        // «Nueva conversación», abierta desde la lista de comunicación.
-        let picker = self.comms.read(cx).picker.clone();
+        // «Nueva conversación», «Nuevo grupo» or a group's sheet.
+        let dialog = self.comms.read(cx).dialog.clone();
         let guest = snapshot.comms.on_screen.then(|| self.channel_tabs.read(cx).guest.clone()).flatten();
         // La tarea abierta, sobre lo que se estuviera mirando.
         let task = snapshot.task.task_id.is_some().then(|| self.task.clone());
@@ -2834,17 +2915,19 @@ impl Render for Workspace {
                     .children(task.map(|task| div().id("task-over").absolute().inset_0().occlude().child(task)))
                     // «Conectar Claude Code», encima de todo lo demás.
                     .children(self.connect_open.then(|| div().id("connect-over").absolute().inset_0().child(self.connect.clone())))
+                    .children(self.linked_pc_open.then(|| div().id("linked-pc-over").absolute().inset_0().child(self.linked_pc.clone())))
                     .children(self.palette.clone().map(|palette| div().id("search-over").absolute().inset_0().child(palette)))
                     // «Hay una versión nueva», sin tapar nada: una tarjeta en la
                     // esquina, debajo de lo que se abre encima.
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
+                    .children(crate::groups::failure_notice(&self.comms.read(cx).group_work, cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(channel_dialog.map(|dialog| div().id("channel-dialog-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
-                    .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
+                    .children(dialog.map(|dialog| div().id("new-conversation-over").absolute().inset_0().child(dialog)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
                     // Quien espera para entrar a una reunión que te toca,
                     // fuera de la sala: en la esquina, sin tapar nada más.
@@ -2881,6 +2964,12 @@ mod tests {
     mod docs_module {
         use super::*;
         include!("docs_module_tests.rs");
+    }
+
+    /// «Conectar esta PC» and the QR.
+    mod linked_pc {
+        use super::*;
+        include!("linked_pc_tests.rs");
     }
 
     /// La organización y las invitaciones recibidas.
@@ -4716,7 +4805,7 @@ mod tests {
         click(window, "account-menu", cx);
         assert!(on_screen(window, "account-live", cx), "el avatar no lleva el punto del flujo en vivo");
         wait_until(cx, "el menú se abre", |cx| on_screen(window, "account-theme-1", cx));
-        for row in ["account-profile", "account-password", "account-connect", "account-logs", "account-notifications", "account-check"] {
+        for row in ["account-profile", "account-devices", "account-password", "account-connect", "account-logs", "account-notifications", "account-check"] {
             assert!(on_screen(window, row, cx), "falta {row} en el menú de la cuenta");
         }
         // Sin actualizador (como con `CAC_DESKTOP_NO_UPDATE_CHECK`), «Comprobar»

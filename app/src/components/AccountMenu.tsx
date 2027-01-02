@@ -11,7 +11,7 @@ import { useNavigate } from "react-router-dom";
 import {
   UserRound,
   ChevronsUpDown, KeyRound, Bot, Bell, LogOut, Moon, CheckCircle2, Download, Loader2,
-  Languages, ExternalLink,
+  Languages, ExternalLink, Monitor,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuthStore } from "@/store/auth.store";
@@ -237,6 +237,15 @@ export default function AccountMenu({
             }}
           >
             <UserRound className="size-3.5 shrink-0" /> {t("nav:profile.title")}
+          </button>
+          <button
+            className={item}
+            onClick={() => {
+              setOpen(false);
+              navigate("/devices");
+            }}
+          >
+            <Monitor className="size-3.5 shrink-0" /> {t("nav:devices.title")}
           </button>
           <button className={item} onClick={() => { setOpen(false); onChangePassword(); }}>
             <KeyRound className="size-3.5 shrink-0" /> {t("nav:account.changePassword")}

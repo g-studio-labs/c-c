@@ -87,6 +87,7 @@ Base: `https://cac.guz-studio.dev`
 | Telemetría de app nativa ([contrato aparte](./telemetry.md)) | `POST /ingest/v1/events` | Ingest key |
 | Listar el tablero | `GET /api/v1/reports` | Ingest key |
 | Reportes de una persona | `GET /api/v1/reports?reporterId=` | Ingest key |
+| Reportes de una sección o con una etiqueta | `GET /api/v1/reports?area=&tag=` | Ingest key |
 | Detalle | `GET /api/v1/reports/{id}` | Ingest key |
 | Cambiar estado, prioridad, categoría, área | `PATCH /api/v1/reports/{id}` | Ingest key |
 | Responder | `POST /api/v1/reports/{id}/comments` | Ingest key |
@@ -142,7 +143,7 @@ proxy de cac.
 `multipart/form-data`. Campos, todos opcionales salvo `title`:
 
 `title` · `description` · `url` · `userAgent` · `viewport` · `reporterName` ·
-`reporterEmail` · `reporterId` · `origin` · `category` · `priority` · `area` ·
+`reporterEmail` · `reporterId` · `origin` · `category` · `priority` · `area` · `tags` ·
 `telemetry` · `snapshot` · `context` · `images` (hasta 5 archivos: imágenes
 `png`/`jpeg`/`webp`/`gif` de hasta 5 MB, y documentos `csv`/`xlsx`/`xls`/`pdf` de
 hasta 10 MB)
@@ -151,6 +152,23 @@ Los documentos se reconocen por la extensión y se comprueban contra el contenid
 (un HTML renombrado a `.csv` se rechaza). Se guardan tal cual, sin pasar a WebP, y
 en la respuesta llevan `contentType`; una imagen no lo trae. El enlace firmado de
 un documento lo descarga con su nombre en vez de mostrarlo.
+
+### `area` y `tags`: dónde pasó y de qué se trata
+
+`area` es la sección o pantalla de tu app («Facturas»): texto libre, hasta 60
+caracteres. Mándala desde el código, no se la preguntes a quien reporta.
+
+`tags` son etiquetas tuyas, para lo que no cabe en `category`. El campo se repite,
+una vez por etiqueta: hasta 10, de 60 caracteres. Las vacías y las repetidas se
+descartan, y ninguna hace fallar el alta. Usa una lista fija en tu app: cada nombre
+nuevo crea una etiqueta en la organización.
+
+En la tarjeta aparecen junto a las del equipo. A ti te vuelven en `tags`, en la
+lista y en el detalle, **sólo las que mandaste**: las que pone el equipo son
+internas y no te llegan. Si el reporte no trae ninguna, el campo no viene.
+
+`?area=` y `?tag=` filtran por el valor exacto que mandaste, y se combinan con los
+demás filtros.
 
 ### El cuerpo de cada llamada
 

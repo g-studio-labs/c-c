@@ -75,6 +75,8 @@ type CompleteWelcomeRequest struct {
 	Username string `json:"username" validate:"required,min=3,max=40"`
 	Password string `json:"password" validate:"required,min=8,max=200"`
 	Client   string `json:"client"   validate:"omitempty,oneof=web desktop"`
+	// Device is filled by the handler from the request.
+	Device DeviceInfo `json:"-"`
 }
 
 // ForgotPasswordRequest: el usuario o el correo, lo que la persona recuerde.
@@ -86,6 +88,8 @@ type ResetPasswordRequest struct {
 	Token    string `json:"token"    validate:"required,max=200"`
 	Password string `json:"password" validate:"required,min=8,max=200"`
 	Client   string `json:"client"   validate:"omitempty,oneof=web desktop"`
+	// Device is filled by the handler from the request.
+	Device DeviceInfo `json:"-"`
 }
 
 // Email es un correo listo para salir.

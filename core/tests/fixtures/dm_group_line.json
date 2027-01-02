@@ -1,0 +1,22 @@
+{
+  "id": "s1",
+  "conversationId": "g1",
+  "authorUserId": "u2",
+  "authorName": "Luis Mora",
+  "body": "",
+  "createdAt": "2026-09-30T00:00:00Z",
+  "updatedAt": "2026-09-30T00:00:00Z",
+  "kind": "system",
+  "event": {
+    "action": "renamed",
+    "people": [
+      {
+        "id": "u1",
+        "name": "Ana Pérez"
+      }
+    ],
+    "name": "Mudanza",
+    "previousName": "Plan"
+  },
+  "reactions": []
+}

@@ -67,7 +67,7 @@ BODIES = {
 }
 
 DECISIONS = [
-    {"id": "dec2", "title": "Payments go through one provider", "body": "Two providers doubled the support work.", "tag": "payments", "authorName": "Ana Ruiz", "decidedAt": "2026-12-10T15:00:00Z", "origin": "task", "originTaskId": "t12", "originTitle": "Ship the sign-in screen", "supersedesId": "dec1", "links": []},
+    {"id": "dec2", "title": "Payments go through one provider", "body": "Two providers doubled the support work.", "tag": "payments", "authorName": "Ana Ruiz", "decidedAt": "2026-12-10T15:00:00Z", "origin": "task", "originTaskId": "00000000-0000-4000-8000-000000000012", "originTitle": "Ship the sign-in screen", "supersedesId": "dec1", "links": []},
     {"id": "dec1", "title": "Offer two payment providers", "body": "So that one outage does not stop sales.", "authorName": "Bob Lane", "decidedAt": "2026-10-02T15:00:00Z", "origin": "message", "originTitle": "product", "via": "mcp", "supersededById": "dec2", "links": []},
 ]
 
@@ -153,8 +153,39 @@ def put(handler, path, body, mode):
     return True
 
 
+def said(seq, name, **more):
+    return {"id": f"m{seq}", "seq": seq, "kind": "message", "author": {"name": name, "external": False}, "createdAt": WHEN, **more}
+
+
+POINTS = [
+    {"id": "1", "kind": "aprobar", "text": "We ship on Friday", "status": "open", "pending": True, "consensus": {"state": "disagreement", "votes": [{"name": "Pat", "verdict": "approve"}, {"name": "Bob Lane", "verdict": "reject"}]}, "messages": [said(1, "Pat", verdict="approve", body="Friday works, but **not** before noon.", author={"name": "Pat", "external": True}, attachments=[{"fileName": "stalls.png", "contentType": "image/png", "bytes": 4096}]), said(2, "Bob Lane", verdict="reject", author={"name": "Bob Lane", "external": True, "viaAgent": True})]},
+    {"id": "2", "kind": "dato", "text": "How many stalls are booked?", "status": "applied", "appliedSha": "a1b2c3d", "consensus": {"state": "none"}, "messages": [{"id": "m3", "seq": 3, "kind": "status", "status": "applied", "author": {"name": "Ana Ruiz"}, "createdAt": WHEN}]},
+]
+GENERAL = []
+
+
+def patch(handler, path, body):
+    """Marks a point of `p1`."""
+    point = next((p for p in POINTS if path == f"/api/v1/docs/space/s1/pages/p1/points/{p['id']}"), None)
+    if not point:
+        return False
+    # The app sends the fields it does not set as null; the server answers them as empty text.
+    point["status"] = body.get("status") or point["status"]
+    point["pending"] = False
+    point["appliedSha"], point["statusNote"] = body.get("sha") or "", body.get("note") or ""
+    handler.ok(point)
+    return True
+
+
 def post(handler, path, body):
-    """Creates a page of `s1`."""
+    """Creates a page of `s1`, or a reply under `p1`."""
+    base = "/api/v1/docs/space/s1/pages/p1/points/"
+    if path.startswith(base) and path.endswith("/messages"):
+        key = path.removeprefix(base).removesuffix("/messages")
+        message = said(10 + len(GENERAL) + sum(len(p["messages"]) for p in POINTS), "Ana Ruiz", body=body.get("body", ""))
+        next((p["messages"] for p in POINTS if p["id"] == key), GENERAL).append(message)
+        handler.ok(message)
+        return True
     if path != "/api/v1/docs/space/s1/pages":
         return False
     page_id = f"p{len(PAGES) + 1}"
@@ -166,6 +197,15 @@ def post(handler, path, body):
 
 def get(handler, path, query, mode):
     """Answers a GET under `/api/v1/docs/`; `False` if it is not one of these."""
+    if path == "/api/v1/doc-point-messages/m1/attachments/0":
+        data = png()
+        handler.send_response(200)
+        handler.send_header("Content-Type", "image/png")
+        handler.send_header("Content-Length", str(len(data)))
+        handler.end_headers()
+        handler.wfile.write(data)
+        handler.say(200)
+        return True
     if not path.startswith("/api/v1/docs/"):
         return False
     parts = path.removeprefix("/api/v1/docs/").strip("/").split("/")
@@ -181,6 +221,10 @@ def get(handler, path, query, mode):
         handler.say(200)
     elif len(parts) == 2:
         handler.ok({"doc": None, "tabs": [], "decisions": []} if mode == "empty" else document(parts[1]))
+    elif parts[2:] == ["pages", "p1", "points"]:
+        handler.ok({"points": POINTS, "general": GENERAL, "cursor": 9})
+    elif len(parts) == 5 and parts[4] == "points":
+        handler.ok({"points": [], "general": [], "cursor": 0})
     elif parts[2:] == ["pages"]:
         handler.ok(PAGES if parts[1] == "s1" and mode != "empty" else [])
     elif len(parts) == 4 and parts[2] == "pages" and page(parts[3]):

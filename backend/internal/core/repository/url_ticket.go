@@ -53,7 +53,7 @@ func SignURLTicket(c *domain.ClaimsJWT, scope string, now time.Time) (string, ti
 	exp := now.Add(URLTicketTTL)
 	claims := urlTicketClaims{
 		ClaimsJWT: domain.ClaimsJWT{
-			UserID: c.UserID, Username: c.Username, Superadmin: c.Superadmin, Orgs: c.Orgs, Web: c.Web,
+			UserID: c.UserID, Username: c.Username, Superadmin: c.Superadmin, Orgs: c.Orgs, Web: c.Web, SessionID: c.SessionID,
 			RegisteredClaims: jwt.RegisteredClaims{
 				ExpiresAt: jwt.NewNumericDate(exp), IssuedAt: jwt.NewNumericDate(now), Subject: c.UserID,
 			},

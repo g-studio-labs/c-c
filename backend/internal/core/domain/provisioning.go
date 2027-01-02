@@ -56,8 +56,12 @@ type ProvisioningRun struct {
 	// app | cli: desde la pestaña Provisioning, o desde una terminal con
 	// `cac provision` y un token personal. Las dos aplican en la máquina de
 	// quien lo lanza, con su 1Password; esto sólo dice por dónde entró.
-	Source      string         `gorm:"type:varchar(10);default:'app'" json:"source"`
-	TemplateSeq int            `json:"templateSeq,omitempty"`
+	Source      string `gorm:"type:varchar(10);default:'app'" json:"source"`
+	TemplateSeq int    `json:"templateSeq,omitempty"`
+	// The package the run says it executed; empty = a local folder.
+	PackageID   string         `gorm:"type:varchar(36);not null;default:''" json:"packageId,omitempty"`
+	PackageSeq  int            `gorm:"not null;default:0" json:"packageSeq,omitempty"`
+	PackageHash string         `gorm:"type:varchar(64);not null;default:''" json:"packageHash,omitempty"`
 	Applied     *AppliedConfig `gorm:"type:jsonb;serializer:json" json:"applied,omitempty"`
 	// La petición cuya autorización gastó esta ejecución (ver
 	// ProvisioningRequest). Vacío = la lanzó una persona desde la app, que es
@@ -94,6 +98,9 @@ type StartProvisioningRequest struct {
 	// La petición autorizada con la que se corre. Obligatoria con un token:
 	// un agente no aplica nada sin el protocolo.
 	RequestID string `json:"requestId" validate:"max=36"`
+	// Hash of the package being executed; required when the config of
+	// `configSeq` points to one.
+	PackageHash string `json:"packageHash" validate:"max=64"`
 }
 
 // FinishProvisioningRequest la cierra con el resultado.

@@ -21,9 +21,13 @@ func InitAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub) {
 func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Time) {
 	repo := repository.NewAuthRepository(db)
 	svc := service.NewAuthService(repo).WithHub(hub)
-	desktop := service.NewDesktopSignInService(repository.NewDesktopSignInRepository(db), svc,
-		repository.GetEnv("PUBLIC_WEB_URL", "https://cac.guz-studio.dev")).WithClock(now)
-	h, d := handler.NewAuthHandlers(svc, desktop)
+	publicURL := repository.GetEnv("PUBLIC_WEB_URL", "https://cac.guz-studio.dev")
+	desktop := service.NewDesktopSignInService(repository.NewDesktopSignInRepository(db), svc, publicURL).WithClock(now)
+	passkeys, err := service.NewPasskeyService(repository.NewPasskeyRepository(db), svc, desktop, publicURL)
+	if err != nil {
+		panic("PUBLIC_WEB_URL cannot hold passkeys: " + err.Error())
+	}
+	h, d, p := handler.NewAuthHandlers(svc, desktop, passkeys.WithClock(now))
 
 	// Personal access tokens (read-only programmatic access, e.g. the MCP server).
 	tokenSvc := service.NewTokenService(repository.NewTokenRepository(db), repo)
@@ -32,7 +36,8 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 	// Who is around, for the members table. Throttled inside the repository, so
 	// this is one conditional UPDATE every few minutes per person and not one
 	// per request.
-	middleware.UseSeenRecorder(repo.TouchLastSeen)
+	middleware.UseSeenRecorder(service.NewPresenceRecorder(repo, hub))
+	handler.UseSessionCheck(svc.SessionClosed)
 
 	r.Route("/api/v1/auth", func(r chi.Router) {
 		r.Post("/login", h.Login)
@@ -41,11 +46,16 @@ func initAuthRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, now func() time.Ti
 		// valga: salir con uno caducado tiene que funcionar igual.
 		r.Post("/logout", h.Logout)
 		mountDesktopSignIn(r, d)
+		mountPasskeys(r, p)
 		r.With(middleware.AuthMiddleware).Get("/me", h.Me)
 		r.With(middleware.AuthMiddleware).Post("/url-ticket", h.URLTicket)
 		r.With(middleware.AuthMiddleware).Post("/change-password", h.ChangePassword)
 		r.With(middleware.AuthMiddleware).Patch("/locale", h.SetLocale)
 		r.With(middleware.AuthMiddleware).Patch("/me", h.UpdateMe)
+		// Signed-in devices. The handlers refuse personal tokens.
+		r.With(middleware.AuthMiddleware).Get("/sessions", h.ListSessions)
+		r.With(middleware.AuthMiddleware).Delete("/sessions", h.CloseOtherSessions)
+		r.With(middleware.AuthMiddleware).Delete("/sessions/{sessionId}", h.CloseSession)
 		// Token management is JWT-only in practice: minting/revoking are non-GET,
 		// which the middleware refuses for PATs.
 		r.With(middleware.AuthMiddleware).Get("/tokens", tokens.List)
@@ -64,4 +74,20 @@ func mountDesktopSignIn(r chi.Router, d *handler.DesktopSignInHandler) {
 	r.Post("/desktop/inspect", d.Inspect)
 	r.Post("/desktop/approve", d.Approve)
 	r.Post("/desktop/token", d.Exchange)
+}
+
+// mountPasskeys: signing in with a passkey is public, like the password; the
+// challenge and the answer travel in the body. Managing them asks for the
+// person's own session (the handlers refuse personal tokens).
+func mountPasskeys(r chi.Router, p *handler.PasskeyHandler) {
+	r.Post("/passkey/options", p.SignInOptions)
+	r.Post("/passkey/login", p.SignIn)
+	r.Post("/desktop/passkey/options", p.DesktopOptions)
+	r.Post("/desktop/passkey/approve", p.ApproveDesktop)
+	r.With(middleware.AuthMiddleware).Get("/passkeys", p.List)
+	r.With(middleware.AuthMiddleware).Post("/passkeys", p.Add)
+	r.With(middleware.AuthMiddleware).Post("/passkeys/options", p.AddOptions)
+	r.With(middleware.AuthMiddleware).Post("/passkeys/proof-options", p.ProofOptions)
+	r.With(middleware.AuthMiddleware).Patch("/passkeys/{passkeyId}", p.Rename)
+	r.With(middleware.AuthMiddleware).Post("/passkeys/{passkeyId}/remove", p.Remove)
 }

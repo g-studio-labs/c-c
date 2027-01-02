@@ -12,4 +12,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { CacApp(repository) }
     }
+
+    /** Another app in front or a locked phone: nobody is looking at what the camera shows. A rotation is not that. */
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) repository.coreNow?.pauseCallCamera()
+    }
 }

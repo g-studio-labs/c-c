@@ -16,6 +16,11 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 /// A uuid, like the real ones: the app takes anything else for a ref and asks `tasks/by-ref/…`.
 const TASK_ID: &str = "7b1f3c2e-5a4d-4e8b-9c6a-1d2e3f4a5b6c";
 
+/// The three tasks of the «task-links» screens (command-and-control-766).
+const LINKED_ID: &str = "11111111-2222-4333-8444-555555555555";
+const SUBTASK_ID: &str = "22222222-3333-4444-8555-666666666666";
+const MISSING_ID: &str = "33333333-4444-4555-8666-777777777777";
+
 /// The goal «goals» opens (and the task's chip names), also a uuid like the real ones.
 const GOAL_ID: &str = "3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35";
 
@@ -44,6 +49,38 @@ fn request(code: &str, kind: &str, class: Option<u8>, to: (&str, &str), mine: bo
     item
 }
 
+/// An internal task with its typed links, and the pages it only mentions.
+fn linked_task(base: &Value, id: &str, title: &str, parent: &str, links: Value, pages: Value) -> Value {
+    let mut detail = base.clone();
+    detail["task"]["id"] = json!(id);
+    detail["task"]["title"] = json!(title);
+    detail["task"]["projectId"] = json!("");
+    detail["task"]["visibility"] = json!("internal");
+    detail["task"]["parentId"] = json!(parent);
+    detail["task"]["goalId"] = Value::Null;
+    detail["task"]["description"] = json!("Count the overtime of each shift.");
+    detail["parent"] = Value::Null;
+    detail["links"] = links;
+    detail["pages"] = pages;
+    detail["outboundMessages"] = json!([]);
+    detail
+}
+
+#[allow(clippy::too_many_arguments)]
+fn link(id: &str, rel: &str, section: Option<&str>, title: &str, heading: Option<&str>, edit: impl FnOnce(&mut Value)) -> Value {
+    let mut link = json!({
+        "id": id, "rel": rel, "pageId": "pg1", "ownerKind": "space", "ownerId": "a", "title": title, "path": "Product",
+        "url": "/tasks?doc=space:a&page=pg1", "linkedHash": "1", "linkedAt": "2026-11-14T20:00:00Z",
+        "changed": false, "removed": false, "inherited": false,
+    });
+    if let Some(section) = section {
+        link["sectionId"] = json!(section);
+        link["heading"] = json!(heading);
+    }
+    edit(&mut link);
+    link
+}
+
 fn goal(id: &str, reference: &str, title: &str, owner: (&str, &str), status: &str, progress: Value) -> Value {
     json!({
         "id": id, "orgId": "o1", "spaceId": "a", "ref": reference, "seq": 1, "title": title,
@@ -62,6 +99,48 @@ fn piece(id: &str, title: &str, edit: impl FnOnce(&mut Value)) -> Value {
     });
     edit(&mut piece);
     piece
+}
+
+fn directs() -> Value {
+    let group = |id: &str, name: &str, members: u32, unread: u32, at: &str, author: &str, body: &str| {
+        json!({ "conversationId": id, "orgId": "o1", "userId": "", "username": "", "kind": "group", "name": name, "memberCount": members, "unread": unread,
+            "lastMessageAt": at, "lastAuthorId": "u2", "lastAuthorName": author, "lastBody": body })
+    };
+    json!([
+        group("g1", "Launch crew", 3, 2, "2026-12-14T15:05:00Z", "Luis Mora", "I'll bring the checklist"),
+        { "conversationId": "c1", "orgId": "o1", "userId": "u3", "username": "bea", "name": "Bea Soto", "unread": 0, "lastMessageAt": "2026-12-14T12:00:00Z",
+          "lastBody": "see you then", "lastAuthorId": "u1", "lastSeenAt": "2026-12-14T11:00:00Z" },
+        group("g9", "Old offsite", 4, 0, "2026-12-10T12:00:00Z", "Darío Núñez", "done"),
+    ])
+}
+
+fn group_line(id: &str, author: (&str, &str), minute: u32, body: &str, event: Option<Value>) -> Value {
+    let at = format!("2026-12-14T15:{minute:02}:00Z");
+    let mut line = json!({ "id": id, "conversationId": "g1", "authorUserId": author.0, "authorName": author.1, "body": body, "createdAt": at, "updatedAt": at, "reactions": [] });
+    if let Some(event) = event {
+        line["kind"] = json!("system");
+        line["event"] = event;
+    }
+    line
+}
+
+fn group_messages() -> Value {
+    let (ana, luis) = (("u1", "Ana Ruiz"), ("u2", "Luis Mora"));
+    json!([
+        group_line("s0", ana, 0, "", Some(json!({ "action": "created", "people": [{ "id": "u2", "name": "Luis Mora" }], "name": "Launch" }))),
+        group_line("m1", ana, 1, "Can we meet before the release?", None),
+        group_line("s1", ana, 2, "", Some(json!({ "action": "renamed", "name": "Launch crew", "previousName": "Launch" }))),
+        group_line("s2", luis, 3, "", Some(json!({ "action": "added", "people": [{ "id": "u4", "name": "Carolina Paz" }] }))),
+        group_line("m2", luis, 4, "![plan](/api/v1/dm/g1/attachments/a1/raw)", None),
+        group_line("m3", luis, 5, "I'll bring the checklist", None),
+    ])
+}
+
+fn group_info() -> Value {
+    let members = [("u1", "ana", "Ana Ruiz"), ("u2", "luis", "Luis Mora"), ("u4", "caro", "Carolina Paz")].map(|(id, username, name)| {
+        json!({ "userId": id, "username": username, "name": name, "addedById": "u1", "joinedAt": "2026-12-14T15:00:00Z", "owner": id == "u1" })
+    });
+    json!({ "conversationId": "g1", "orgId": "o1", "kind": "group", "name": "Launch crew", "createdAt": "2026-12-14T15:00:00Z", "members": members })
 }
 
 fn main() {
@@ -87,6 +166,65 @@ async fn run() {
     let mut detail: Value = serde_json::from_str(include_str!("../../core/tests/fixtures/task_detail.json")).unwrap();
     detail["task"]["id"] = json!(TASK_ID);
     detail["task"]["goalId"] = json!(GOAL_ID);
+    let linked = linked_task(
+        &detail,
+        LINKED_ID,
+        "Overtime is counted",
+        "",
+        json!([
+            link("l1", "satisfies", Some("s1"), "Time clock requirements", Some("Overtime"), |l| l["changed"] = json!(true)),
+            link("l2", "satisfies", Some("s2"), "Time clock requirements", Some("Holidays"), |l| {
+                l["reviewedAt"] = json!("2026-11-20T18:00:00Z");
+                l["reviewedBy"] = json!("Luis");
+            }),
+            link("l3", "planned_in", None, "Rollout plan", None, |l| l["pageId"] = json!("pg2")),
+            link("l4", "documents", Some("s9"), "How shifts close", Some("Night shift"), |l| {
+                l["pageId"] = json!("pg3");
+                l["removed"] = json!(true);
+            }),
+            link("l6", "documents", None, "Old shift notes", None, |l| {
+                l["pageId"] = json!("pg5");
+                l["removed"] = json!(true);
+            }),
+        ]),
+        json!([{ "pageId": "pg4", "title": "Meeting notes", "ownerKind": "space", "ownerId": "a", "path": "Product", "url": "/tasks?doc=space:a&page=pg4" }]),
+    );
+    let subtask = linked_task(
+        &detail,
+        SUBTASK_ID,
+        "Round the minutes",
+        LINKED_ID,
+        json!([link("l5", "satisfies", Some("s1"), "Time clock requirements", Some("Overtime"), |l| {
+            l["inherited"] = json!(true);
+            l["changed"] = json!(true);
+            l["fromTaskRef"] = json!("demo-1");
+        })]),
+        json!([]),
+    );
+    let missing = linked_task(&detail, MISSING_ID, "Export the week", "", json!([]), json!([]));
+    let sections = json!([
+        { "id": "s1", "heading": "Overtime", "level": 2, "index": 0 },
+        { "id": "s2", "heading": "Holidays", "level": 2, "index": 1 },
+        { "id": "s3", "heading": "Night shift", "level": 3, "index": 2 },
+    ]);
+    let covering = |link: &str, task: &str, reference: &str, title: &str, status: &str, changed: bool| {
+        json!({ "linkId": link, "rel": "satisfies", "taskId": task, "ref": reference, "title": title, "status": status, "changed": changed })
+    };
+    let one = covering("l1", LINKED_ID, "demo-1", "Overtime is counted", "in_progress", true);
+    let two = covering("l2", MISSING_ID, "demo-3", "Holidays are paid double", "resolved", false);
+    let coverage = json!({
+        "pageId": "pg1", "title": "Time clock requirements", "tasks": [],
+        "sections": [
+            { "sectionId": "s1", "heading": "Overtime", "level": 2, "tasks": [one] },
+            { "sectionId": "s2", "heading": "Holidays", "level": 2, "tasks": [two] },
+            { "sectionId": "s3", "heading": "Night shift", "level": 3, "tasks": [] },
+        ],
+    });
+    // A viewer sees the same pages without a single control.
+    let mut org = org.clone();
+    if let Ok(role) = std::env::var("CAC_VISUAL_ROLE") {
+        org["role"] = json!(role);
+    }
     let mut column = detail["status"].clone();
     column["listId"] = detail["task"]["listId"].clone();
 
@@ -150,7 +288,19 @@ async fn run() {
                 { "key": "runbook", "body": "## Deploy\n\nBackend first, then the app." },
             ],
         }))),
-        get("/api/v1/docs/space/a/pages").respond_with(ok(json!([]))),
+        get("/api/v1/docs/space/a/pages").respond_with(ok(json!([{ "id": "pg1", "title": "Time clock requirements", "hasBody": true }]))),
+        get("/api/v1/docs/space/a/pages/pg1").respond_with(ok(json!({
+            "page": { "id": "pg1", "title": "Time clock requirements", "sections": sections,
+                "body": "## Overtime\n\nAfter eight hours.\n\n## Holidays\n\nPaid double.\n\n### Night shift\n\nFrom ten to six." },
+            "breadcrumb": [], "children": [], "referencedFrom": [],
+        }))),
+        get("/api/v1/docs/space/a/pages/pg1/coverage").respond_with(ok(coverage)),
+        get("/api/v1/docs/pages").respond_with(ok(json!([
+            { "id": "pg1", "title": "Time clock requirements", "ownerKind": "space", "ownerId": "a", "ownerName": "Product", "path": "Product", "url": "/tasks?doc=space:a&page=pg1" },
+        ]))),
+        get(&format!("/api/v1/tasks/{LINKED_ID}")).respond_with(ok(linked)),
+        get(&format!("/api/v1/tasks/{SUBTASK_ID}")).respond_with(ok(subtask)),
+        get(&format!("/api/v1/tasks/{MISSING_ID}")).respond_with(ok(missing)),
         get("/api/v1/goals").and(query_param("space", "a")).respond_with(ok(json!([ana_goal, other_goal]))),
         get(&format!("/api/v1/goals/{GOAL_ID}")).respond_with(ok(goal_detail)),
         // «Hoy» on top of «Mi trabajo» (command-and-control-601).
@@ -176,7 +326,24 @@ async fn run() {
         get("/api/v1/chat/following").respond_with(ok(json!([]))),
         get("/api/v1/chat/latest").respond_with(ok(json!([]))),
         get("/api/v1/chat/unread").respond_with(ok(json!([]))),
-        get("/api/v1/dm/").respond_with(ok(json!([]))),
+        // Private groups (command-and-control-798): mixed with the pairs, one
+        // of them taken away as soon as it is opened.
+        get("/api/v1/dm/").respond_with(ok(directs())),
+        get("/api/v1/dm/g1/messages").respond_with(ok(group_messages())),
+        get("/api/v1/dm/c1/messages").respond_with(ok(json!([]))),
+        get("/api/v1/dm/g1/members").respond_with(ok(group_info())),
+        Mock::given(method("GET")).and(path_regex("^/api/v1/dm/(g9|g1/attachments|00000000-0000-0000-0000-000000000000)/")).respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({ "success": false, "message": "not found", "error": "not-found" })),
+        ),
+        // Late enough for the sheet that asked to be closed.
+        Mock::given(method("PATCH")).and(path("/api/v1/dm/g1")).respond_with(
+            ResponseTemplate::new(500).set_body_json(json!({ "success": false, "message": "boom", "error": "internal" })).set_delay(Duration::from_secs(8)),
+        ),
+        Mock::given(method("POST")).and(path_regex("^/api/v1/dm/[^/]+/read$")).respond_with(ok(json!({}))),
+        get("/api/v1/users/search").respond_with(ok(json!(
+            [("u1", "ana", "Ana Ruiz"), ("u2", "luis", "Luis Mora"), ("u3", "bea", "Bea Soto"), ("u4", "caro", "Carolina Paz"), ("u5", "dario", "Darío Núñez")]
+                .map(|(id, username, name)| json!({ "id": id, "username": username, "name": name }))
+        ))),
         get("/api/v1/invitations/").respond_with(ok(json!([]))),
         get("/api/v1/notifications/").respond_with(ok(json!([]))),
         get("/api/v1/servers/").respond_with(ok(json!([]))),

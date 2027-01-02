@@ -23,12 +23,26 @@ def tree():
     ]
 
 
+TRASH = {}
+
+
 def handle(handler, method, path, query, body, mode):
     """Answers `/api/v1/notes/…`; `False` if it is not one of these."""
     if not path.startswith("/api/v1/notes/"):
         return False
     key = path.removeprefix("/api/v1/notes/").strip("/")
-    if method == "GET" and not key:
+    if key == "trash" and method == "GET":
+        handler.ok([{"id": i, "title": n["title"], "deletedAt": WHEN, "subpages": 0} for i, n in TRASH.items()])
+    elif key == "trash" and method == "DELETE":
+        TRASH.clear()
+        handler.ok({})
+    elif key.startswith("trash/"):
+        one = key.removeprefix("trash/").removesuffix("/restore")
+        gone = TRASH.pop(one, None)
+        if gone and method == "POST":
+            NOTES[one] = gone
+        handler.ok({})
+    elif method == "GET" and not key:
         handler.ok([] if mode == "empty" else tree())
     elif method == "GET" and key == "search":
         wanted = query.get("q", [""])[0].lower()
@@ -51,7 +65,9 @@ def handle(handler, method, path, query, body, mode):
         handler.ok({"note": note(key)})
     elif method == "DELETE":
         for gone in [key] + [i for i, n in NOTES.items() if n.get("parentId") == key]:
-            NOTES.pop(gone, None)
+            one = NOTES.pop(gone, None)
+            if one:
+                TRASH[gone] = one
         handler.ok({})
     else:
         return False

@@ -1,0 +1,43 @@
+{
+  "links": [
+    {"folder": "/home/ana/work", "spaceId": "outer"},
+    {"folder": "/home/ana/work/shop", "spaceId": "checkout"},
+    {"folder": "/home/ana/work/shop/web", "spaceId": "sub"},
+    {"repo": "acme/shop", "spaceId": "by-repo"},
+    {"folder": "/home/ana/elsewhere/wt-linked/", "spaceId": "worktree"},
+    {"folder": "/home/ana/work/globex", "spaceId": "other-org"}
+  ],
+  "cases": [
+    {"name": "a plain folder takes the link above it", "dir": "/home/ana/work/notes", "root": "", "main": "", "repo": "", "want": "outer", "remote": false},
+    {"name": "a sibling that only shares a prefix is not inside", "dir": "/home/ana/workshop", "root": "", "main": "", "repo": "", "want": "", "remote": false},
+    {"name": "the deepest folder wins", "dir": "/home/ana/work/shop/web/src", "root": "", "main": "", "repo": "", "want": "sub", "remote": false},
+    {"name": "a folder inside the repo beats the repo link", "dir": "/home/ana/work/shop/web", "root": "/home/ana/work/shop", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "sub", "remote": true},
+    {"name": "the repo link beats a folder above the checkout", "dir": "/home/ana/work/other", "root": "/home/ana/work/other", "main": "/home/ana/work/other", "repo": "Acme/Shop", "want": "by-repo", "remote": true},
+    {"name": "a worktree outside takes the link of its main checkout", "dir": "/tmp/wt/api", "root": "/tmp/wt", "main": "/home/ana/work/shop", "repo": "", "want": "checkout", "remote": false},
+    {"name": "a worktree takes the subfolder link of its main checkout", "dir": "/tmp/wt/web", "root": "/tmp/wt", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "sub", "remote": true},
+    {"name": "a link on the worktree itself wins over the main checkout", "dir": "/home/ana/elsewhere/wt-linked", "root": "/home/ana/elsewhere/wt-linked", "main": "/home/ana/work/shop", "repo": "acme/shop", "want": "worktree", "remote": true},
+    {"name": "a repo with its own remote does not take the folder above its main checkout", "dir": "/tmp/wt", "root": "/tmp/wt", "main": "/home/ana/work/tool", "repo": "acme/tool", "want": "", "remote": true, "above": "outer"},
+    {"name": "a repo named without a checkout takes its link", "dir": "", "root": "", "main": "", "repo": "acme/shop", "want": "by-repo", "remote": false},
+    {"name": "a checkout with no remote inherits the folder above", "dir": "/home/ana/work/draft", "root": "/home/ana/work/draft", "main": "/home/ana/work/draft", "repo": "", "remote": false, "want": "outer"},
+    {"name": "a repo of another organization under a linked folder takes nothing", "dir": "/home/ana/work/initech", "root": "/home/ana/work/initech", "main": "/home/ana/work/initech", "repo": "initech/app", "remote": true, "want": "", "above": "outer"},
+    {"name": "a remote that is not GitHub is a remote too", "dir": "/home/ana/work/lab/src", "root": "/home/ana/work/lab", "main": "/home/ana/work/lab", "repo": "", "remote": true, "want": "", "above": "outer"},
+    {"name": "the nearest folder above is the one to confirm", "dir": "/home/ana/work/globex/site", "root": "/home/ana/work/globex/site", "main": "/home/ana/work/globex/site", "repo": "globex/site", "remote": true, "want": "", "above": "other-org"},
+    {"name": "nothing linked", "dir": "/srv/x", "root": "/srv/x", "main": "/srv/x", "repo": "acme/none", "want": "", "remote": true}
+  ],
+  "places": [
+    {"name": "a folder with no sign of a repository inherits, git or no git", "make": ["notes/"], "dir": "notes", "git": null, "link": "", "want": "inherit"},
+    {"name": "a checkout git says has no remote inherits", "make": ["beta/.git/"], "dir": "beta", "git": {"toplevel": "beta", "remotes": ""}, "link": "", "want": "inherit"},
+    {"name": "a checkout with a remote is confirmed first", "make": ["beta/.git/"], "dir": "beta", "git": {"toplevel": "beta", "remotes": "origin"}, "link": "", "want": "confirm"},
+    {"name": "git does not answer for a checkout", "make": ["beta/.git/"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
+    {"name": "git does not answer from a subfolder of a checkout", "make": ["beta/.git/", "beta/src/"], "dir": "beta/src", "git": null, "link": "", "want": "confirm"},
+    {"name": "git does not answer and .git is a file", "make": ["beta/.git"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
+    {"name": "a folder of worktrees over .bare", "make": ["beta/.bare/", "beta/.git"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
+    {"name": "a .bare with no .git file", "make": ["beta/.bare/"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
+    {"name": "inside .git", "make": ["beta/.git/refs/"], "dir": "beta/.git/refs", "git": null, "link": "", "want": "confirm"},
+    {"name": "a bare repository", "make": ["beta/HEAD", "beta/objects/", "beta/refs/"], "dir": "beta", "git": null, "link": "", "want": "confirm"},
+    {"name": "git names the checkout but not its remotes", "make": ["beta/.git/"], "dir": "beta", "git": {"toplevel": "beta", "remotes": null}, "link": "", "want": "confirm"},
+    {"name": "git answers for another checkout than the one seen", "make": ["beta/.git/", "beta/lib/.git/"], "dir": "beta/lib", "git": {"toplevel": "beta", "remotes": ""}, "link": "", "want": "confirm"},
+    {"name": "a link on the checkout itself holds even when git does not answer", "make": ["beta/.git/"], "dir": "beta", "git": null, "link": "beta", "want": "own"},
+    {"name": "a confirmed checkout also holds from inside its .git", "make": ["beta/.git/HEAD", "beta/.git/objects/", "beta/.git/refs/"], "dir": "beta/.git/refs", "git": null, "link": "beta", "want": "own"}
+  ]
+}

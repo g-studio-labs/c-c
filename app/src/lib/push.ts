@@ -10,6 +10,7 @@ import type { APIResponse } from "@/types/auth";
  */
 
 const PUSH_ACTIVE_KEY = "cac-push-active";
+const PUSH_OWNER_KEY = "cac-push-owner";
 
 /** Si este navegador sabe recibir avisos con la app cerrada. */
 export function pushSupported(): boolean {
@@ -48,6 +49,7 @@ export function pushActiveHere(): boolean {
 
 function recordar(activo: boolean) {
   try {
+    localStorage.removeItem(PUSH_OWNER_KEY);
     if (activo) localStorage.setItem(PUSH_ACTIVE_KEY, "1");
     else localStorage.removeItem(PUSH_ACTIVE_KEY);
   } catch {
@@ -128,4 +130,29 @@ export async function disablePush(): Promise<PushState> {
     await sub.unsubscribe();
   }
   return "off";
+}
+
+/**
+ * Sends the existing subscription again, so the server ties it to the session
+ * signed in now: closing a device is what stops its pushes. It never subscribes
+ * anything new, nor gives one person's subscription to another.
+ */
+export async function renewPush(userId: string): Promise<void> {
+  try {
+    if (!pushSupported() || !pushActiveHere()) return;
+    const owner = localStorage.getItem(PUSH_OWNER_KEY);
+    if (owner && owner !== userId) return;
+    const reg = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL);
+    const sub = await reg?.pushManager.getSubscription();
+    if (!sub) return;
+    const res = await api.post<APIResponse<unknown> | undefined>(
+      "/api/v1/notifications/push/subscriptions",
+      sub.toJSON(),
+      true,
+    );
+    if (res?.success === false) return;
+    localStorage.setItem(PUSH_OWNER_KEY, userId);
+  } catch {
+    // The next start tries again.
+  }
 }

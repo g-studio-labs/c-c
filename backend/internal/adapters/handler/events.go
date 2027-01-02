@@ -42,10 +42,10 @@ type eventsHandler struct {
 	// abierta, que es lo que un punto verde debe significar. No cuesta más
 	// escrituras — `TouchLastSeen` ya se limita a una cada cinco minutos por
 	// persona, y lo hace en el propio WHERE.
-	seen func(userID string)
+	seen func(userID string, orgIDs []string)
 }
 
-func NewEventsHandler(hub *events.Hub, seen func(userID string), journal EventJournal) EventsHandler {
+func NewEventsHandler(hub *events.Hub, seen func(userID string, orgIDs []string), journal EventJournal) EventsHandler {
 	return &eventsHandler{hub: hub, seen: seen, journal: journal}
 }
 
@@ -137,7 +137,12 @@ func (h *eventsHandler) Stream(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-heartbeat.C:
 			if h.seen != nil {
-				h.seen(claims.UserID)
+				h.seen(claims.UserID, claims.OrgIDs())
+			}
+			// The notice that sessions closed can be dropped by a full buffer
+			// or a bus hiccup; the heartbeat looks for itself.
+			if errors.Is(SessionAlive(claims), ErrSessionClosed) {
+				return
 			}
 			// A real named event, not an SSE comment: comment lines (": ping")
 			// keep the socket warm but fire NOTHING in the browser, so a client

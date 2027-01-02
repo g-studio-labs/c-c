@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
@@ -51,7 +52,11 @@ fun CallBar(repository: CoreRepository, onOpen: () -> Unit) {
         Column(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 6.dp)) {
             Text(call.roomName, style = MaterialTheme.typography.titleSmall, color = success, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // A phone call takes the audio: said here too, since the call screen may not be open.
-            val line = if (audio.interrupted) texts.resource(R.string.call_interrupted) else call.status
+            val line = when {
+                audio.interrupted -> texts.resource(R.string.call_interrupted)
+                call.state.cameraPaused -> texts["common:voice.cameraPaused"]
+                else -> call.status
+            }
             val colour = if (audio.interrupted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
             Text(if (call.state.recording != null) "REC · $line" else line, style = MaterialTheme.typography.bodySmall, color = colour, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -79,18 +84,21 @@ fun IncomingCall(repository: CoreRepository) {
         onDispose { tone?.stop() }
     }
     fun decline() {
-        scope.launch { repository.core().declineCallRing() }
+        scope.launch { repository.core().declineCallRing(ring) }
     }
-    AlertDialog(
-        onDismissRequest = ::decline,
-        title = { Text(ring.from.name) },
-        text = {
-            Text(
-                if (ring.inviteId != null) texts["calls:callingYouTo"].replace("{{title}}", ring.title)
-                else texts["calls:callingYouToChannel"].replace("{{channel}}", ring.spaceName),
-            )
-        },
-        confirmButton = { Button({ join { acceptCallRing() } }, Modifier.heightIn(min = 48.dp), shape = ControlShape) { Text(texts["calls:join"]) } },
-        dismissButton = { TextButton(::decline, Modifier.heightIn(min = 48.dp)) { Text(texts["calls:declineCall"]) } },
-    )
+    // One card per ring: a tap that started on one does not end on the next.
+    key(ring.ringId) {
+        AlertDialog(
+            onDismissRequest = ::decline,
+            title = { Text(ring.from.name) },
+            text = {
+                Text(
+                    if (ring.inviteId != null) texts["calls:callingYouTo"].replace("{{title}}", ring.title)
+                    else texts["calls:callingYouToChannel"].replace("{{channel}}", ring.spaceName),
+                )
+            },
+            confirmButton = { Button({ join { acceptCallRing(ring) } }, Modifier.heightIn(min = 48.dp), shape = ControlShape) { Text(texts["calls:join"]) } },
+            dismissButton = { TextButton(::decline, Modifier.heightIn(min = 48.dp)) { Text(texts["calls:declineCall"]) } },
+        )
+    }
 }

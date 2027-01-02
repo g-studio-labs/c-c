@@ -1,0 +1,22 @@
+#!/bin/sh
+# Stands in for 1Password's `op` in the desktop tests (src/onepassword.rs).
+# Each test links it into a folder of its own and leaves the answers there.
+dir=$(dirname "$0")
+echo "$*" >>"$dir/calls"
+case "$1 $2" in
+  "account list") answer=accounts ;;
+  "item list") answer=list ;;
+  "item get") answer="get-$3" ;;
+  *) exit 2 ;;
+esac
+if [ -f "$dir/$answer.sleep" ]; then
+  # `exec` keeps this process id: the tests watch it die.
+  echo $$ >"$dir/pid.new" && mv "$dir/pid.new" "$dir/pid"
+  exec sleep "$(cat "$dir/$answer.sleep")"
+fi
+if [ -f "$dir/$answer.err" ]; then
+  cat "$dir/$answer.err" >&2
+  exit 1
+fi
+cat "$dir/$answer.json"
+echo "$answer" >>"$dir/answered"

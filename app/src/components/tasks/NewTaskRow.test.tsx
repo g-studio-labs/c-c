@@ -23,6 +23,10 @@ vi.mock("@/store/tasks.store", () => ({
           lists: [{ id: "li-libre", name: "Sin cliente", taskCount: 0 }],
         },
         {
+          id: "sp-3", name: "Atado", folders: [], color: "#888", orgId: "org-1", projectId: "proj-2",
+          lists: [{ id: "li-hereda", name: "Del espacio", taskCount: 0 }],
+        },
+        {
           id: "sp-2", name: "Cliente", folders: [], color: "#888", orgId: "org-1",
           lists: [
             { id: "li-canal", name: "Con canal", taskCount: 0, projectId: "proj-1" },
@@ -61,6 +65,13 @@ describe("el composer", () => {
   it("la pregunta cuando la lista sí tiene canal", async () => {
     render(<NewTaskRow onClose={() => {}} />);
     await pick(screen.getByLabelText("Where it goes"), "Cliente / Con canal");
+    expect(await screen.findByLabelText("Visibility")).toBeTruthy();
+  });
+
+  // El canal también puede venir del espacio de la lista.
+  it("y también cuando el canal es del espacio", async () => {
+    render(<NewTaskRow onClose={() => {}} />);
+    await pick(screen.getByLabelText("Where it goes"), "Atado / Del espacio");
     expect(await screen.findByLabelText("Visibility")).toBeTruthy();
   });
 

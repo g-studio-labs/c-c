@@ -411,8 +411,8 @@ fn unread_rows<Z: TimeZone>(comms: &CommsState, now: &DateTime<Z>, locale: Local
             direct.unread,
             UnreadRow {
                 key: format!("d-{}", direct.conversation_id),
-                place: format!("@{}", direct.username),
-                initials: username_initials(&direct.username),
+                place: if direct.is_group() { direct.shown_name().to_string() } else { format!("@{}", direct.username) },
+                initials: username_initials(if direct.is_group() { direct.shown_name() } else { &direct.username }),
                 when: direct.last_message_at.as_deref().map(|at| time_ago(at, now, locale)).unwrap_or_default(),
                 count: String::new(),
                 conversation: Conversation::Direct { conversation_id: direct.conversation_id.clone() },
@@ -655,5 +655,14 @@ mod tests {
         let figures: Vec<(&str, &str)> = view.infra.figures.iter().map(|figure| (figure.value.as_str(), figure.label.as_str())).collect();
         assert_eq!(figures, [("4", "servidores"), ("2/4", "en línea"), ("2", "orquestadores")]);
         assert_eq!(view.infra.count, 4);
+    }
+
+    /// Breakage it catches: a group shown as «@» and nothing.
+    #[test]
+    fn an_unread_group_is_called_by_its_name() {
+        let group = DmSummary { kind: "group".into(), name: Some("Plan de viaje".into()), username: String::new(), ..direct("g1", "", 1) };
+        let comms = CommsState { directs: vec![group], ..CommsState::default() };
+        let (_, rows) = unread_rows(&comms, &Utc::now(), Locale::Es);
+        assert_eq!((rows[0].place.as_str(), rows[0].initials.as_str()), ("Plan de viaje", "PD"));
     }
 }

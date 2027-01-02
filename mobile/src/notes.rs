@@ -23,6 +23,14 @@ pub struct NoteEditView {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct NoteTrashRow {
+    pub id: String,
+    pub title: String,
+    /// Cuándo se borró; vacío si el servidor no lo dijo.
+    pub deleted: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct NotesView {
     /// De qué visita es: la de otra no se pinta.
     pub visit: u64,
@@ -49,6 +57,9 @@ pub struct NotesView {
     pub search_results: Vec<NoteLink>,
     pub searching: bool,
     pub search_failed: Option<String>,
+    pub trash_open: bool,
+    pub trash_loading: bool,
+    pub trash: Vec<NoteTrashRow>,
 }
 
 fn link(id: &str, title: &str, locale: Locale) -> NoteLink {
@@ -63,7 +74,12 @@ fn view_of(state: &NotesState, locale: Locale) -> NotesView {
         rows,
         tree_loaded: state.tree_loaded,
         open_id: state.open_id.clone(),
-        title: detail.map(|detail| NotesState::shown_title(&detail.note.title, locale)).unwrap_or_default(),
+        // Si la nota no llega, el árbol ya sabe cómo se llama.
+        title: detail
+            .map(|detail| detail.note.title.as_str())
+            .or_else(|| state.tree.iter().find(|item| Some(&item.id) == state.open_id.as_ref()).map(|item| item.title.as_str()))
+            .map(|title| NotesState::shown_title(title, locale))
+            .unwrap_or_default(),
         favorite: detail.is_some_and(|detail| detail.note.favorite),
         body: detail.map(|detail| detail.note.body.clone()),
         children: state.unlinked_children().into_iter().map(|item| link(&item.id, &item.title, locale)).collect(),
@@ -88,6 +104,9 @@ fn view_of(state: &NotesState, locale: Locale) -> NotesView {
         search_results: state.search.results.iter().map(|one| NoteLink { title: NotesState::shown_title(&one.title, locale), ..one.clone() }).collect(),
         searching: state.search.searching,
         search_failed: state.search.failed.as_ref().map(|problem| problem.phrase(locale)),
+        trash_open: state.trash.open,
+        trash_loading: state.trash.loading,
+        trash: state.trash.items.iter().map(|item| NoteTrashRow { id: item.id.clone(), title: NotesState::shown_title(&item.title, locale), deleted: item.deleted_on(locale) }).collect(),
     }
 }
 
@@ -182,5 +201,27 @@ impl CacCore {
 
     pub async fn search_notes(&self, query: String) {
         self.run(move |core| async move { core.notes().search(&query).await }).await
+    }
+
+    pub async fn open_note_trash(&self) {
+        self.run(|core| async move { core.notes().open_trash().await }).await
+    }
+
+    pub fn close_note_trash(&self) {
+        self.within(|core| core.notes().close_trash())
+    }
+
+    /// Vuelve con lo que colgaba de ella.
+    pub async fn restore_note(&self, id: String) {
+        self.run(move |core| async move { core.notes().restore(&id).await }).await
+    }
+
+    /// Las dos preguntan antes: se contestan con `answer_note_question`.
+    pub fn ask_purge_note(&self, id: String) {
+        self.within(|core| core.notes().ask_purge(&id))
+    }
+
+    pub fn ask_empty_note_trash(&self) {
+        self.within(|core| core.notes().ask_empty_trash())
     }
 }

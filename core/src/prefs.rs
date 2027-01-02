@@ -20,6 +20,9 @@ const THEME_KEY: &str = "theme";
 /// La clave bajo la que se guarda cómo se mira «Mi trabajo».
 const WORK_LAYOUT_KEY: &str = "work-layout";
 
+/// La clave bajo la que se guarda si «Mi trabajo» se agrupa por fecha.
+const WORK_BY_DATE_KEY: &str = "work-by-date";
+
 /// La clave bajo la que se guarda si el panel va fijo o plegado.
 const PANEL_KEY: &str = "panel-pinned";
 
@@ -179,6 +182,17 @@ impl Core {
     pub fn set_work_layout(&self, layout: WorkLayout) -> Result<(), ApiError> {
         let raw = serde_json::to_string(&layout).map_err(|error| ApiError::Storage(error.to_string()))?;
         self.inner.storage.set(WORK_LAYOUT_KEY, &raw).map_err(ApiError::Storage)
+    }
+
+    /// Si «Mi trabajo» se agrupa por fecha en este aparato; si nadie eligió,
+    /// por espacio.
+    pub fn work_by_date(&self) -> bool {
+        self.inner.storage.get(WORK_BY_DATE_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(false)
+    }
+
+    pub fn set_work_by_date(&self, by_date: bool) -> Result<(), ApiError> {
+        let raw = serde_json::to_string(&by_date).map_err(|error| ApiError::Storage(error.to_string()))?;
+        self.inner.storage.set(WORK_BY_DATE_KEY, &raw).map_err(ApiError::Storage)
     }
 
     /// Si el panel va fijo al lado del riel. Fijo si nadie lo plegó, y

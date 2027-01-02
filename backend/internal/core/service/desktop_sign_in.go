@@ -108,7 +108,15 @@ func (s *DesktopSignInService) Inspect(requestID string) (*domain.DesktopSignInI
 //
 // La redirección se arma con el puerto y el `state` guardados al empezar.
 func (s *DesktopSignInService) Approve(req domain.ApproveDesktopSignInRequest) (string, error) {
-	row, err := s.repo.FindByRequestID(req.RequestID)
+	return s.approveAs(req.RequestID, func() (*domain.User, error) {
+		return s.auth.Authenticate(req.Username, req.Password)
+	})
+}
+
+// approveAs approves a request for whoever `who` proves to be, by password or
+// by passkey.
+func (s *DesktopSignInService) approveAs(requestID string, who func() (*domain.User, error)) (string, error) {
+	row, err := s.repo.FindByRequestID(requestID)
 	if err != nil {
 		return "", err
 	}
@@ -121,7 +129,7 @@ func (s *DesktopSignInService) Approve(req domain.ApproveDesktopSignInRequest) (
 	if now.After(row.ExpiresAt) {
 		return "", repository.ErrDesktopRequestExpired
 	}
-	user, err := s.auth.Authenticate(req.Username, req.Password)
+	user, err := who()
 	if err != nil {
 		return "", err
 	}
@@ -165,7 +173,10 @@ func (s *DesktopSignInService) Exchange(req domain.ExchangeDesktopCodeRequest) (
 	// nada: Redeem lo verá y dirá qué familia revocar.
 	if row.ExchangedAt == nil && s.verifierAndTimeHold(row, req.CodeVerifier, now) {
 		if user, uerr := s.auth.repo.FindByID(row.ApprovedUserID); uerr == nil {
-			if out, tokens, err = s.auth.prepareSession(user, false); err != nil {
+			device := domain.DeviceInfo{
+				Kind: domain.SessionKindDesktop, Name: row.DeviceName, OS: row.DeviceOS, Version: row.AppVersion,
+			}
+			if out, tokens, err = s.auth.prepareSession(user, false, device); err != nil {
 				return nil, err
 			}
 		}

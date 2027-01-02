@@ -194,11 +194,21 @@ impl Voice {
         let _ = self.core.call_ok("DELETE", &format!("{route}/{}", outgoing.user_id), None).await;
     }
 
+    /// Quita la tarjeta de este timbre. La de otro que haya llegado después
+    /// se queda.
+    fn put_down(&self, ring: &IncomingRing) {
+        self.change(|state| {
+            if state.incoming.as_ref().is_some_and(|now| now.ring_id == ring.ring_id) {
+                state.incoming = None;
+            }
+        });
+    }
+
     /// Entra a donde te llaman: al canal (aunque sea de otra organización) o
-    /// a la reunión.
-    pub async fn accept_ring(&self) {
-        let Some(ring) = self.state().incoming else { return };
-        self.change(|state| state.incoming = None);
+    /// a la reunión. `ring` es el que enseñaba la tarjeta que se pulsó: entre
+    /// pintarla y llegar aquí puede haber entrado otro, de otra sala.
+    pub async fn accept_ring(&self, ring: IncomingRing) {
+        self.put_down(&ring);
         match ring.invite_id {
             Some(invite_id) => self.join_meeting(&invite_id).await,
             None => {
@@ -211,10 +221,10 @@ impl Voice {
 
     /// Dice que no, en vez de dejar que caduque: quien llamaba se entera ya y
     /// no dentro de veinte segundos, y tus otros dispositivos callan la
-    /// tarjeta y el teléfono (command-and-control-435).
-    pub async fn decline_ring(&self) {
-        let Some(ring) = self.state().incoming else { return };
-        self.change(|state| state.incoming = None);
+    /// tarjeta y el teléfono (command-and-control-435). `ring`, como en
+    /// `accept_ring`: se rechaza el que se veía.
+    pub async fn decline_ring(&self, ring: IncomingRing) {
+        self.put_down(&ring);
         let route = match &ring.invite_id {
             Some(invite) => format!("/api/v1/call-invites/{invite}/ring"),
             None => format!("/api/v1/task-spaces/{}/voice/ring", ring.space_id),

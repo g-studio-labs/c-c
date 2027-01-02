@@ -36,6 +36,11 @@ pub(crate) struct Person {
     pub(crate) unsaved: AtomicBool,
     /// El turno para renovar la sesión: ver `Core::refresh`.
     pub(crate) refreshing: tokio::sync::Mutex<()>,
+    /// El turno para cambiar etiquetas, personas o agentes de una tarea: ver
+    /// `Tasks::change_list`.
+    pub(crate) listing: tokio::sync::Mutex<()>,
+    /// Ver `Tasks::raise`.
+    pub(crate) raising: AtomicBool,
     pub(crate) my_work: Mutex<MyWorkState>,
     /// On which local day the brief was last asked for: see
     /// `MyWork::load_brief`.
@@ -105,8 +110,12 @@ pub(crate) struct Person {
     pub(crate) voice: Mutex<voice::VoiceData>,
     /// Qué entrada a una sala es la vigente: ver `Voice::join_channel`.
     pub(crate) voice_turn: AtomicU64,
+    /// Uno a la vez diciéndole al motor de voz cómo va el audio.
+    pub(crate) voice_audio: Mutex<()>,
     /// Qué ronda de preguntas por la ocupación es la vigente.
     pub(crate) occupancy_turn: AtomicU64,
+    /// Which round of Communication presence polling is the current one.
+    pub(crate) presence_turn: AtomicU64,
     /// Qué timbre que sale es el vigente: su reloj sólo lo rinde si lo es.
     pub(crate) ring_turn: AtomicU64,
     /// Qué carga del chat de la llamada es la vigente: una respuesta que
@@ -321,7 +330,7 @@ mod tests {
             .collect();
         assert_eq!(
             fields,
-            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts"],
+            ["config", "http", "storage", "listener", "voice_engine", "seat_change", "person", "kept_writing", "drafts", "disk"],
             "is it of whoever is in? Then it goes in `Person`"
         );
     }

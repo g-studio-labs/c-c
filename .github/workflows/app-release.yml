@@ -11,6 +11,8 @@ jobs:
   # Las pruebas de la app, por delante de compilar nada. Es el mismo trabajo que
   # corre en cada push (`app.yml`): aquí es la puerta, y allí el aviso temprano.
   test:
+    # Only the vX.Y.Z tags are this app: android-v, desktop-v and mcp-v releases carry their own files.
+    if: startsWith(github.ref_name, 'v')
     uses: ./.github/workflows/app.yml
 
   build:

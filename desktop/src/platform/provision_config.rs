@@ -74,6 +74,8 @@ pub struct ConfigPanel {
     /// Los campos del formulario, por variable, y para qué plantilla son.
     fields: Vec<(VarField, FieldInput)>,
     fields_of: Option<String>,
+    /// Con paquete: las referencias que pide, con para qué sirve cada una.
+    asked: Vec<(String, String)>,
     secrets: Vec<SecretRow>,
     /// La versión de la que salió lo escrito: si llega otra, se vuelve a
     /// leer.
@@ -110,6 +112,7 @@ impl ConfigPanel {
             fields: Vec::new(),
             fields_of: None,
             secrets: Vec::new(),
+            asked: Vec::new(),
             loaded_seq: None,
             open_version: None,
             copy_from: None,
@@ -158,21 +161,35 @@ impl ConfigPanel {
         }
     }
 
-    /// Los campos de las variables de la plantilla elegida, si hay plantilla
-    /// y manifiesto v2.
-    fn sync_fields(&mut self, manifest: Option<&AnsibleManifest>, provision: &ProvisionState, window: &mut Window, cx: &mut Context<Self>) {
+    /// Los campos de las variables: los de la plantilla elegida o, con un
+    /// paquete, los de `wanted`, salidos del manifiesto de la versión fijada.
+    fn sync_fields(&mut self, manifest: Option<&AnsibleManifest>, wanted: Option<Vec<String>>, provision: &ProvisionState, window: &mut Window, cx: &mut Context<Self>) {
         let template = provision.templates.iter().find(|t| t.id == self.template_id).and_then(|t| t.current.clone());
-        let key = match (manifest.filter(|m| m.is_v2()), &template) {
-            (Some(_), Some(version)) => Some(format!("{}:{}", self.template_id, version.seq)),
-            _ => None,
-        };
+        let packaged = wanted.is_some();
+        let ids = wanted.or_else(|| template.as_ref().map(|version| version.playbooks.clone())).unwrap_or_default();
+        let manifest = manifest.filter(|m| m.is_v2() && !ids.is_empty());
+        let key = manifest.map(|_| format!("{}:{}:{:?}:{}", self.template_id, template.as_ref().map(|v| v.seq).unwrap_or_default(), self.loaded_seq, ids.join(",")));
         if self.fields_of == key {
             return;
         }
-        self.fields_of = key.clone();
+        self.fields_of = key;
         self.fields.clear();
-        let (Some(manifest), Some(version), Some(_)) = (manifest, template, key) else { return };
-        let fields = var_fields(manifest, &version.playbooks);
+        self.asked.clear();
+        let Some(manifest) = manifest else { return };
+        let fields = var_fields(manifest, &ids);
+        if packaged {
+            self.asked = fields.secrets.iter().map(|s| (s.name.clone(), s.description.clone())).collect();
+            // Una secreta sin `from` no se escribe: su referencia va con el
+            // nombre en mayúsculas, como la busca el motor.
+            for var in ids.iter().filter_map(|id| manifest.playbook(id)).flat_map(|p| &p.vars).filter(|v| v.secret && v.from.is_none()) {
+                let name = var.name.to_uppercase();
+                if !self.asked.iter().any(|(known, _)| *known == name) {
+                    self.asked.push((name, var.description.clone()));
+                }
+            }
+            let names: Vec<String> = self.asked.iter().map(|(name, _)| name.clone()).collect();
+            self.add_required(&names, window, cx);
+        }
         let vars = self.vars_map(cx).unwrap_or_default();
         for field in fields.per_server.into_iter().chain(fields.shared) {
             let value = vars.get(&field.name);
@@ -240,13 +257,17 @@ impl ConfigPanel {
     fn pick_template(&mut self, id: String, provision: &ProvisionState, window: &mut Window, cx: &mut Context<Self>) {
         self.template_id = id;
         let requires = provision.templates.iter().find(|t| t.id == self.template_id).and_then(|t| t.current.as_ref()).map(|v| v.requires.clone()).unwrap_or_default();
-        let rows = with_required(&self.rows(cx), &requires);
+        self.add_required(&requires, window, cx);
+        cx.notify();
+    }
+
+    fn add_required(&mut self, names: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let rows = with_required(&self.rows(cx), names);
         let missing: Vec<SecretRef> = rows.into_iter().skip(self.secrets.len()).collect();
         for row in missing {
             let secret = SecretRow { name: self.input(&row.name, "OPS_PASSWORD", window, cx), reference: self.input("", "op://vault/item/field", window, cx) };
             self.secrets.push(secret);
         }
-        cx.notify();
     }
 
     fn work(&mut self, cx: &mut Context<Self>, work: impl FnOnce(cac_core::Core) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), cac_core::ProvisionError>> + Send>> + Send + 'static, done_key: &'static str) {
@@ -416,6 +437,7 @@ impl ConfigPanel {
         let theme = cx.theme();
         let (muted, mono) = (theme.muted_foreground, theme.mono_font_family.clone());
         let editable = provision.permissions.edit_config;
+        let packaged = provision.pinned().is_some();
         let vars = self.vars_map(cx).unwrap_or_default();
         let template_vars = provision.templates.iter().find(|t| t.id == self.template_id).and_then(|t| t.current.as_ref()).map(|v| json_object(&v.vars)).unwrap_or_default();
         let suggestions: [(&str, Value); 2] = [("public_ip", Value::String(server.host.clone())), ("ssh_port", Value::from(server.ssh_port))];
@@ -450,12 +472,23 @@ impl ConfigPanel {
                 .child(div().font_family(mono.clone()).text_xs().child(format!("{}{}", field.name, if required { " *" } else { "" })))
                 .child(control)
                 .children(heir.flatten().filter(|text| !text.is_empty()).map(|text| div().text_xs().text_color(muted).child(text)))
+                .children(packaged.then(|| {
+                    let kind = tr(cx, if field.required { "common:serverConfig.required" } else { "common:serverConfig.optional" });
+                    let default = field.default.as_deref().and_then(|d| serde_json::from_str::<Value>(d).ok()).map(|value| {
+                        let shown = if let Value::Array(items) = &value { items.iter().map(to_input).collect::<Vec<_>>().join(", ") } else { to_input(&value) };
+                        cac_core::text_with(locale(cx), "common:serverConfig.byDefault", &[("value", &shown)])
+                    });
+                    let text = [Some(kind), default].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+                    div().text_xs().text_color(muted).child(text)
+                }))
                 .when(!field.description.is_empty(), |column| column.child(div().text_xs().text_color(muted).child(field.description.clone())))
                 .children(hint)
                 .test_support()
                 .into_any_element()
         };
-        let (own, shared): (Vec<_>, Vec<_>) = self.fields.iter().partition(|(f, _)| f.default.is_none());
+        // Con paquete y sin plantilla nada se hereda: todo lo pone este servidor.
+        let flat = provision.pinned().is_some() && template_vars.is_empty() && self.template_id.is_empty();
+        let (own, shared): (Vec<_>, Vec<_>) = self.fields.iter().partition(|(f, _)| flat || f.default.is_none());
         let own_rows: Vec<AnyElement> = own.iter().map(|(f, input)| field(f, input, false, cx)).collect();
         let shared_rows: Vec<AnyElement> = shared.iter().map(|(f, input)| field(f, input, true, cx)).collect();
         Some(
@@ -483,7 +516,9 @@ impl ConfigPanel {
         let theme = cx.theme();
         let (muted, danger, warning, success, mono) = (theme.muted_foreground, theme.danger, theme.warning, theme.success, theme.mono_font_family.clone());
         let editable = provision.permissions.edit_config;
-        let required = provision.templates.iter().find(|t| t.id == self.template_id).and_then(|t| t.current.as_ref()).map(|v| v.requires.clone()).unwrap_or_default();
+        let mut required = provision.templates.iter().find(|t| t.id == self.template_id).and_then(|t| t.current.as_ref()).map(|v| v.requires.clone()).unwrap_or_default();
+        required.extend(self.asked.iter().map(|(name, _)| name.clone()));
+        let described: Vec<AnyElement> = self.asked.iter().filter(|(_, text)| !text.is_empty()).map(|(name, text)| div().text_xs().text_color(muted).child(format!("{name}: {text}")).into_any_element()).collect();
         let rows = self.secrets.iter().enumerate().map(|(n, row)| {
             let name = row.name.read(cx).value().to_string();
             let reference = row.reference.read(cx).value().trim().to_string();
@@ -521,6 +556,7 @@ impl ConfigPanel {
             .gap_1()
             .child(div().leading_xs().font_weight(FontWeight::MEDIUM).child(tr(cx, "common:serverConfig.secrets")))
             .child(div().text_xs().text_color(muted).child(tr(cx, "common:serverConfig.secretsPanelLead")))
+            .children(described)
             .children(rows)
             .children(missing)
             .child(
@@ -613,14 +649,35 @@ impl Render for ConfigPanel {
         if provision.config.is_some() && self.loaded_seq != Some(current_seq) {
             self.load(&provision, window, cx);
         }
-        let manifest = provision.project.as_ref().filter(|p| p.dir == provision.project_dir).and_then(|p| p.manifest.clone());
-        self.sync_fields(manifest.as_ref(), &provision, window, cx);
+        let (manifest, wanted) = match provision.pinned() {
+            Some(pinned) => {
+                let manifest = provision.declared.as_ref().filter(|d| d.hash == pinned.hash).and_then(|d| d.manifest.clone());
+                let chosen = provision.package_playbooks().iter().find(|p| p.id == provision.playbook_id).or_else(|| provision.package_playbooks().first()).map(|p| p.id.clone());
+                let mut ids: Vec<String> = chosen.into_iter().collect();
+                for id in provision.effective.iter().flat_map(|e| &e.playbooks) {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
+                (manifest, Some(ids))
+            }
+            None => (provision.project.as_ref().filter(|p| p.dir == provision.project_dir).and_then(|p| p.manifest.clone()), None),
+        };
+        self.sync_fields(manifest.as_ref(), wanted, &provision, window, cx);
         let theme = cx.theme();
         let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
         let editable = provision.permissions.edit_config;
         let draft = config_body(&self.template_id, &self.vars.read(cx).value(), &self.rows(cx), "");
         let current = provision.config.as_ref().and_then(|c| c.current.as_ref());
         let dirty = draft.as_ref().is_ok_and(|body| config_changed(body, current));
+        let exposed = match (provision.pinned(), manifest.as_ref()) {
+            (Some(_), Some(manifest)) => cac_core::exposed_secrets(manifest, &self.vars.read(cx).value()),
+            _ => Vec::new(),
+        };
+        let secret_in_vars = (!exposed.is_empty()).then(|| {
+            let text = cac_core::text_with(locale(cx), "common:serverConfig.secretVar", &[("names", &exposed.join(", "))]);
+            div().id("provision-config-secret").aria_label(text.clone()).text_xs().text_color(danger).child(text).test_support()
+        });
         let problem = draft.as_ref().err().map(|problem| div().id("provision-config-problem").text_xs().text_color(danger).child(tr(cx, problem.key())).test_support());
         let others: Vec<Server> = state.servers.iter().filter(|s| s.id != server.id && s.org_id == server.org_id).cloned().collect();
         let copy = (editable && !others.is_empty()).then(|| {
@@ -682,10 +739,13 @@ impl Render for ConfigPanel {
                     .child(div().leading_xs().child(tr(cx, "common:serverConfig.vars")))
                     .child(Textarea::new(&self.vars).disabled(!editable))
                     .child(div().text_xs().text_color(muted).child(tr(cx, "common:serverConfig.noSecretsInVars")))
+                    .children(secret_in_vars)
                     .test_support(),
             )
             .child(secrets)
             .children(problem)
+            .when(!editable, |column| column.child(div().id("provision-config-readonly").leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:provisionSource.adminOnly")).test_support()))
+            .when(editable && !self.busy && draft.is_ok() && !dirty, |column| column.child(div().id("provision-config-clean").leading_xs().text_color(cx.theme().muted_foreground).child(tr(cx, "common:serverConfig.nothingToSave")).test_support()))
             .when(editable, |column| {
                 column.child(
                     div()
@@ -702,7 +762,7 @@ impl Render for ConfigPanel {
                         .primary()
                         .small()
                         .label(tr(cx, "common:serverConfig.saveVersion"))
-                        .disabled(self.busy || !dirty)
+                        .disabled(self.busy || !dirty || !exposed.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                 )
             })

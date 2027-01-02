@@ -61,7 +61,11 @@ func (h *taskHandler) ListDMConversations(w http.ResponseWriter, r *http.Request
 		SendErrorResponse(w, http.StatusUnauthorized, "Unauthorized", "unauthorized")
 		return
 	}
-	out, err := h.dms.Conversations(user.UserID, user.OrgIDs())
+	list := h.dms.Conversations
+	if wantsGroups(r) {
+		list = h.dms.ConversationsWithGroups
+	}
+	out, err := list(user.UserID, user.OrgIDs())
 	if err != nil {
 		SendErrorResponse(w, http.StatusInternalServerError, "Failed to list conversations", err.Error())
 		return
@@ -69,6 +73,9 @@ func (h *taskHandler) ListDMConversations(w http.ResponseWriter, r *http.Request
 	SendResult(w, http.StatusOK, domain.APIResponse[[]domain.DMSummary]{Success: true, Data: out})
 }
 
+// ListDMMessages reads a page of a conversation. The system lines of a private
+// group have no body, so only who says groups=1 gets them: an installed app
+// that opens a group from its bell would draw them blank.
 func (h *taskHandler) ListDMMessages(w http.ResponseWriter, r *http.Request) {
 	user, ok := currentUser(r)
 	if !ok {
@@ -81,12 +88,11 @@ func (h *taskHandler) ListDMMessages(w http.ResponseWriter, r *http.Request) {
 			before = t
 		}
 	}
-	list := h.dms.List
-	if r.URL.Query().Get("withTombstones") == "1" {
-		list = h.dms.ListWithTombstones
-	}
-	msgs, err := list(chi.URLParam(r, "id"), user.UserID, before,
-		atoiDefault(r.URL.Query().Get("limit"), 50))
+	msgs, err := h.dms.Page(chi.URLParam(r, "id"), user.UserID, domain.DMPage{
+		Before: before, Limit: atoiDefault(r.URL.Query().Get("limit"), 50),
+		Tombstones:    r.URL.Query().Get("withTombstones") == "1",
+		NoSystemLines: !wantsGroups(r),
+	})
 	if mapDMError(w, err) {
 		return
 	}
@@ -200,6 +206,22 @@ func mapDMError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, service.ErrBadReaction):
 		SendErrorResponse(w, http.StatusBadRequest,
 			"That reaction is not one of the accepted emoji.", "bad-reaction")
+	case errors.Is(err, service.ErrNotAUserMessage):
+		SendErrorResponse(w, http.StatusForbidden,
+			"This line was written by cac, not by a person.", "not-a-user-message")
+	case errors.Is(err, repository.ErrNotAGroup):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"This is a conversation between two people, not a group", "not-a-group")
+	case errors.Is(err, repository.ErrGroupNeedsPeople):
+		SendErrorResponse(w, http.StatusBadRequest,
+			"A group needs at least one other person", "group-needs-people")
+	case errors.Is(err, service.ErrGroupNameEmpty):
+		SendErrorResponse(w, http.StatusBadRequest, "A group needs a name", "group-needs-a-name")
+	case errors.Is(err, repository.ErrNotGroupOwner):
+		SendErrorResponse(w, http.StatusForbidden,
+			"Only the owner of the group can remove somebody else", "not-the-group-owner")
+	case errors.Is(err, repository.ErrGroupMemberNotFound):
+		SendErrorResponse(w, http.StatusNotFound, "That person is not in the group", "member-not-found")
 	case errors.Is(err, repository.ErrConversationNotFound),
 		errors.Is(err, repository.ErrDMMessageNotFound):
 		// Not-found for a thread that is somebody else's, on purpose: see the

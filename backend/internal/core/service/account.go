@@ -240,7 +240,7 @@ func (s *AccountService) CompleteWelcome(req domain.CompleteWelcomeRequest) (*do
 	if err != nil {
 		return nil, err
 	}
-	return s.auth.SessionFor(u, req.Client == "web")
+	return s.auth.SessionFor(u, req.Client == "web", req.Device)
 }
 
 // ForgotPassword manda el enlace para restablecer, si hay a quién.
@@ -305,7 +305,7 @@ func (s *AccountService) ResetPassword(req domain.ResetPasswordRequest) (*domain
 	if err != nil {
 		return nil, err
 	}
-	return s.auth.SessionFor(u, req.Client == "web")
+	return s.auth.SessionFor(u, req.Client == "web", req.Device)
 }
 
 func (s *AccountService) newLink(userID, purpose, orgID, byID string, ttl time.Duration) (string, error) {

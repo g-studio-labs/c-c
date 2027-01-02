@@ -107,7 +107,7 @@ var ErrBadPushEndpoint = errors.New("bad-push-endpoint")
 // ErrTooManyPushDevices: ya hay MaxPushDevicesPerUser.
 var ErrTooManyPushDevices = errors.New("too-many-push-devices")
 
-func (s *PushService) Subscribe(userID, userAgent string, req domain.PushSubscribeRequest) error {
+func (s *PushService) Subscribe(userID, sessionID, userAgent string, req domain.PushSubscribeRequest) error {
 	if !domain.ValidPushEndpoint(req.Endpoint) {
 		return ErrBadPushEndpoint
 	}
@@ -122,7 +122,7 @@ func (s *PushService) Subscribe(userID, userAgent string, req domain.PushSubscri
 		userAgent = userAgent[:300]
 	}
 	return s.repo.Upsert(&domain.PushSubscription{
-		UserID: userID, Endpoint: req.Endpoint, P256dh: req.Keys.P256dh, Auth: req.Keys.Auth, UserAgent: userAgent,
+		UserID: userID, SessionID: sessionID, Endpoint: req.Endpoint, P256dh: req.Keys.P256dh, Auth: req.Keys.Auth, UserAgent: userAgent,
 	})
 }
 

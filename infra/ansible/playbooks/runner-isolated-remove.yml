@@ -1,0 +1,11 @@
+---
+# Saca de este clúster el scale set que puso runner-isolated. El porqué del
+# orden, en roles/runner_isolated/tasks/remove.yml.
+- name: Quitar el runner aislado
+  hosts: k8s_control_plane
+  become: true
+  tasks:
+    - name: Quitar
+      ansible.builtin.include_role:
+        name: runner_isolated
+        tasks_from: remove

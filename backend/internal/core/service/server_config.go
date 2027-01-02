@@ -21,12 +21,88 @@ const maxOpRefs = 100
 // ServerConfigService: la config versionada de cada servidor y las plantillas
 // de la org. Ver domain/server_config.go.
 type ServerConfigService struct {
-	repo    *repository.ServerConfigRepository
-	servers *repository.ServerRepository
+	repo     *repository.ServerConfigRepository
+	servers  *repository.ServerRepository
+	packages *repository.ProvisioningPackageRepository
 }
 
 func NewServerConfigService(repo *repository.ServerConfigRepository, servers *repository.ServerRepository) *ServerConfigService {
 	return &ServerConfigService{repo: repo, servers: servers}
+}
+
+func (s *ServerConfigService) WithPackages(p *repository.ProvisioningPackageRepository) *ServerConfigService {
+	s.packages = p
+	return s
+}
+
+// pinPackage resolves what the new version points to: what the request says,
+// else what it was copied from, else what the server already had.
+func (s *ServerConfigService) pinPackage(server *domain.ServerResponse, req domain.PutServerConfigRequest, v *domain.ServerConfigVersion) error {
+	if req.PackageID == nil {
+		if req.PackageSeq > 0 {
+			return domain.ErrPackageIDRequired
+		}
+		if req.BasedOnServerID != "" {
+			return nil
+		}
+		prev, err := s.repo.Config(server.ID, 0)
+		if err != nil || prev == nil {
+			return err
+		}
+		v.PackageID, v.PackageSeq, v.PackageHash = prev.PackageID, prev.PackageSeq, prev.PackageHash
+		return nil
+	}
+	v.PackageID, v.PackageSeq, v.PackageHash = "", 0, ""
+	if *req.PackageID == "" {
+		return nil
+	}
+	if s.packages == nil {
+		return repository.ErrPackageNotFound
+	}
+	if _, err := s.packages.Package(server.OrgID, *req.PackageID); err != nil {
+		return err
+	}
+	pv, err := s.packages.Version(*req.PackageID, req.PackageSeq)
+	if err != nil {
+		return err
+	}
+	v.PackageID, v.PackageSeq, v.PackageHash = pv.PackageID, pv.Seq, pv.Hash
+	return nil
+}
+
+// checkPackageSecrets: lo que se guardaría, contra lo que la versión fijada
+// declara secreto.
+func (s *ServerConfigService) checkPackageSecrets(v *domain.ServerConfigVersion, vars map[string]any) error {
+	if v.PackageID == "" || len(vars) == 0 {
+		return nil
+	}
+	if s.packages == nil {
+		return repository.ErrPackageNotFound
+	}
+	version, err := s.packages.Archive(v.PackageID, v.PackageSeq)
+	if err != nil {
+		return err
+	}
+	secret, err := domain.SecretVars(version.Archive)
+	if err != nil {
+		return err
+	}
+	return domain.CheckSecretVars(vars, secret)
+}
+
+// keepRest: a PUT that carries only the package keeps everything else the
+// server had, the template version included.
+func (s *ServerConfigService) keepRest(server *domain.ServerResponse, req domain.PutServerConfigRequest, v *domain.ServerConfigVersion) error {
+	if req.PackageID == nil || req.Vars != nil || req.OpRefs != nil ||
+		req.TemplateID != "" || req.TemplateSeq != 0 || req.BasedOnServerID != "" {
+		return nil
+	}
+	prev, err := s.repo.Config(server.ID, 0)
+	if err != nil || prev == nil {
+		return err
+	}
+	v.TemplateID, v.TemplateSeq, v.Vars, v.OpRefs = prev.TemplateID, prev.TemplateSeq, prev.Vars, prev.OpRefs
+	return nil
 }
 
 // source: quién guardó, contado por cómo entró. Un token es un agente.
@@ -73,6 +149,12 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 			return nil, err
 		}
 	}
+	if err := s.keepRest(server, req, v); err != nil {
+		return nil, err
+	}
+	if err := s.pinPackage(server, req, v); err != nil {
+		return nil, err
+	}
 	if v.Vars == nil {
 		v.Vars = map[string]any{}
 	}
@@ -83,6 +165,7 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		v.OpRefs[k] = strings.TrimSpace(ref)
 	}
 	var requires []string
+	var templateVars map[string]any
 	if v.TemplateID != "" {
 		if _, err := s.repo.Template(server.OrgID, v.TemplateID); err != nil {
 			return nil, err
@@ -91,7 +174,7 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		if err != nil {
 			return nil, err
 		}
-		v.TemplateSeq, requires = tv.Seq, tv.Requires
+		v.TemplateSeq, requires, templateVars = tv.Seq, tv.Requires, tv.Vars
 	} else {
 		v.TemplateSeq = 0
 	}
@@ -99,6 +182,10 @@ func (s *ServerConfigService) Save(server *domain.ServerResponse, user *domain.C
 		return nil, ErrTooManyRefs
 	}
 	if err := domain.ValidateOpRefs(v.OpRefs); err != nil {
+		return nil, err
+	}
+	// Antes que las reglas por nombre: ésta sabe decir cuál es.
+	if err := s.checkPackageSecrets(v, domain.MergeVars(templateVars, v.Vars)); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateConfigVars(v.Vars, requires); err != nil {
@@ -154,6 +241,7 @@ func (s *ServerConfigService) copyFrom(server *domain.ServerResponse, req domain
 	if v.TemplateID == "" {
 		v.TemplateID, v.TemplateSeq = cur.TemplateID, cur.TemplateSeq
 	}
+	v.PackageID, v.PackageSeq, v.PackageHash = cur.PackageID, cur.PackageSeq, cur.PackageHash
 	v.BasedOn = &domain.ConfigOrigin{ServerID: src.ID, Seq: cur.Seq}
 	return nil
 }
@@ -171,6 +259,20 @@ func (s *ServerConfigService) Effective(server *domain.ServerResponse, seq int) 
 		return eff, err
 	}
 	eff.ConfigSeq = cfg.Seq
+	if cfg.PackageID != "" {
+		if s.packages == nil {
+			return nil, repository.ErrPackageNotFound
+		}
+		p, err := s.packages.Package(server.OrgID, cfg.PackageID)
+		if err != nil {
+			return nil, err
+		}
+		pv, err := s.packages.Version(cfg.PackageID, cfg.PackageSeq)
+		if err != nil {
+			return nil, err
+		}
+		eff.Package = &domain.ConfigPackage{ID: p.ID, Name: p.Name, Seq: pv.Seq, Hash: pv.Hash, Source: pv.Source}
+	}
 	tplVars := map[string]any{}
 	if cfg.TemplateID != "" {
 		t, err := s.repo.Template(server.OrgID, cfg.TemplateID)
