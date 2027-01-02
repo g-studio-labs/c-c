@@ -11,6 +11,7 @@ import { openExternal } from "@/lib/platform";
 import { FileText, ImageOff, Paperclip } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { attachmentPath, isPdfAttachment, mediaSrc, openAttachment } from "@/lib/media";
+import { currentMediaTicket, useMediaFailure } from "@/lib/url-ticket";
 import Lightbox from "@/components/Lightbox";
 import PdfPreview from "@/components/PdfPreview";
 import PdfCard from "@/components/PdfCard";
@@ -293,8 +294,7 @@ export default function Markdown({
     ),
     img: ({ src, alt, width, height }) => (
       <Imagen
-        key={String(src)}
-        src={mediaSrc(typeof src === "string" ? (imageSrc ? (imageSrc(src) ?? undefined) : src) : undefined)}
+        url={typeof src === "string" ? (imageSrc ? (imageSrc(src) ?? undefined) : src) : undefined}
         alt={alt ?? ""}
         width={width}
         height={height}
@@ -412,13 +412,14 @@ const CELL_IMAGE_MAX = "max-h-40";
  * la única prueba de que un adjunto sigue existiendo es pedirlo.
  */
 function Imagen({
-  src,
+  url,
   alt,
   width,
   height,
   onZoom,
 }: {
-  src?: string;
+  /** As it is stored: the ticket goes on here, so that another try takes the new one. */
+  url?: string;
   alt: string;
   /** Los de un `<img width=…>` de un README: quien lo escribió eligió el tamaño. */
   width?: number | string;
@@ -426,10 +427,12 @@ function Imagen({
   onZoom: (v: { src: string; alt: string }) => void;
 }) {
   const { t } = useT();
-  const [roto, setRoto] = useState(false);
+  const [failed, fail] = useMediaFailure(url);
   const inCell = useContext(InCell);
+  const ticket = currentMediaTicket();
+  const src = mediaSrc(url);
 
-  if (!src || roto) {
+  if (!src || failed) {
     return (
       <span className="my-2 inline-flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground">
         <ImageOff className="size-3.5 shrink-0" />
@@ -447,7 +450,7 @@ function Imagen({
       width={width}
       height={height}
       loading="lazy"
-      onError={() => setRoto(true)}
+      onError={() => fail(ticket)}
       onClick={(e) => {
         // Dentro de un enlace (una insignia, un logo que lleva a su web), el
         // clic es del enlace, no de ampliarla.

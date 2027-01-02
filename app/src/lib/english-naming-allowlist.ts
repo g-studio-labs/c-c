@@ -487,8 +487,6 @@ export const LEGACY_SPANISH_IDENTIFIERS: readonly string[] = [
   "components/markdown/Markdown.tsx:clases",
   "components/markdown/Markdown.tsx:codigo",
   "components/markdown/Markdown.tsx:lista",
-  "components/markdown/Markdown.tsx:roto",
-  "components/markdown/Markdown.tsx:setRoto",
   "components/markdown/Markdown.tsx:texto",
   "components/markdown/MermaidDiagram.tsx:tema",
   "components/markdown/MermaidDiagram.tsx:vivo",

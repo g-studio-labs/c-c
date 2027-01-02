@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { create } from "zustand";
 import { api } from "@/lib/api";
 import type { APIResponse } from "@/types/auth";
@@ -77,4 +77,29 @@ export function useMediaTicket(enabled: boolean): boolean {
     };
   }, [enabled]);
   return !enabled || tiene || fallo;
+}
+
+/**
+ * Whether an attachment could not be loaded, and when it is worth asking again:
+ * with another ticket (the one it was asked with had expired, or there was
+ * none) or when the network is back. It asks by itself: nobody has to draw the
+ * text again. `fail` takes the ticket the attachment was asked with.
+ */
+export function useMediaFailure(url: string | undefined): [failed: boolean, fail: (ticket: string | null) => void] {
+  const [failure, setFailure] = useState<{ url?: string; ticket: string | null } | null>(null);
+  useEffect(() => {
+    if (!failure) return;
+    const again = () => setFailure(null);
+    const ifAnother = () => currentMediaTicket() !== failure.ticket && again();
+    // It can have been renewed while this one was on its way.
+    ifAnother();
+    const stop = useTickets.subscribe(ifAnother);
+    window.addEventListener("online", again);
+    return () => {
+      stop();
+      window.removeEventListener("online", again);
+    };
+  }, [failure]);
+  const fail = useCallback((ticket: string | null) => setFailure({ url, ticket }), [url]);
+  return [failure !== null && failure.url === url, fail];
 }

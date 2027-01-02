@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { drawPage, openPdf } from "@/lib/pdf";
+import { currentMediaTicket, useMediaFailure } from "@/lib/url-ticket";
 
 /**
  * Un PDF adjunto como tarjeta, al estilo de Slack: icono, nombre y la primera
@@ -32,6 +33,7 @@ export default function PdfCard({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  const [failed, fail] = useMediaFailure(url);
 
   useEffect(() => {
     const el = box.current;
@@ -51,8 +53,9 @@ export default function PdfCard({
   }, [visible]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || failed) return;
     let cancelled = false;
+    const ticket = currentMediaTicket();
     let task: { destroy: () => Promise<void> } | null = null;
     void (async () => {
       try {
@@ -67,13 +70,14 @@ export default function PdfCard({
         if (!cancelled) setDrawn(true);
       } catch {
         // Sin miniatura: la tarjeta sigue con su nombre y abre el visor.
+        if (!cancelled) fail(ticket);
       }
     })();
     return () => {
       cancelled = true;
       void task?.destroy();
     };
-  }, [visible, url]);
+  }, [visible, url, failed, fail]);
 
   return (
     <span

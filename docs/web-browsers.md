@@ -115,6 +115,18 @@ y es `macos-15` y no `macos-latest`, porque en ésa Safari
 las capturas salen en blanco. Sólo prueba esa versión: 17.4 de verdad no se ha
 probado.
 
+**Hasta hoy, ninguna corrida en Safari ha salido en verde.** Hay dos, del
+2-ene-2027, las dos en rojo:
+
+- La [primera](https://github.com/g-studio-labs/c-c/actions/runs/53273618987)
+  pasó seis pasos y falló en el PDF; los de después no se corrieron.
+- La [segunda](https://github.com/g-studio-labs/c-c/actions/runs/53275405037)
+  pasó también salir y la otra pestaña. Falló al leer los píxeles del PDF, al
+  entrar la segunda persona (faltó una letra de su nombre) y en el último paso,
+  por los errores que dejaba la sonda del PDF.
+
+Lo que se cambió por ellas, y todo lo posterior, no se ha corrido allí.
+
 **Lo que la prueba no puede comprobar, lo dice** (una nota en el registro y en
 `<navegador>-state.json`) y no lo da por bueno:
 
@@ -123,9 +135,9 @@ probado.
   pdf.js termina y que pide el cuadro negro sobre papel blanco. Donde un canvas
   suelto sí se lee, los píxeles se exigen. Si es cosa de la máquina o de Safari
   27.2 no se sabe: hace falta abrir un PDF en una Mac de verdad.
-- **Las teclas que pierde el robot.** Si una letra falta y su tecla llegó a la
-  página, es un fallo de la web y la prueba falla. Si no llegó, la perdió el
-  robot: lo dice y la escribe otra vez, una sola.
+- **Las teclas que pierde el robot.** El campo tiene que llevar lo que llegó a la
+  página: si no, la letra la perdió la web y la prueba falla. Lo que no llegó lo
+  perdió el robot: lo dice y escribe otra vez, una sola.
 
 **iPhone:** nada de esto lo abre. Comparte motor con Safari, pero no se ven el
 teclado, el tamaño, la suspensión en segundo plano ni la web instalada. Haría

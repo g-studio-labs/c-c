@@ -16,23 +16,19 @@ if [ -n "$modules" ]; then
 fi
 
 # The build of pdf.js that is not `legacy` asks for what only the browsers of
-# this year have. The other carries it, under the names of core-js.
-for part in pdf pdf.worker; do
-  found=""
-  for file in "$dist"/assets/"$part"*-*.js; do
-    [ -f "$file" ] || continue
-    # `pdf*` takes the worker too, which answers for itself.
-    case "$part $file" in "pdf "*worker*) continue ;; esac
-    found="$found $file"
-  done
-  if [ -z "$found" ]; then
-    echo "There is no $part in $dist/assets: was it renamed? Then this looks at nothing." >&2
-    exit 1
-  fi
-  # shellcheck disable=SC2086 # names made by Vite, without spaces
-  if ! grep -lq "__core-js_shared__" $found; then
-    echo "$part is not the legacy build of pdf.js; see src/lib/pdf.ts:$found" >&2
-    exit 1
-  fi
-done
+# this year have. The other carries it, under the names of core-js. They are
+# looked for by what they say to each other and not by name: every one that
+# travels has to be `legacy`, the page's and the worker's.
+found="$(grep -rl --include='*.js' "GetDocRequest" "$dist" || true)"
+if [ "$(echo "$found" | grep -c .)" -lt 2 ]; then
+  echo "pdf.js and its worker are not both in $dist. Did they change? Then this looks at nothing. Found: $found" >&2
+  exit 1
+fi
+# shellcheck disable=SC2086 # names made by Vite, without spaces
+modern="$(grep -L "__core-js_shared__" $found || true)"
+if [ -n "$modern" ]; then
+  echo "These are not the legacy build of pdf.js; see src/lib/pdf.ts:" >&2
+  echo "$modern" >&2
+  exit 1
+fi
 echo "ok: a PDF can open in what was built"

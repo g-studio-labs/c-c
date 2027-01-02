@@ -68,9 +68,10 @@ function note(text) {
 }
 
 /**
- * Types as a person does: a click and the keys. A letter that is missing is the
- * fault of the web if its key reached the page, and then it fails. If the key
- * never did, the robot lost it: that is said, and it types once more.
+ * Types as a person does: a click and the keys. The field has to hold what
+ * reached the page: if it does not, the web lost it, and that fails whatever
+ * the robot did. What never reached the page the robot lost: that is said, and
+ * it types once more.
  */
 async function write(field, text) {
   for (const last of [false, true]) {
@@ -81,7 +82,7 @@ async function write(field, text) {
     const { value, keys, focused } = await browser.run(`({ value: ${field}.value, keys: window.__keys, focused: document.hasFocus() })`);
     if (value === text) return;
     const arrived = keys.map(({ key }) => key).join("");
-    if (arrived === text || last) throw new Error(`«${text}» was typed and the field has «${value}»; what reached the page: ${JSON.stringify(keys)}`);
+    if (arrived !== value || last) throw new Error(`«${text}» was typed and the field has «${value}»; what reached the page: ${JSON.stringify(keys)}`);
     note(`the robot typed «${text}» and only «${arrived}» reached the page (which ${focused ? "had" : "did not have"} the focus); typed again`);
     await browser.clear(field);
   }

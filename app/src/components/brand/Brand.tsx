@@ -43,12 +43,12 @@ export function BrandMark({ className, plain = false }: { className?: string; pl
             <rect x="234" y="520" width="106" height="28" rx="14" />
             <rect x="234" y="652" width="106" height="28" rx="14" />
             <rect x="234" y="708" width="106" height="28" rx="14" />
-  
+
             <rect x="459" y="364" width="106" height="28" rx="14" />
             <rect x="459" y="420" width="106" height="28" rx="14" />
             <rect x="459" y="652" width="106" height="28" rx="14" />
             <rect x="459" y="708" width="106" height="28" rx="14" />
-  
+
             <rect x="684" y="264" width="106" height="28" rx="14" />
             <rect x="684" y="320" width="106" height="28" rx="14" />
             <rect x="684" y="652" width="106" height="28" rx="14" />

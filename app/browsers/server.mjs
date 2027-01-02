@@ -3,7 +3,7 @@
 // Mac of the CI.
 //
 // The headers are not copied here: they are read from `web/nginx.conf` and
-// `web/security-headers.conf`, and `parity.mjs` compares the answers with the
+// `web/security-headers.conf`, and `parity.sh` compares the answers with the
 // ones of the real nginx. The one thing added is a script that reports what
 // goes wrong in the page (`/app/__recorder.js`): Safari's driver gives no
 // console.
