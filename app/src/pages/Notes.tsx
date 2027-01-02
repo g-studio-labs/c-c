@@ -642,16 +642,14 @@ function NoteEditorPane({ id }: { id: string }) {
   const [title, setTitle] = useState(note?.title ?? "");
   const [body, setBody] = useState(note?.body ?? "");
   const [saving, setSaving] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The unmount-flush effect below only re-subscribes when `id` changes (on
-  // purpose — it must fire once per note, not reset on every keystroke), so its
-  // closure over `body` would otherwise go stale the moment the user types
-  // after the note first loads. A ref sidesteps that: it's always the latest
-  // value, regardless of which render's closure reads it.
+  /** What is written and has not gone out yet. Empty from the moment it does. */
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; send: () => Promise<void> } | null>(null);
   const bodyRef = useRef(body);
   // What the draft came out of, and which version that was: what a save has to
-  // say, or a copy read offline would wipe out what changed since.
-  const taken = useRef({ id: note?.id, body, hash: note?.bodyHash });
+  // say, or a copy read offline would wipe out what changed since. `written`
+  // and not «the text is another one»: whoever deletes what they have just
+  // typed is writing too, and the save that carried it would bring it back.
+  const taken = useRef({ id: note?.id, hash: note?.bodyHash, written: false });
 
   // A different note replaces the draft outright — no debounce should carry a
   // half-typed sentence from the page the user just left onto the new one. The
@@ -659,45 +657,43 @@ function NoteEditorPane({ id }: { id: string }) {
   // written on it yet.
   useEffect(() => {
     const another = taken.current.id !== note?.id;
-    if (!another && bodyRef.current !== taken.current.body) return;
+    if (!another && taken.current.written) return;
     if (another) setTitle(note?.title ?? "");
     setBody(note?.body ?? "");
     bodyRef.current = note?.body ?? "";
-    taken.current = { id: note?.id, body: note?.body ?? "", hash: note?.bodyHash };
+    taken.current = { id: note?.id, hash: note?.bodyHash, written: false };
   }, [note?.id, note?.body, note?.bodyHash]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const scheduleSave = (nextBody: string) => {
     setBody(nextBody);
     bodyRef.current = nextBody;
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(async () => {
+    taken.current.written = true;
+    // Of the note it is written in: by the time it goes out the one on screen
+    // may be another.
+    const { hash } = taken.current;
+    const send = () => saveBody(id, nextBody, hash);
+    if (pending.current) clearTimeout(pending.current.timer);
+    const timer = setTimeout(async () => {
+      pending.current = null;
       setSaving(true);
       try {
-        await saveBody(id, nextBody, taken.current.hash);
+        await send();
       } catch (e) {
         toast.error(t("work:notes.errSaveNote"), { description: String(e) });
       } finally {
         setSaving(false);
-        // Without this, `timer.current` keeps pointing at an already-fired
-        // timeout. The unmount-flush effect below only checks truthiness, so
-        // it would then re-save on every later unmount — including with
-        // whatever stale body happened to be in the ref at that point, even
-        // though this save already completed and nothing is pending.
-        timer.current = null;
       }
     }, AUTOSAVE_DELAY_MS);
+    pending.current = { timer, send };
   };
 
   useEffect(() => () => {
     // Flush a pending save instead of dropping the last few keystrokes when the
-    // user navigates away before the debounce fires. Reads the ref, not the
-    // `body` state — see the comment on bodyRef's declaration for why the
-    // state variable can't be trusted here.
-    if (timer.current) {
-      clearTimeout(timer.current);
-      saveBody(id, bodyRef.current, taken.current.hash).catch(() => {});
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // user navigates away before the debounce fires.
+    if (!pending.current) return;
+    clearTimeout(pending.current.timer);
+    pending.current.send().catch(() => {});
+    pending.current = null;
   }, [id]);
 
   // Los bloques de página dicen el título de hoy (ver `syncPageTitles`). Una
