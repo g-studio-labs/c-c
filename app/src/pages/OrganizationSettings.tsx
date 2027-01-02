@@ -149,6 +149,8 @@ export default function OrganizationSettings() {
     setLoading(true);
     try {
       const { members, invitations } = await loadRoster(orgId);
+      // Another organization was chosen meanwhile: these are not its people.
+      if (useOrgsStore.getState().currentOrgId !== orgId) return;
       setMembers(members);
       setInvites(invitations);
     } catch (e) {
