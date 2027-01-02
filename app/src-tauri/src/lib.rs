@@ -9,6 +9,7 @@ mod api_client;
 mod comms_bridge;
 mod core_bridge;
 mod library_bridge;
+mod org_bridge;
 mod download;
 mod http_client;
 mod notify;
@@ -763,6 +764,8 @@ pub fn run() {
             tasks_bridge::tasks_ask,
             tasks_bridge::tasks_state,
             comms_bridge::comms,
+            org_bridge::org_ask,
+            org_bridge::org_state,
             open_attachment,
             save_attachment,
             read_dropped_file,

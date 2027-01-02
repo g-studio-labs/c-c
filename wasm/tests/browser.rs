@@ -13,6 +13,7 @@ use std::time::Duration;
 use cac_core::{ApiError, Config, Connection, Core, NoListener, Storage, SESSION_KEY};
 use cac_web::storage::LocalStorage;
 use cac_web::CacCore;
+use serde::Serialize;
 use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -125,6 +126,26 @@ async fn someone_comes_in_and_sees_their_work() {
     assert_eq!(work["tasks"].as_array().unwrap().len(), 2);
     assert_eq!(work["tasks"][0]["dueDay"], "2026-12-30");
     until("the page hears its work", || ana.heard(|event| event["kind"] == "myWork" && event["state"]["tasks"][0]["title"] == "Task 1")).await;
+}
+
+/// Breakages it catches: a view that crosses as a `Map`, in which the page
+/// finds nothing; a refusal that loses its code on the way.
+#[wasm_bindgen_test]
+async fn the_organizations_are_asked_by_one_door() {
+    let ana = signed_in("org-door").await;
+    let ask = |question: Value| ana.core.ask_org(question.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).unwrap());
+
+    ask(json!({ "ask": "loadOrgs" })).await.unwrap();
+    let view = ana.core.orgs();
+    let rights = js_sys::Reflect::get(&view, &"rights".into()).unwrap();
+    let of_one = js_sys::Reflect::get(&rights, &"o1".into()).unwrap();
+    assert_eq!(js_sys::Reflect::get(&of_one, &"manage".into()).unwrap(), true);
+    until("the page hears them", || ana.heard(|event| event["kind"] == "orgs" && event["state"]["rights"]["o1"]["manage"] == true)).await;
+
+    let input = json!({ "slug": "x y", "name": "", "description": "", "body": "" });
+    let error = ask(json!({ "ask": "createSkill", "orgId": "o1", "input": input })).await.unwrap_err();
+    let code = js_sys::Reflect::get(&error, &"code".into()).unwrap().as_string().unwrap();
+    assert!(code.starts_with("org:skills.err"), "{code}");
 }
 
 /// The whole entrance: everything that is spawned, awaited and timed on the

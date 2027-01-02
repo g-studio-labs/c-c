@@ -7,11 +7,14 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat::query_escaped;
 use crate::docs::Docs;
 use crate::texts::{text_with, Locale};
+use crate::{ApiError, Core};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentServerRef {
     pub id: String,
@@ -21,6 +24,7 @@ pub struct IncidentServerRef {
 /// Lo que ya mordió en un servidor, sin cuerpo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentSummary {
     pub id: String,
@@ -50,6 +54,7 @@ impl IncidentSummary {
 /// Un commit que arregla (o causó) un incidente.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentCommit {
     pub sha: String,
@@ -69,6 +74,7 @@ impl IncidentCommit {
 /// Un incidente entero, tal como lo manda `GET /api/v1/incidents/{id}`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct IncidentDetail {
     #[serde(default)]
@@ -118,16 +124,33 @@ struct Page {
     incidents: Vec<IncidentSummary>,
 }
 
+impl Core {
+    async fn incidents_at(&self, path: &str) -> Result<Vec<IncidentSummary>, ApiError> {
+        Ok(open_first(self.get::<Page>(path).await?.incidents))
+    }
+
+    pub async fn node_incidents(&self, node: &str) -> Result<Vec<IncidentSummary>, ApiError> {
+        self.incidents_at(&format!("/api/v1/incidents/?node={}", query_escaped(node))).await
+    }
+
+    pub async fn server_incidents(&self, server_id: &str) -> Result<Vec<IncidentSummary>, ApiError> {
+        self.incidents_at(&format!("/api/v1/servers/{}/incidents", query_escaped(server_id))).await
+    }
+
+    pub async fn incident(&self, id: &str) -> Result<IncidentDetail, ApiError> {
+        self.get(&format!("/api/v1/incidents/{}", query_escaped(id))).await
+    }
+}
+
 impl Docs {
     /// Trae los incidentes del nodo abierto. Un fallo los deja vacíos.
     pub(crate) async fn load_incidents(&self) {
         let Some(target) = self.state().target else { return };
-        let path = format!("/api/v1/incidents/?node={}", target.id);
-        let found = self.core.get::<Page>(&path).await.map(|page| page.incidents).unwrap_or_default();
+        let found = self.core.node_incidents(&target.id).await.unwrap_or_default();
         if self.state().target.as_ref().map(|now| now.id.as_str()) != Some(target.id.as_str()) {
             return;
         }
-        self.update(|state| state.incidents = open_first(found));
+        self.update(|state| state.incidents = found);
     }
 
     /// Abre o cierra un incidente; al abrirlo por primera vez trae su cuerpo.
@@ -139,7 +162,7 @@ impl Docs {
         if !open || self.state().incident_details.contains_key(id) {
             return;
         }
-        if let Ok(detail) = self.core.get::<IncidentDetail>(&format!("/api/v1/incidents/{id}")).await {
+        if let Ok(detail) = self.core.incident(id).await {
             self.update(|state| {
                 state.incident_details.insert(id.to_string(), detail);
             });

@@ -10,8 +10,11 @@ import { legacySession, useAuthStore } from "@/store/auth.store";
 import { useConnectionStore } from "@/store/connection.store";
 import { connectActivityToCore } from "@/store/activity.store";
 import { connectMyWorkToCore } from "@/store/mywork.store";
+import { connectInvitationsToCore } from "@/store/invitations.store";
+import { connectOrgSkillsToCore } from "@/store/org-skills.store";
 import { connectOrgsToCore } from "@/store/orgs.store";
 import { connectTasksToCore } from "@/store/tasks.store";
+import { connectUsersToCore } from "@/store/users.store";
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? "https://cac.guz-studio.dev";
 
@@ -57,6 +60,9 @@ export async function startCoreSession(): Promise<void> {
   await core.on("connection", ({ status, failures, lastError }) =>
     useConnectionStore.setState({ stream: status, failures, lastError }),
   );
+  await connectUsersToCore();
+  await connectInvitationsToCore();
+  await connectOrgSkillsToCore();
   await connectOrgsToCore();
   // «Mi trabajo» también vive en el core. Si esto falla la app arranca igual:
   // la pantalla se queda sin lista, no sin sesión.

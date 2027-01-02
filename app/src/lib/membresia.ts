@@ -1,26 +1,15 @@
-import { refreshAccessToken } from "@/lib/api";
-import { useOrgsStore } from "@/store/orgs.store";
+import { askOrg } from "@/lib/core/org";
 import { useTasksStore } from "@/store/tasks.store";
 
 /**
- * Adoptar un cambio de pertenencia sin volver a entrar.
+ * Adopts a change of membership without signing in again. Renewing the token
+ * and then reading the organizations is of the core (`reload_membership`).
  *
- * **Primero el token, y ése es todo el arreglo.** El que hay en memoria sigue
- * diciendo que no perteneces —lo firmó el servidor antes de que te añadieran—
- * así que pedir las organizaciones antes de renovarlo devuelve exactamente la
- * lista de antes y deja la pantalla igual. Que es el síntoma que se venía a
- * quitar, reproducido por hacer las cosas en el orden cómodo.
- *
- * Función con nombre y fuera del conmutador de eventos porque lo que hay que
- * poder comprobar es **el orden**, y un orden metido en un `case` sólo se puede
- * comprobar leyendo el fuente.
+ * It is asked also where the event stream is the core's and has already
+ * started it: the tree is read with the token, so it has to wait for the new
+ * one, and that end is only known by asking.
  */
 export async function adoptarMembresia(): Promise<void> {
-  await refreshAccessToken();
-  // `fetchOrgs` se encarga del caso feo: si la organización que estabas mirando
-  // es de la que te acaban de sacar, salta a otra en vez de dejarte en una donde
-  // cada petición daría error sin explicar por qué.
-  await useOrgsStore.getState().fetchOrgs();
-  // El árbol es de la organización, así que también miente.
+  await askOrg({ ask: "reloadMembership" });
   await useTasksStore.getState().fetchTree();
 }

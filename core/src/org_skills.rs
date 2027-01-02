@@ -33,6 +33,7 @@ const BUILTIN_SKILL_SLUGS: [&str; 7] = [
 /// A text file under `scripts/` or `references/` bundled with an organization skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillFile {
     #[serde(default)]
@@ -44,6 +45,7 @@ pub struct OrgSkillFile {
 /// A same-org active decision resolved when rendering a skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDecisionRef {
     #[serde(default)]
@@ -63,6 +65,7 @@ pub struct OrgSkillDecisionRef {
 /// Lightweight metadata for a version snapshot in skill history.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillVersionSummary {
     #[serde(default)]
@@ -84,6 +87,7 @@ pub struct OrgSkillVersionSummary {
 /// Organization skill summary returned by `GET /api/v1/orgs/{orgId}/skills`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillSummary {
     #[serde(default)]
@@ -121,6 +125,7 @@ pub struct OrgSkillSummary {
 /// Full organization skill detail returned by `GET /api/v1/orgs/{orgId}/skills/{slugOrId}`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDetail {
     #[serde(default)]
@@ -168,6 +173,7 @@ pub struct OrgSkillDetail {
 /// Payload for creating or updating an organization skill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillInput {
     #[serde(default)]
@@ -259,6 +265,7 @@ impl OrgSkillInput {
 /// Decision search hit candidate for linking into a skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDecisionCandidate {
     #[serde(default)]
@@ -272,6 +279,7 @@ pub struct OrgSkillDecisionCandidate {
 /// Shared organization skills state emitted to listeners on every change.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillsState {
     pub org_id: Option<String>,

@@ -1,4 +1,4 @@
-import { api } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 import { useLocaleStore, type LocalePreference } from "@/store/locale.store";
 import type { Session } from "@/types/auth";
 
@@ -33,15 +33,9 @@ export async function chooseLocale(preference: LocalePreference): Promise<void> 
   // ordenador tienes— y lo que significa es «no he elegido», que es justo lo
   // que dice una columna vacía.
   const locale = preference === "system" ? "" : preference;
-  // `try` y no `.catch`, y la diferencia importa: `.catch` sólo atrapa la
-  // promesa rechazada, y una llamada que reviente **antes** de devolverla —el
-  // cliente sin montar, que es justo lo que pasa en una prueba que sólo simula
-  // media API— se escapa por el lado. Lo destapó la suite entera.
-  //
-  // Que la promesa no rechace nunca es parte del contrato y no un detalle:
-  // quien llama es un `onClick`, que no tiene dónde atrapar nada.
+  // It never rejects: who calls is an `onClick`, with nowhere to catch it.
   try {
-    await api.patch("/api/v1/auth/locale", { locale });
+    await askOrg({ ask: "setLanguage", tag: locale });
   } catch {
     // El idioma ya cambió en esta máquina. Lo único que se pierde es que la
     // otra tarde en enterarse, y por eso no se enseña nada.

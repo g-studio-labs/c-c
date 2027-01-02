@@ -2,6 +2,7 @@ import type { LibraryAnswer, LibraryChange } from "cac-web";
 
 import type { CoreBridge, CoreStates, Reply, SessionView, WorkState } from "./bridge";
 import type { TasksView } from "./tasks";
+import type { OrgPieces } from "./org";
 
 /** The commands of `app/src-tauri/src/core_bridge.rs`. */
 async function call<T = void>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -22,6 +23,10 @@ const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   comms: "core://comms",
   voice: "core://voice",
   callLists: "core://calls",
+  orgs: "core://orgs",
+  users: "core://users",
+  invitations: "core://invitations",
+  orgSkills: "core://org-skills",
 };
 
 /** One behind another: the commands do not promise the order they arrive in. */
@@ -86,5 +91,12 @@ export const tauriBridge: CoreBridge = {
   relay: {
     heard: (event, data) => tellNext("core_heard", { event, data }),
     caughtUp: () => tellNext("core_caught_up"),
+  },
+
+  // `app/src-tauri/src/org_bridge.rs`.
+  org: {
+    ask: (question) => call<unknown>("org_ask", { ask: question }),
+    state: () => call<OrgPieces>("org_state"),
+    lookAt: (orgId) => call("org_ask", { ask: { ask: "lookAtOrg", orgId } }),
   },
 };

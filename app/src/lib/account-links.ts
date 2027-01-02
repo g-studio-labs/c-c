@@ -1,5 +1,7 @@
 import { api } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 import { isWebBuild } from "@/lib/platform";
+import { useLocaleStore } from "@/store/locale.store";
 import type { APIResponse, AuthResponse } from "@/types/auth";
 
 /**
@@ -46,9 +48,7 @@ export const publicAccount = {
       "link-invalid",
     ),
 
-  forgot: async (login: string) => {
-    await api.post<APIResponse<unknown>>("/api/v1/public/account/forgot", { login: login.trim() }, false);
-  },
+  forgot: (login: string) => askOrg({ ask: "forgotPassword", login, locale: useLocaleStore.getState().resolved }),
 
   reset: async (token: string, password: string) =>
     must(

@@ -57,7 +57,7 @@ export default function OrgInvitations({
   const revokeInvitation = useOrgsStore((s) => s.revokeInvitation);
   const resendInvitation = useOrgsStore((s) => s.resendInvitation);
   const listOrgInvitations = useOrgsStore((s) => s.listOrgInvitations);
-  const addMember = useOrgsStore((s) => s.addMember);
+  const addOrInvite = useOrgsStore((s) => s.addOrInvite);
 
   const [picked, setPicked] = useState<{ id: string; username: string } | null>(null);
   const [pickerKey, setPickerKey] = useState(0);
@@ -69,14 +69,18 @@ export default function OrgInvitations({
     setPickerKey((k) => k + 1);
   };
 
+  const invited = (who: string) => {
+    toast.success(t("common:last.invitedTo", { who, org: orgName }));
+    limpiar();
+    setInvites(() => []);
+    listOrgInvitations(orgId).then((i) => setInvites(() => i)).catch(() => {});
+  };
+
   const invitar = async () => {
     if (!picked) return;
     try {
       await createInvitation(orgId, { userId: picked.id, role });
-      toast.success(t("common:last.invitedTo", { who: picked.username, org: orgName }));
-      limpiar();
-      setInvites(() => []);
-      listOrgInvitations(orgId).then((i) => setInvites(() => i)).catch(() => {});
+      invited(picked.username);
     } catch (e) {
       toast.error(t("org:errInvite"), {
         description: e instanceof Error ? e.message : undefined,
@@ -87,18 +91,16 @@ export default function OrgInvitations({
   const anadirDirecto = async () => {
     if (!picked) return;
     try {
-      await addMember(orgId, { userId: picked.id, role });
+      // Somebody who is not of your people has to accept: the core invites them.
+      if ((await addOrInvite(orgId, { userId: picked.id, role })) === "invited") {
+        toast.info(t("org:inviteInstead", { who: picked.username }));
+        invited(picked.username);
+        return;
+      }
       toast.success(t("common:last.addedTo", { who: picked.username, org: orgName }));
       limpiar();
       onAdded();
     } catch (e) {
-      // Sin aceptar sólo entra quien ya es de tu gente (de otra org que
-      // administras). A los demás se les invita, y eso es lo que se hace.
-      if (e instanceof Error && e.message === "invite-required") {
-        toast.info(t("org:inviteInstead", { who: picked.username }));
-        await invitar();
-        return;
-      }
       toast.error(t("org:errAddUser"), {
         description: e instanceof Error ? e.message : undefined,
       });

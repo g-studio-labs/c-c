@@ -53,6 +53,7 @@ beforeEach(() => {
   useOrgsStore.setState({
     orgs: [{ id: "org-1", name: "Uno", slug: "uno", role: "admin", memberCount: 3 }],
     currentOrgId: "org-1",
+    rights: { "org-1": { manage: true, writeSkills: true, delete: false, tabs: ["members", "invites", "general"] } },
   } as never);
   useAuthStore.setState({
     session: { id: "u-1", username: "ana", superadmin: false },

@@ -8,9 +8,3 @@ export interface AccessToken {
   /** Empty or absent means read-only. */
   scopes?: string[];
 }
-
-export interface CreateTokenResult {
-  token: AccessToken;
-  /** Plaintext token — returned once, at creation. Never stored by cac. */
-  value: string;
-}

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Core;
+use crate::{ApiError, Core};
 
 const STORAGE_KEY: &str = "orgs";
 
@@ -148,6 +148,16 @@ impl Orgs {
         self.core.own().orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
     }
 
+    /// The one another app remembered, if the core has none yet. Whether it is
+    /// theirs is known when they load.
+    pub(crate) fn take_remembered(&self, org_id: &str) {
+        if org_id.is_empty() || self.state().current_org_id.is_some() {
+            return;
+        }
+        self.update(|state| state.current_org_id = Some(org_id.to_string()));
+        self.remember();
+    }
+
     pub(crate) fn remember_current(&self) {
         self.remember();
     }
@@ -165,7 +175,13 @@ impl Orgs {
     /// o es la primera vez— la primera de la lista. Quedarse con una que ya
     /// no es suya dejaría todas las pantallas pidiendo datos de una
     /// organización que el servidor le niega.
+    ///
+    /// Un fallo queda en el estado.
     pub async fn load(&self) {
+        let _ = self.try_load().await;
+    }
+
+    pub(crate) async fn try_load(&self) -> Result<(), ApiError> {
         self.update(|state| {
             state.loading = true;
             state.error = None;
@@ -184,6 +200,7 @@ impl Orgs {
                     state.loading = false;
                 });
                 self.remember();
+                Ok(())
             }
             // La lista que hubiera se queda: un fallo de red no es «no
             // perteneces a ninguna».
@@ -195,6 +212,7 @@ impl Orgs {
                 if !self.core.is_gone() {
                     self.core.stream().heal_orgs();
                 }
+                Err(error)
             }
         }
     }

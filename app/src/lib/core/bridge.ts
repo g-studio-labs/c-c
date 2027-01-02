@@ -2,6 +2,7 @@ import type { LibraryAnswer, LibraryAsk, LibraryChange } from "cac-web";
 
 import { isTauri } from "@/lib/platform";
 import type { CallListsState, VoiceState } from "cac-web";
+import type { OrgAsk, InvitationsState, OrgRights, OrgSkillsState, UsersState } from "cac-web";
 import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
 import type { OpenTask } from "@/types/task";
@@ -10,6 +11,7 @@ import type { CommsAction, CommsEvent } from "cac-web";
 import type { ActivityView, OpenListState, TaskAsk, TaskState, TreeState } from "cac-web";
 
 import type { TasksView } from "./tasks";
+import type { OrgPieces } from "./org";
 import { tauriBridge } from "./tauri";
 import { webBridge } from "./web";
 
@@ -18,7 +20,7 @@ import { webBridge } from "./web";
  * desktop and as WebAssembly in a browser. The stores ask this and do not know
  * which one they got.
  *
- * What only one of them has is a piece that may be missing (`orgs`, `stream`,
+ * What only one of them has is a piece that may be missing (`stream`,
  * `relay`, `adoptSession`), never a question about where we are.
  */
 export interface CoreBridge {
@@ -70,10 +72,12 @@ export interface CoreBridge {
   /** See `./comms`. */
   comms(action: CommsAction): Promise<unknown>;
 
-  orgs?: {
-    state(): OrgsView;
-    load(): Promise<void>;
-    setCurrent(orgId: string): void;
+  /** Organizations and the account: one door for what is asked (`askOrg`, in `./org`). */
+  org: {
+    ask(question: OrgAsk): Promise<unknown>;
+    state(): Promise<OrgPieces>;
+    /** In the web it has happened when this returns. */
+    lookAt(orgId: string): Promise<void>;
   };
 
   /** The one event stream, where it is the core's. */
@@ -109,6 +113,8 @@ export interface OrgsView {
   currentOrgId: string | null;
   loading: boolean;
   error: string | null;
+  /** What whoever is in may do in each, by its id. */
+  rights: Record<string, OrgRights>;
 }
 
 export interface WorkState {
@@ -137,6 +143,9 @@ export interface CoreStates {
   task: TaskState;
   activity: ActivityView | null;
   orgs: OrgsView;
+  users: UsersState;
+  invitations: InvitationsState;
+  orgSkills: OrgSkillsState;
   connection: ConnectionView;
   comms: CommsEvent;
   voice: VoiceState;

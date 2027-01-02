@@ -1,4 +1,4 @@
-import type { CallListsState, CoreEvent, MyWorkState, OrgsState, VoiceState } from "cac-web";
+import type { CallListsState, CoreEvent, MyWorkState, OrgsView, VoiceState } from "cac-web";
 
 /**
  * Stands where the compiled core goes (`vitest.config.ts`). It remembers what
@@ -15,7 +15,11 @@ export const noWork: MyWorkState = {
   lens: "assigned", scope: null, orgId: null, includeClosed: false, tasks: [],
   loading: false, error: null, loadedKey: null, brief: null,
 } as never;
-export const noOrgs: OrgsState = { orgs: [], currentOrgId: null, loading: false, error: null };
+export const noOrgs: OrgsView = { orgs: [], currentOrgId: null, loading: false, error: null, rights: {} };
+const noSkills = {
+  orgId: null, skills: [], loading: false, error: null, selectedSlug: null, selectedVersion: null,
+  detail: null, detailLoading: false, detailError: null,
+};
 /** Outside any call, as the core says it. */
 export const noCall: VoiceState = {
   phase: "Out", space_id: null, meet_id: null, meet_space_id: null, session_id: null, title: null, visitor: false,
@@ -31,7 +35,9 @@ export const noCallLists: CallListsState = {
   canRecord: {}, recordings: {}, loadingRecordings: [], invites: {}, meetingsOrg: null, meetings: [], loadingMeetings: false, agenda: [],
 };
 
-const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs, voice: noCall, callLists: noCallLists, request: { status: 200, body: "" },
+const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs,
+  users: { users: [], loading: false, error: null }, invitations: { pending: [], loading: false }, orgSkills: noSkills, askOrg: null,
+  voice: noCall, callLists: noCallLists, request: { status: 200, body: "" },
   tree: { spaces: [], general: null, orgId: null, loading: false, docMarks: {}, decided: {} },
   openList: { listId: null, board: null, loading: false },
   task: { taskId: null, detail: null, statuses: [], tags: [], team: [], agents: [], loading: false, crash: "No" },

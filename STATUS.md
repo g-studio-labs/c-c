@@ -36,6 +36,11 @@ dice.
   (`app/src/lib/voice-engine/browser.ts`; en Tauri, `voice.rs`). De paso, sacar a
   un invitado vuelve a funcionar: la identidad iba escapada y el servidor la
   rechazaba.
+- **Organización y cuenta** (818, `core/src/org_asks.rs`): usuarios, invitaciones,
+  organizaciones y sus permisos, skills, GitHub, perfil, contraseña, dispositivos,
+  tokens, passkeys, avisos push, ⌘K e incidentes. Se quedan en la página las
+  ceremonias del navegador (WebAuthn y suscribirse a push) y las páginas sin
+  sesión (bienvenida, contraseña nueva).
 
 El stream de Tauri no es del core: le pasa **todo** lo que oye (`core_heard`), sin
 elegir en la página qué le toca.

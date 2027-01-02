@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use cac_core::comms_page::CommsEvent;
-use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, ConnectionState, Core, InboxState, LibraryChange, Listener, MyWorkState, OpenListState};
-use cac_core::{OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, VoiceState, WallState};
+use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, ConnectionState, Core, InboxState, InvitationsState, LibraryChange, Listener, MyWorkState, OpenListState};
+use cac_core::{OrgSkillsState, OrgsState, OrgsView, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, UsersState, VoiceState, WallState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -34,7 +34,10 @@ impl SessionView {
 #[serde(tag = "kind", content = "state", rename_all = "camelCase")]
 pub enum CoreEvent {
     Session(SessionView),
-    Orgs(OrgsState),
+    Orgs(OrgsView),
+    Users(UsersState),
+    Invitations(InvitationsState),
+    OrgSkills(OrgSkillsState),
     MyWork(MyWorkState),
     Library(LibraryChange),
     Tree(TreeState),
@@ -84,12 +87,24 @@ impl Forward {
 
 impl Listener for Forward {
     fn session_changed(&self, _: Option<Session>) {
+        // What may be done in each organization depends on who it is. Before the
+        // session, which is told last: whoever hears it finds the rest in place.
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
         // Read again and not taken from the argument, so that the token and
         // the person come from the same picture.
         self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Session(SessionView::of(core))));
     }
-    fn orgs_changed(&self, state: OrgsState) {
-        self.send(|_| Some(CoreEvent::Orgs(state)));
+    fn orgs_changed(&self, _: OrgsState) {
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
+    }
+    fn users_changed(&self, state: UsersState) {
+        self.send(|_| Some(CoreEvent::Users(state)));
+    }
+    fn invitations_changed(&self, state: InvitationsState) {
+        self.send(|_| Some(CoreEvent::Invitations(state)));
+    }
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        self.send(|_| Some(CoreEvent::OrgSkills(state)));
     }
     fn my_work_changed(&self, state: MyWorkState) {
         self.send(|_| Some(CoreEvent::MyWork(state)));

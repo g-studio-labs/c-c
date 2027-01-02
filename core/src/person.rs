@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::Held;
-use crate::{activity, call_lists, chat, collections, comms, counters, inbox, library, notes, notice, notice_prefs, open_list, org_skills, overview, requests, voice, wall};
+use crate::{activity, call_lists, chat, collections, comms, counters, inbox, library, notes, notice, notice_prefs, open_list, org_admin, org_skills, overview, requests, users, voice, wall};
 use crate::{ApiError, ConnectionState, Core, DocsState, Listener, MyWorkState, OrgsState, TaskState, TreeState};
 #[cfg(feature = "servers")]
 use crate::platform;
@@ -52,6 +52,8 @@ pub(crate) struct Person {
     pub(crate) saving_drafts: AtomicBool,
     /// Ya hay quien está volviendo a pedir las organizaciones.
     pub(crate) healing_orgs: AtomicBool,
+    pub(crate) users: Mutex<users::UsersState>,
+    pub(crate) invitations: Mutex<org_admin::InvitationsState>,
     pub(crate) org_skills: Mutex<org_skills::OrgSkillsState>,
     pub(crate) org_skills_turn: AtomicU64,
     pub(crate) org_skills_detail_turn: AtomicU64,
@@ -319,6 +321,8 @@ impl Core {
         self.tell(|to| to.wall_changed(self.wall().state()));
         self.tell(|to| to.overview_changed(self.overview().state()));
         self.tell(|to| to.org_skills_changed(self.org_skills().state()));
+        self.tell(|to| to.users_changed(self.users().state()));
+        self.tell(|to| to.invitations_changed(self.orgs().invitations()));
         self.tell(|to| to.voice_changed(self.voice().state()));
         self.tell(|to| to.call_lists_changed(self.call_lists().state()));
         #[cfg(feature = "servers")]

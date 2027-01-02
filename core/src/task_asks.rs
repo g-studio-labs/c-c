@@ -136,6 +136,13 @@ pub struct AskError {
     pub message: String,
 }
 
+impl AskError {
+    /// Said no before asking the server.
+    pub(crate) fn refused(code: &str) -> Self {
+        Self { code: code.into(), status: 0, message: code.into() }
+    }
+}
+
 impl From<&ApiError> for AskError {
     fn from(error: &ApiError) -> Self {
         Self { code: error.code().to_string(), status: error.status(), message: error.to_string() }

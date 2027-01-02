@@ -103,36 +103,80 @@ describe("the mirrors", () => {
 describe("the organizations", () => {
   it("are asked to the core, which keeps the chosen one: here it is not stored", async () => {
     localStorage.setItem("cac-orgs", "of the core");
-    const { startCore, answers, asked, orgs } = await page();
+    const { startCore, asked, orgs } = await page();
     await startCore();
-    answers.orgs = { orgs: [org("o1"), org("o2")], currentOrgId: "o1", loading: false, error: null };
     await orgs.getState().fetchOrgs();
+    expect(asked).toContainEqual(["askOrg", { ask: "loadOrgs" }]);
     orgs.getState().setCurrentOrg("o2");
     expect(orgs.getState().currentOrgId).toBe("o2");
     expect(asked).toContainEqual(["setCurrentOrg", "o2"]);
     expect(localStorage.getItem("cac-orgs")).toBe("of the core");
   });
 
-  it("a new one is known to the core before it is looked at", async () => {
-    const { startCore, answers, asked, orgs } = await page({
-      request: { status: 200, body: JSON.stringify({ success: true, data: org("new") }) },
-      refresh: "a-3",
-    });
+  // Breakage: the rights staying as they were after the role changed, which
+  // leaves the buttons of somebody who no longer runs it.
+  it("come with what may be done in each", async () => {
+    const may = (manage: boolean) => ({ o1: { manage, writeSkills: manage, delete: false, tabs: ["members"] } });
+    const view = { orgs: [org("o1")] as never, currentOrgId: "o1", loading: false, error: null };
+    const { startCore, orgs, say } = await page({ orgs: { ...view, rights: may(true) } });
     await startCore();
-    answers.orgs = { orgs: [org("o1"), org("new")], currentOrgId: "o1", loading: false, error: null };
-    asked.length = 0;
-    await orgs.getState().createOrg({ name: "new" } as never);
-    const steps = asked.map(([what]) => what).filter((what) => what !== "orgs");
-    expect(steps).toEqual(["request", "refresh", "loadOrgs", "setCurrentOrg"]);
-    expect(orgs.getState().currentOrgId).toBe("new");
-    expect(orgs.getState().orgs.map((o) => o.id)).toEqual(["o1", "new"]);
+    expect(orgs.getState().rights.o1?.manage).toBe(true);
+    say({ kind: "orgs", state: { ...view, rights: may(false) } });
+    expect(orgs.getState().rights.o1?.manage).toBe(false);
   });
 
-  it("not being able to bring them is told to whoever asked", async () => {
-    const { startCore, answers, orgs } = await page();
+  it("the people, the invitations and the skills follow the core", async () => {
+    const { startCore, say } = await page();
     await startCore();
-    answers.orgs = { orgs: [], currentOrgId: null, loading: false, error: "no route" };
-    await expect(orgs.getState().fetchOrgs()).rejects.toThrow("no route");
+    const { useUsersStore } = await import("@/store/users.store");
+    const { useInvitationsStore } = await import("@/store/invitations.store");
+    const { useOrgSkillsStore } = await import("@/store/org-skills.store");
+    say({ kind: "users", state: { users: [{ id: "u9" }], loading: false, error: null } } as never);
+    say({ kind: "invitations", state: { pending: [{ id: "i9" }], loading: false } } as never);
+    say({ kind: "orgSkills", state: { orgId: "o9" } } as never);
+    expect(useUsersStore.getState().users[0]?.id).toBe("u9");
+    expect(useInvitationsStore.getState().pending[0]?.id).toBe("i9");
+    expect(useOrgSkillsStore.getState().orgId).toBe("o9");
+  });
+});
+
+/** What the core refuses, as it crosses. */
+const refuses = (code: string, status: number, message = code) => () => {
+  throw { code, status, message };
+};
+
+describe("what the core refuses", () => {
+  // Breakages: the code of the server shown as it is; the phrase of an unknown
+  // one lost; a rule of the core told by its key.
+  it.each([
+    ["a code of the catalogue", refuses("already-member", 409), "already-member", "Already a member of this organization."],
+    ["one nobody knows", refuses("brand-new", 400, "Something new"), "brand-new", "Something new"],
+    ["a rule of the form", refuses("org:skills.errRequiredFields", 0), "org:skills.errRequiredFields", /^[^:]*required[^:]*$/i],
+    ["no answer", refuses("network-error", 0), "network-error", "network-error"],
+  ])("%s", async (_, askOrg, code, phrase) => {
+    const { startCore, orgs } = await page({ askOrg });
+    await startCore();
+    const error = await orgs.getState().deleteOrg("o1").catch((e) => e);
+    expect(error.code).toBe(code);
+    expect(error.message).toMatch(phrase);
+  });
+
+  // Breakage: these calls not saying how the link is, with the indicator of
+  // the connection staying as it was before.
+  it("says how the link is", async () => {
+    const { startCore, orgs, connection, answers } = await page({ askOrg: refuses("network-error", 0) });
+    await startCore();
+    const markFail = vi.spyOn(connection.getState(), "markFail");
+    const markOk = vi.spyOn(connection.getState(), "markOk");
+    const loading = () => orgs.getState().fetchOrgs().catch(() => {});
+    await loading();
+    expect([markFail.mock.calls.length, markOk.mock.calls.length]).toEqual([1, 0]);
+    answers.askOrg = refuses("already-member", 409);
+    await loading();
+    expect([markFail.mock.calls.length, markOk.mock.calls.length]).toEqual([1, 1]);
+    answers.askOrg = refuses("internal", 500);
+    await loading();
+    expect([markFail.mock.calls.length, markOk.mock.calls.length]).toEqual([2, 1]);
   });
 });
 

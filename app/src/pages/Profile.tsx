@@ -6,11 +6,10 @@ import { PasskeysSection } from "@/components/PasskeysSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { api, refreshSession } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 import { useT } from "@/lib/i18n";
 import { isWebBuild } from "@/lib/platform";
 import { useAuthStore } from "@/store/auth.store";
-import type { APIResponse } from "@/types/auth";
 
 /**
  * Tus propios datos.
@@ -42,14 +41,8 @@ export default function Profile() {
   const guardar = async () => {
     setGuardando(true);
     try {
-      await api.patch<APIResponse<unknown>>("/api/v1/auth/me", {
-        name: name.trim(),
-        email: email.trim(),
-      });
-      // Y se relee la sesión: el nombre se pinta desde ahí en el menú de la
-      // cuenta y en media aplicación, así que sin esto se guardaría bien y se
-      // seguiría viendo el de antes hasta reiniciar.
-      await refreshSession();
+      // The core keeps the session with the new name, and it is painted from there.
+      await askOrg({ ask: "updateProfile", name, email });
       toast.success(t("nav:profile.saved"));
     } catch (e) {
       toast.error(t("nav:profile.errSave"), {

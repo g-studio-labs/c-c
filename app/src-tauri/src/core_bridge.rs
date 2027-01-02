@@ -9,13 +9,14 @@
 use std::sync::{Arc, OnceLock};
 
 use cac_core::comms_page::CommsEvent;
-use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, Config, Core, FileStorage, InboxState, Listener, MyWorkState, OpenListState};
-use cac_core::{RequestsState, Session, TaskState, ThreadState, TreeState, VoiceState, WallState, WorkLens, WorkScope};
+use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, Config, Core, FileStorage, InboxState, InvitationsState, Listener, MyWorkState, OpenListState, OrgSkillsState, OrgsState};
+use cac_core::{RequestsState, Session, TaskState, ThreadState, TreeState, UsersState, VoiceState, WallState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::calls_bridge;
 use crate::comms_bridge::tell;
+use crate::org_bridge;
 use crate::tasks_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
@@ -74,6 +75,9 @@ impl Listener for Forward {
         // Se vuelve a leer del core en vez de usar el argumento: el evento
         // lleva también el token, y así los dos salen de la misma foto.
         if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            // What may be done in each organization depends on who it is. Before
+            // the session, which is told last.
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
             let _ = self.app.emit(SESSION_EVENT, view(core));
         }
     }
@@ -129,6 +133,24 @@ impl Listener for Forward {
 
     fn call_lists_changed(&self, state: CallListsState) {
         let _ = self.app.emit(calls_bridge::LISTS_EVENT, state);
+    }
+
+    fn orgs_changed(&self, _: OrgsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
+        }
+    }
+
+    fn users_changed(&self, state: UsersState) {
+        let _ = self.app.emit(org_bridge::USERS_EVENT, state);
+    }
+
+    fn invitations_changed(&self, state: InvitationsState) {
+        let _ = self.app.emit(org_bridge::INVITATIONS_EVENT, state);
+    }
+
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        let _ = self.app.emit(org_bridge::ORG_SKILLS_EVENT, state);
     }
 }
 
