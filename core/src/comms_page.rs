@@ -232,6 +232,12 @@ impl<T: TabItem + Clone + Serialize> Tab<T> {
 pub(crate) struct PageData {
     /// Which of the places the page said is the last one.
     look: u64,
+    /// That one, if the server was not there to open it.
+    unopened: Option<CommsPlace>,
+    /// The organization the page asked for last.
+    wanted_org: Option<String>,
+    /// It could not be followed: the list of organizations did not arrive.
+    unfollowed: bool,
     media: Tab<ChatMediaItem>,
     links: Tab<ChatLinkItem>,
     search: Tab<ChatMessage>,
@@ -251,7 +257,14 @@ impl Core {
             Paint => answer(me.page_paint()),
             FollowOrg { org_id } => answer(me.page_org(org_id).await),
             CatchUp { after_cut } => answer(me.stream().catch_up_comms(after_cut)),
-            Heard { event, data } => answer(me.stream().comms_event(&ServerEvent { event, data })),
+            Heard { event, data } => {
+                // A core that hears by itself does this in `Orgs::server_event`.
+                if matches!(event.as_str(), "org:membership" | "org:role") {
+                    let me = me.clone();
+                    crate::rt::spawn(async move { me.page_membership().await });
+                }
+                answer(me.stream().comms_event(&ServerEvent { event, data }))
+            }
 
             Look { at } => answer(me.page_look(at).await?),
             OlderMessages => {
@@ -259,10 +272,15 @@ impl Core {
                 me.chat().take_error().map_or(Ok(Value::Null), Err)
             }
             OpenDirect { org_id, user_id } => {
-                me.page_stand_in(&org_id).await;
+                if !org_id.is_empty() && !me.page_stand_in(&org_id).await? {
+                    return Err(crate::comms::not_found());
+                }
                 answer(me.comms().open_with(&user_id).await?)
             }
-            ReloadDirects => answer(me.counters().reload_directs().await),
+            ReloadDirects => {
+                me.counters().reload_directs().await;
+                answer(())
+            }
             SendMessage { conversation, body, reply_to_id } => answer(me.chat().send(conversation, body, reply_to_id).await?),
             EditMessage { conversation, message_id, body } => answer(me.chat().edit(conversation, message_id, body).await?),
             WithdrawMessage { conversation, message_id } => answer(me.chat().withdraw(conversation, message_id).await?),
@@ -341,24 +359,73 @@ impl Core {
 
     /// Puts the core in the organization of the page. One it has not heard of
     /// (the Tauri page brings the list on its own) is asked for. `false` if it
-    /// is not one of theirs.
-    async fn page_stand_in(&self, org_id: &str) -> bool {
+    /// is not one of theirs, or if the page asked for another meanwhile.
+    async fn page_stand_in(&self, org_id: &str) -> Result<bool, ApiError> {
+        self.page_data(|data| data.wanted_org = Some(org_id.to_string()));
         let state = self.orgs().state();
         if state.current_org_id.as_deref() == Some(org_id) && (state.loading || state.current().is_some()) {
-            return true;
+            return Ok(true);
         }
         if self.orgs().set_current(org_id) {
-            return true;
+            return Ok(true);
         }
+        self.page_reload_orgs().await;
+        let state = self.orgs().state();
+        if state.current().is_some_and(|org| org.id == org_id) {
+            return Ok(true);
+        }
+        match state.error {
+            Some(error) => Err(ApiError::Network(error)),
+            None => Ok(false),
+        }
+    }
+
+    /// Of several lists on their way, the last to arrive must not leave the
+    /// core in the organization whoever asked first wanted.
+    async fn page_reload_orgs(&self) {
         self.orgs().load().await;
-        self.orgs().set_current(org_id)
+        if let Some(wanted) = self.page_data(|data| data.wanted_org.clone()) {
+            self.orgs().set_current(&wanted);
+        }
+    }
+
+    async fn page_membership(&self) {
+        // The token says what they belong to.
+        self.refresh_access_token().await;
+        self.page_reload_orgs().await;
+        self.requests().org_changed();
+    }
+
+    /// What the page asked for while the server was not there.
+    pub(crate) async fn page_retry(&self) {
+        let (unfollowed, org_id) = self.page_data(|data| (std::mem::take(&mut data.unfollowed), data.wanted_org.clone()));
+        if unfollowed {
+            self.page_org(org_id).await;
+        }
+        let (turn, unopened) = self.page_data(|data| (data.look, data.unopened.take()));
+        if let Some(at) = unopened {
+            let _ = self.page_go(turn, at).await;
+        }
     }
 
     async fn page_org(&self, org_id: Option<String>) {
         let org_id = org_id.filter(|id| !id.is_empty());
+        self.page_data(|data| data.unfollowed = false);
         if let Some(org_id) = &org_id {
-            if !self.page_stand_in(org_id).await {
-                return;
+            match self.page_stand_in(org_id).await {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(_) => {
+                    self.page_data(|data| data.unfollowed |= data.wanted_org.as_ref() == Some(org_id));
+                    return;
+                }
+            }
+        } else {
+            self.page_data(|data| data.wanted_org = None);
+            // Taken out of the only one they had.
+            let state = self.orgs().state();
+            if state.current_org_id.is_some() && !state.loading {
+                self.orgs().load().await;
             }
         }
         self.requests().org_changed();
@@ -375,25 +442,43 @@ impl Core {
     async fn page_look(&self, at: CommsPlace) -> Result<(), ApiError> {
         let turn = self.page_data(|data| {
             data.look += 1;
+            data.unopened = None;
             data.look
         });
+        self.page_go(turn, at).await
+    }
+
+    async fn page_go(&self, turn: u64, at: CommsPlace) -> Result<(), ApiError> {
+        let asked = at.clone();
         let comms = self.comms();
         match at {
             CommsPlace::Elsewhere => comms.leave(),
             CommsPlace::Wall => self.wall().show(),
             CommsPlace::Conversation { conversation, org_id } => {
-                if let Some(org_id) = &org_id {
-                    self.page_stand_in(org_id).await;
-                }
-                let found = comms.find(&conversation).await;
+                let stood = match &org_id {
+                    Some(org_id) => self.page_stand_in(org_id).await.map(|_| ()),
+                    None => Ok(()),
+                };
+                let found = match stood {
+                    Ok(()) => comms.find(&conversation).await,
+                    Err(error) => Err(error),
+                };
                 // They went somewhere else while it was being looked for.
                 if self.page_data(|data| data.look) != turn {
                     return Ok(());
                 }
                 if let Err(error) = found {
+                    if error.in_doubt() {
+                        self.page_data(|data| data.unopened = Some(asked));
+                    }
                     comms.leave();
                     self.chat().follow().await;
                     return Err(error);
+                }
+                // One made since the list was read is not in it.
+                if matches!(conversation, Conversation::Channel { .. }) {
+                    let comms = self.comms();
+                    crate::rt::spawn(async move { comms.reload_following().await });
                 }
                 comms.select(conversation);
                 comms.enter();

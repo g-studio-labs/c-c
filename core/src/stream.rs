@@ -451,6 +451,10 @@ impl Stream {
         // Y la bandeja, si se ha mirado.
         let core = self.core.clone();
         crate::rt::spawn(async move { core.inbox().refresh().await });
+        if self.core.inner.config.page {
+            let core = self.core.clone();
+            crate::rt::spawn(async move { core.page_retry().await });
+        }
         if !after_cut {
             return;
         }

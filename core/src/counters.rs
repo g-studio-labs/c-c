@@ -405,25 +405,27 @@ impl Counters {
 
     /// Vuelve a pedir las conversaciones privadas ya, sin respiro: tras
     /// abrir una, que tiene que estar en la lista para poder elegirla.
-    pub(crate) async fn reload_directs(&self) {
-        self.load_directs().await;
+    /// `false` if they did not arrive: what there is may be old.
+    pub(crate) async fn reload_directs(&self) -> bool {
+        self.load_directs().await
     }
 
-    async fn load_directs(&self) {
+    async fn load_directs(&self) -> bool {
         // The page opens one by its address before saying where it is.
         if self.state().org_id.is_none() && !self.core.inner.config.page {
-            return;
+            return false;
         }
         let asked = self.core.asked();
         let asked_at = Instant::now();
         // A server that does not know the groups ignores it.
         let path = if self.core.inner.config.page { "/api/v1/dm/" } else { "/api/v1/dm/?groups=1" };
-        let Ok(rows) = self.core.get_list::<DmSummary>(path).await else { return };
+        let Ok(rows) = self.core.get_list::<DmSummary>(path).await else { return false };
         let rows = self.core.comms().with_missing_groups(rows).await;
         let rows = self.directs_arrived(rows, asked);
         // Con ellas, los avisos saben qué mensaje privado era nuevo.
         self.core.notices().directs_loaded(&rows, asked_at);
         self.core.comms().back_in_closed_group();
+        true
     }
 
     /// Cuenta para esa organización. Sin ninguna —alguien a quien acaban de
@@ -504,7 +506,9 @@ impl Counters {
                 let Ok(rows) = self.core.get_list::<ChatUnread>("/api/v1/chat/unread").await else { return };
                 self.update(|data| data.chat = Some(rows));
             }
-            Source::Dms => self.load_directs().await,
+            Source::Dms => {
+                self.load_directs().await;
+            }
             Source::Servers => {
                 // The server refuses them to the web, and the phones have no
                 // screen for them.

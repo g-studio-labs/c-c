@@ -429,12 +429,12 @@ impl Chat {
         match conversation {
             Conversation::Direct { .. } => true,
             Conversation::Channel { .. } => {
-                let orgs = self.core.orgs().state();
-                // The Tauri page may not have brought them here: the server
-                // says it then.
-                if self.core.inner.config.page && orgs.current().is_none() {
+                // The page lets the server say it: a role that changed while
+                // they were inside would go on refusing here.
+                if self.core.inner.config.page {
                     return true;
                 }
+                let orgs = self.core.orgs().state();
                 let role = orgs.current().map(|org| org.role.clone()).unwrap_or_default();
                 let superadmin = self.core.session().is_some_and(|session| session.superadmin);
                 crate::tree::can_edit_tree(&role, superadmin)

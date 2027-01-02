@@ -681,7 +681,14 @@ impl Inbox {
 
     /// Todo leído, en la organización que se mira.
     pub async fn mark_all_read(&self) -> Result<(), ApiError> {
-        let Some(org_id) = self.state().org_id else { return Ok(()) };
+        let org_id = self.state().org_id;
+        let page = self.core.inner.config.page;
+        let of_org = match org_id.or_else(|| self.core.orgs().state().current_org_id.filter(|_| page)) {
+            Some(org_id) => format!("?orgId={org_id}"),
+            // Whoever is in none still has the notices that are of none.
+            None if page => String::new(),
+            None => return Ok(()),
+        };
         self.change(|state| {
             for item in state.feed.items.iter_mut().filter(|item| item.read_at.is_none()) {
                 item.read_at = Some(Utc::now().to_rfc3339());
@@ -691,7 +698,7 @@ impl Inbox {
                 tally.unread = 0;
             }
         });
-        let result = self.core.call_ok("POST", &format!("/api/v1/notifications/read-all?orgId={org_id}"), Some(serde_json::json!({}))).await;
+        let result = self.core.call_ok("POST", &format!("/api/v1/notifications/read-all{of_org}"), Some(serde_json::json!({}))).await;
         // El marcado ya se pintó: si el servidor no lo aceptó, el número y las
         // filas vuelven a lo que él dice.
         if result.is_err() {
