@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::Held;
-use crate::{chat, comms, counters, inbox, notes, notice, notice_prefs, org_skills, overview, requests, voice, wall};
+use crate::{chat, comms, counters, inbox, library, notes, notice, notice_prefs, org_skills, overview, requests, voice, wall};
 use crate::{ApiError, ConnectionState, Core, DocsState, Listener, MyWorkState, OrgsState, TaskState, TreeState};
 #[cfg(feature = "servers")]
 use crate::platform;
@@ -58,6 +58,7 @@ pub(crate) struct Person {
     pub(crate) tree: Mutex<TreeState>,
     pub(crate) docs: Mutex<DocsState>,
     pub(crate) notes: Mutex<notes::NotesData>,
+    pub(crate) library: Mutex<library::LibraryData>,
     /// Cuándo se leyó del servidor el documento abierto: ver
     /// `Docs::came_back`.
     pub(crate) doc_read_at: Mutex<Option<crate::rt::Instant>>,
@@ -247,6 +248,7 @@ impl Core {
         self.my_work().restore_preferences();
         self.orgs().restore();
         self.comms().restore();
+        self.library().restore();
         self.give_back_writing();
     }
 
@@ -271,6 +273,9 @@ impl Core {
                 if notes.edit.is_some() {
                     now.tell(|to| to.notes_changed(notes));
                 }
+                for state in now.library().state() {
+                    now.tell(|to| to.library_changed(state));
+                }
                 now.tell(|to| to.session_changed(now.session()))
             }
         }
@@ -286,6 +291,9 @@ impl Core {
         self.tell(|to| to.task_changed(self.tasks().state()));
         self.tell(|to| to.docs_changed(self.docs().state()));
         self.tell(|to| to.notes_changed(self.notes().state()));
+        for state in self.library().state() {
+            self.tell(|to| to.library_changed(state));
+        }
         self.tell(|to| to.counters_changed(self.counters().state()));
         self.tell(|to| to.comms_changed(self.comms().state_to_tell()));
         self.tell(|to| to.thread_changed(self.chat().state_to_tell()));

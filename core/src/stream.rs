@@ -499,6 +499,7 @@ impl Stream {
         self.core.alert_event(&event);
         self.core.requests().server_event(&event);
         self.core.wall().server_event(&event);
+        self.core.library().server_event(&event);
         self.core.overview().server_event(&event);
         self.core.voice().server_event(&event);
         self.core.platform().deploy_event(&event);
