@@ -77,11 +77,12 @@ impl Forward {
 
 impl Listener for Forward {
     fn session_changed(&self, _: Option<Session>) {
+        // What may be done in each organization depends on who it is. Before the
+        // session, which is told last: whoever hears it finds the rest in place.
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
         // Read again and not taken from the argument, so that the token and
         // the person come from the same picture.
         self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Session(SessionView::of(core))));
-        // What may be done in each depends on who it is.
-        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));
     }
     fn orgs_changed(&self, _: OrgsState) {
         self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Orgs(core.orgs_view())));

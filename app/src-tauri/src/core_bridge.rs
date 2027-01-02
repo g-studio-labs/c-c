@@ -70,9 +70,10 @@ impl Listener for Forward {
         // Se vuelve a leer del core en vez de usar el argumento: el evento
         // lleva también el token, y así los dos salen de la misma foto.
         if let Ok(core) = self.app.state::<CoreSlot>().get() {
-            let _ = self.app.emit(SESSION_EVENT, view(core));
-            // What may be done in each organization depends on who it is.
+            // What may be done in each organization depends on who it is. Before
+            // the session, which is told last.
             let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
+            let _ = self.app.emit(SESSION_EVENT, view(core));
         }
     }
 
