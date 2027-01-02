@@ -22,7 +22,7 @@ export const watchCanvas = `(() => {
 })()`;
 
 /** Runs in the page; leaves its answer in `window.__probe`. */
-async function inPage(pdfText) {
+async function inPage(pdfText, pdfUrl) {
   const wait = (ms) => new Promise((done) => setTimeout(done, ms));
   const inTime = (promise, ms) => Promise.race([promise, wait(ms).then(() => { throw new Error(`nothing in ${ms} ms`); })]);
   const answer = { canvases: {}, renders: {} };
@@ -110,8 +110,30 @@ async function inPage(pdfText) {
       canvas.remove();
     }
   }
+  // As the card asks for it: by its address, through the network and the worker.
+  // Alone, and with two others that are given up on the way, which is what
+  // putting the card up three times was.
+  for (const [how, others] of [["from its address", 0], ["with two given up", 2]]) {
+    const dropped = Array.from({ length: others }, () => pdfjs.getDocument({ url: pdfUrl, verbosity: 5 }));
+    for (const one of dropped) {
+      one.promise.catch(() => {});
+      await wait(30);
+      void one.destroy();
+    }
+    const [canvas, ctx] = canvasOf({ attached: true });
+    const ended = await inTime((async () => {
+      const page = await (await pdfjs.getDocument({ url: pdfUrl, verbosity: 5 }).promise).getPage(1);
+      const viewport = page.getViewport({ scale: 1.8 });
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+      return `done, ${(await page.getOperatorList()).fnArray.length} operators`;
+    })(), 5000).catch(String);
+    answer.renders[how] = { ended, ...(await look(canvas).catch((error) => ({ error: String(error) }))) };
+    canvas.remove();
+  }
   return answer;
 }
 
-export const probePdf = (pdfText) =>
-  `(${inPage})(${JSON.stringify(pdfText)}).then((answer) => { window.__probe = answer; }, (error) => { window.__probe = { failed: error + " " + error?.stack }; }), true`;
+export const probePdf = (pdfText, pdfUrl) =>
+  `(${inPage})(${JSON.stringify(pdfText)}, ${JSON.stringify(pdfUrl)}).then((answer) => { window.__probe = answer; }, (error) => { window.__probe = { failed: error + " " + error?.stack }; }), true`;

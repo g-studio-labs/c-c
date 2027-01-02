@@ -70,7 +70,7 @@ export const PDF = (() => {
   text += `xref\n0 5\n0000000000 65535 f \n${starts.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
   return Buffer.from(text);
 })();
-const PDF_PATH = "/api/v1/dm/c-1/attachments/a-1/raw";
+export const PDF_PATH = "/api/v1/dm/c-1/attachments/a-1/raw";
 
 const PASSWORD = "made-up-password";
 const PEOPLE = {

@@ -15,7 +15,7 @@ import { parseArgs } from "node:util";
 
 import { playwrightDriver, safariDriver, webDriver } from "./drivers.mjs";
 import { probePdf, watchCanvas } from "./pdf-probe.mjs";
-import { PDF, startServer } from "./server.mjs";
+import { PDF, PDF_PATH, startServer } from "./server.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -118,18 +118,22 @@ const supported = {
     await browser.run(watchCanvas);
     await control(`message?text=${encodeURIComponent("[invented.pdf](/api/v1/dm/c-1/attachments/a-1/raw)")}`);
     const canvas = q('[data-pdf-card="invented.pdf"] canvas');
+    const pixels = `((canvas) => [[0.3, 0.7], [0.9, 0.1]].map(([x, y]) => [...canvas.getContext("2d").getImageData(canvas.width * x, canvas.height * y, 1, 1).data]))(${canvas})`;
     // The card shows its page when pdf.js says it is done. The pixels are read
     // after that and once: reading them while it draws is not what a person does.
     try {
       await seen("the card with its page", `${canvas}?.offsetHeight > 0`);
       await shot("the card");
-      const [square, paper] = await browser.run(`((canvas) => [[0.3, 0.7], [0.9, 0.1]].map(([x, y]) => [...canvas.getContext("2d").getImageData(canvas.width * x, canvas.height * y, 1, 1).data]))(${canvas})`);
+      const [square, paper] = await browser.run(pixels);
       assert.ok(square[0] < 50 && square[3] === 255 && paper[0] > 200 && paper[3] === 255, `a black square on white paper: ${JSON.stringify({ square, paper })}`);
     } finally {
-      const drawing = await browser.run(`({ visibility: document.visibilityState, focused: document.hasFocus(), ...window.__canvas })`);
+      // Whether what was wrong puts itself right.
+      await sleep(1000);
+      const later = await browser.run(pixels).catch(String);
+      const drawing = await browser.run(`({ later: ${JSON.stringify(later)}, visibility: document.visibilityState, focused: document.hasFocus(), ...window.__canvas })`);
       save("pdf-card.json", JSON.stringify(drawing, null, 1));
       if (options["probe-pdf"]) {
-        await browser.run(probePdf(PDF.toString("latin1")));
+        await browser.run(probePdf(PDF.toString("latin1"), `${PDF_PATH}?token=made-up-ticket`));
         await seen("the answer of the probe", "window.__probe");
         save("pdf-probe.json", JSON.stringify(await browser.run("window.__probe"), null, 1));
       }
