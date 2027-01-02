@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cac_core::{voice_tiles, GuestEntry, Config, Core, Locale, Publishing, ScreenSource, ScreenSources, ServerEvent, Session, Storage, VideoSource, VoiceEngine, VoiceEvent, VoiceFocus, VoiceFuture, VoiceLayout, VoicePhase, VoiceState};
 use serde_json::{json, Value};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[path = "support/gated.rs"]
@@ -442,7 +442,8 @@ async fn a_late_connection_is_hung_up() {
 ///
 /// Roturas que atrapa: perder de qué canal es el error (el botón de cada
 /// canal se pintaría en rojo); seguir «dentro» tras un corte; enseñar el
-/// motivo crudo de LiveKit.
+/// motivo crudo de LiveKit; no soltar el motor cuando entrar falla (se
+/// quedaría con lo que hubiera abierto).
 #[tokio::test]
 async fn failures_say_what_and_where() {
     let rig = rig().await;
@@ -452,6 +453,7 @@ async fn failures_say_what_and_where() {
     assert_eq!(now.phase, VoicePhase::Out);
     let error = now.error.unwrap();
     assert_eq!((error.code.as_str(), error.space_id.as_deref()), ("voice-no-mic", Some("a")));
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true", "leave"], "the engine lets go of what it opened");
 
     *rig.engine.fail.lock().unwrap() = None;
     rig.core.voice().join_channel("b", None, None).await;
@@ -1770,6 +1772,29 @@ async fn the_occupancy_is_of_the_organization_one_says() {
     let stopped = asked(&quick.server).await;
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert_eq!(asked(&quick.server).await, stopped);
+}
+
+/// Changing organization while the one before is on its way: what arrives late
+/// does not go over what there is of the new one.
+///
+/// Breakage it catches: keeping whatever arrives last.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_occupancy_of_another_organization_arrives_late() {
+    let rig = rig_with(Duration::from_secs(60), true).await;
+    let gate = Gate::default();
+    rig.server.reset().await;
+    let of = |id: &str| json!({ id: [{ "identity": "u2", "name": "Luis" }] });
+    Mock::given(method("GET")).and(path("/api/v1/chat/voice-presence")).and(query_param("orgId", "o1")).respond_with(gate.hold(ok(of("old")))).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/chat/voice-presence")).and(query_param("orgId", "o2")).respond_with(ok(of("new"))).mount(&rig.server).await;
+
+    let voice = rig.core.voice();
+    let late = tokio::spawn(async move { voice.refresh_occupancy().await });
+    gated::until("the one of o1, held", || gate.held() == 1).await;
+    rig.core.voice().watch_org("o2");
+    wait_until("the occupancy of o2", || state(&rig).occupancy.contains_key("new")).await;
+    gate.open();
+    late.await.unwrap();
+    assert_eq!(state(&rig).occupancy.into_keys().collect::<Vec<_>>(), ["new"]);
 }
 
 /// A question that fails says nothing and takes nobody away.

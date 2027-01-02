@@ -226,3 +226,35 @@ async fn the_meetings_of_another_organization_arrive_late() {
     assert_eq!(rig.told().meetings.iter().map(|m| m.title.as_str()).collect::<Vec<_>>(), ["Of o2"]);
     assert!(!rig.told().loading_meetings);
 }
+
+/// The same list asked for twice, and the answers the other way round: the
+/// last one asked for stays.
+///
+/// Breakage it catches: an old reading over the new one, in any of the lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_reading_does_not_go_over_the_new_one() {
+    let invite = |title: &str| json!({ "id": "i1", "orgId": "o1", "spaceId": "a", "title": title, "link": "l" });
+    let occurrence = |title: &str| json!({ "meetingId": "m1", "title": title, "at": "2026-12-05T10:00:00Z" });
+    let cases: [(Value, &str, Value, Value, fn(&CallListsState) -> Vec<String>); 4] = [
+        (json!({ "ask": "loadRecordings", "spaceId": "a" }), "/api/v1/task-spaces/a/recordings", recording("r1", "old"), recording("r1", "new"), |told| told.recordings["a"].iter().map(|r| r.status.clone()).collect()),
+        (json!({ "ask": "loadInvites", "orgId": "o1", "spaceId": "a" }), "/api/v1/call-invites", invite("old"), invite("new"), |told| told.invites["a"].iter().map(|i| i.title.clone()).collect()),
+        (json!({ "ask": "loadMeetings", "orgId": "o1" }), "/api/v1/organizations/o1/meetings/", meeting("m1", "old"), meeting("m1", "new"), |told| told.meetings.iter().map(|m| m.title.clone()).collect()),
+        (json!({ "ask": "loadAgenda", "orgId": "o1", "days": 7 }), "/api/v1/organizations/o1/meetings/agenda", occurrence("old"), occurrence("new"), |told| told.agenda.iter().map(|o| o.title.clone()).collect()),
+    ];
+    for (ask, route, old, new, shown) in cases {
+        let rig = Arc::new(rig().await);
+        let gate = Gate::default();
+        Mock::given(method("GET")).and(path(route)).respond_with(gate.hold(ok(json!([old])))).up_to_n_times(1).mount(&rig.server).await;
+        Mock::given(method("GET")).and(path(route)).respond_with(ok(json!([new]))).mount(&rig.server).await;
+        let late = tokio::spawn({
+            let (rig, ask) = (rig.clone(), ask.clone());
+            async move { rig.ask(ask).await }
+        });
+        gated::until(route, || gate.held() == 1).await;
+        rig.ask(ask).await.unwrap();
+        gate.open();
+        late.await.unwrap().unwrap();
+        assert_eq!(shown(&rig.told()), ["new"], "{route}");
+        assert!(rig.told().loading_recordings.is_empty() && !rig.told().loading_meetings, "{route}");
+    }
+}
