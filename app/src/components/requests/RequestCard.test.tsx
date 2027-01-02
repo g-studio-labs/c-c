@@ -11,14 +11,11 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * se distingue.
  */
 
-const post = vi.fn(async (_path: string, body: unknown) => ({ success: true, data: { ...base("approve_message"), status: "answered", answer: body } }));
-vi.mock("@/lib/api", () => ({
-  api: { get: vi.fn(), post: (p: string, b: unknown) => post(p, b), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
-  apiUrl: (p: string) => `http://localhost${p}`,
-}));
+vi.mock("@/lib/core/comms", () => import("@/test-comms"));
 const copied: string[] = [];
 vi.mock("@/lib/clipboard", () => ({ copyText: async (t: string) => void copied.push(t) }));
 
+const { doneOf, forget } = await import("@/test-comms");
 const { MemoryRouter } = await import("react-router-dom");
 const { default: RequestCard } = await import("@/components/requests/RequestCard");
 import type { AgentRequest, RequestKind } from "@/lib/requests";
@@ -26,17 +23,17 @@ import type { AgentRequest, RequestKind } from "@/lib/requests";
 function base(kind: RequestKind): AgentRequest {
   return {
     id: "u1", code: "req-7k2m9x", orgId: "o1", kind, summary: "Mira esto", version: 1, status: "open",
-    task: { id: "t1", ref: "cac-10", title: "Panel", priority: "high", status: "in_progress", link: "/tasks?task=t1" },
+    task: { id: "t1", ref: "cac-10", title: "Panel", priority: "high", status: "in_progress" },
     body: {}, requestedOf: { id: "me", name: "Jose" }, requestedBy: { id: "me", name: "Jose" }, via: "mcp",
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), canAnswer: true, link: "/requests?open=req-7k2m9x",
-  };
+    createdAt: new Date().toISOString(), canAnswer: true,
+  } as AgentRequest;
 }
 
 const mount = (r: AgentRequest) => render(<MemoryRouter><RequestCard request={r} /></MemoryRouter>);
-const sent = () => post.mock.calls.map(([p, b]) => [p, b]);
+const sent = () => doneOf("answerRequest").map(({ code, draft }) => [code, draft]);
 
 beforeEach(() => {
-  post.mockClear();
+  forget();
   copied.length = 0;
 });
 afterEach(cleanup);
@@ -46,15 +43,15 @@ describe("contestar un pedido", () => {
     mount({ ...base("approve_message"), body: { draft: "Hola equipo", destination: "Basecamp" } });
     expect(screen.getByText("Hola equipo")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { approved: true }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "approve", edited: null, original: "" }]]));
 
     cleanup();
-    post.mockClear();
+    forget();
     mount({ ...base("approve_message"), body: { draft: "Hola equipo", destination: "Basecamp" } });
     fireEvent.click(screen.getByRole("button", { name: "Edit and approve" }));
     fireEvent.change(screen.getByLabelText("Final text"), { target: { value: "Hola a todos" } });
     fireEvent.click(screen.getByRole("button", { name: "Approve this text" }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { approved: true, finalText: "Hola a todos" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "approve", edited: "Hola a todos", original: "Hola equipo" }]]));
   });
 
   it("rechazar pide motivo antes de mandar", async () => {
@@ -64,17 +61,17 @@ describe("contestar un pedido", () => {
     expect((send as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Why it's rejected"), { target: { value: "tono" } });
     fireEvent.click(send);
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { approved: false, reason: "tono" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "reject", reason: "tono" }]]));
   });
 
   it("«No funciona» no sale sin decir qué se vio", async () => {
     mount({ ...base("test"), body: { steps: ["abrir el panel"], expected: "07:30" } });
     fireEvent.click(screen.getByRole("button", { name: "Doesn't work" }));
-    expect(post).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
     expect(screen.getByLabelText("What you saw (required)")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("What you saw (required)"), { target: { value: "sale 07:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Doesn't work" }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { works: false, note: "sale 07:00" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "fails", note: "sale 07:00", screenshotUrl: "" }]]));
   });
 
   it("decidir: un botón por opción, la recomendada marcada, y manda la pulsada", async () => {
@@ -84,7 +81,7 @@ describe("contestar un pedido", () => {
     ] } });
     expect(screen.getByText("Recommended")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Dejarlo/ }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { option: "Dejarlo" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "choose", option: "Dejarlo", note: "" }]]));
   });
 
   it("decidir: etiqueta y consecuencia largas se ajustan a su caja y la recomendada no usa fondo", () => {
@@ -112,7 +109,7 @@ describe("contestar un pedido", () => {
     await waitFor(() => expect(copied).toEqual(["git tag v1.7.0"]));
     fireEvent.change(screen.getByLabelText("Output (paste what came out)"), { target: { value: "ok" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { output: "ok" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "done", note: "", output: "ok" }]]));
   });
 
   it("ejecutar con pasos a mano: lista numerada, sin comando ni «Output», manda la nota", async () => {
@@ -122,7 +119,7 @@ describe("contestar un pedido", () => {
     expect(screen.queryByLabelText("Output (paste what came out)")).toBeNull();
     fireEvent.change(screen.getByLabelText("Note (optional)"), { target: { value: "hecho" } });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(sent()).toEqual([["/api/v1/requests/req-7k2m9x/answer", { note: "hecho" }]]));
+    await waitFor(() => expect(sent()).toEqual([["req-7k2m9x", { kind: "done", note: "hecho", output: "" }]]));
   });
 
   it("el ID se copia con un clic", async () => {

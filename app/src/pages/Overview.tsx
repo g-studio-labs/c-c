@@ -48,9 +48,7 @@ export default function Overview() {
   const [tareas, setTareas] = useState<OpenTask[]>([]);
 
   const unreadBySpace = useChatStore((s) => s.unreadBySpace);
-  const fetchUnread = useChatStore((s) => s.fetchUnread);
   const conversations = useDMStore((s) => s.conversations);
-  const fetchConversations = useDMStore((s) => s.fetchConversations);
   const tree = useTasksStore((s) => s.tree);
   const fetchTree = useTasksStore((s) => s.fetchTree);
 
@@ -79,10 +77,8 @@ export default function Overview() {
       .get<APIResponse<OpenTask[]>>(`/api/v1/tasks/?limit=50&orgId=${orgId}`, true)
       .then((res) => setTareas(res.success && res.data ? res.data : []))
       .catch(() => {});
-    fetchUnread().catch(() => {});
-    fetchConversations().catch(() => {});
     fetchTree().catch(() => {});
-  }, [orgId, fetchUnread, fetchConversations, fetchTree]);
+  }, [orgId, fetchTree]);
 
   const nombreDeEspacio = useMemo(() => {
     const by = new Map(tree.map((s) => [s.id, s.name]));

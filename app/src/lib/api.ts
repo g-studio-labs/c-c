@@ -1,5 +1,5 @@
 import { core, isSessionExpired, type Reply } from "@/lib/core/bridge";
-import { phraseFor } from "@/lib/server-errors";
+import { apiError, type ApiError } from "@/lib/api-error";
 import { convertHeicInForm } from "@/lib/heic";
 
 import { useAuthStore } from "@/store/auth.store";
@@ -9,29 +9,9 @@ const BASE_URL = import.meta.env.VITE_API_URL ?? "https://cac.guz-studio.dev";
 
 type RequestOptions = { method?: string; body?: string; auth?: boolean };
 
-/**
- * El error del servidor, con su código puesto además de su frase.
- *
- * La frase es para leer y está **traducida**, así que reconocer un caso concreto
- * mirándola funciona en un idioma y falla en el otro — y falla en silencio, que
- * es el peor sitio donde puede estar ese fallo. El código no se traduce.
- *
- * Sigue siendo un `Error` corriente: quien no necesite el código lo trata como
- * siempre.
- */
-export interface ErrorDeApi extends Error {
-  code?: string;
-}
-
-export function serverError(codigo: string, mensaje: string): ErrorDeApi {
-  const e: ErrorDeApi = new Error(phraseFor(codigo, mensaje));
-  e.code = codigo;
-  return e;
-}
-
 /** El código que trajo un error del servidor, si lo trajo. */
 export function codigoDe(e: unknown): string {
-  return (e as ErrorDeApi | null)?.code ?? "";
+  return (e as ApiError | null)?.code ?? "";
 }
 
 /** Body parsing is the caller's job everywhere; empty bodies are normal. */
@@ -121,7 +101,7 @@ function settle<T>(reply: Reply, parseBody: (reply: Reply) => T, auth: boolean):
     // que hacer aquí. Sin sesión de por medio es un error como otro.
     if (detalle === "expired-token" && auth) throw new Error("session-expired");
 
-    throw serverError(detalle, errorMsg);
+    throw apiError(detalle, errorMsg);
   }
 
   return parseBody(reply);
@@ -193,7 +173,7 @@ async function sendForm<T>(
       if (newToken) return sendForm<T>(method, path, form, false);
       throw new Error("session-expired");
     }
-    throw serverError(detalle, errorMsg);
+    throw apiError(detalle, errorMsg);
   }
   return json as T;
 }

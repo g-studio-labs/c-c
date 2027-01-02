@@ -139,6 +139,29 @@ async fn the_workspace_opens() {
     until("the stream opens", || plain(ana.core.connection())["status"] == "open").await;
 }
 
+/// Catches: an action or a piece of state that does not cross as its type
+/// says; an event of the stream that does not reach Communication; an error
+/// that loses its code.
+#[wasm_bindgen_test]
+async fn communication_crosses_both_ways() {
+    let ana = signed_in("comms").await;
+    let act = |action: Value| ana.core.comms(js_sys::JSON::parse(&action.to_string()).unwrap());
+    ana.core.load_orgs().await;
+    act(json!({ "do": "followOrg", "orgId": "o1" })).await.unwrap();
+    let unread = |event: &Value| (event["kind"] == "comms" && event["state"]["piece"] == "lists").then(|| event["state"]["state"]["conversations"][0]["unread"].as_i64()).flatten();
+    assert!(ana.heard(|event| unread(event) == Some(1)));
+
+    ana.core.start_stream();
+    until("the stream opens", || ana.heard(|event| event["kind"] == "connection" && event["state"]["status"] == "open")).await;
+    server("comms", "emit?event=dm:message&data=%7B%22conversationId%22%3A%22d1%22%2C%22messageId%22%3A%22m1%22%2C%22actorId%22%3A%22u2%22%7D").await;
+    until("the direct is counted again", || ana.heard(|event| unread(event).is_some_and(|count| count > 1))).await;
+    ana.core.stop_stream();
+
+    let nowhere = json!({ "do": "look", "at": { "on": "conversation", "conversation": { "kind": "direct", "conversationId": "nope" }, "orgId": "o1" } });
+    let refused = act(nowhere).await.unwrap_err();
+    assert_eq!(js_sys::Reflect::get(&refused, &"code".into()).unwrap(), "not-found");
+}
+
 #[wasm_bindgen_test]
 async fn a_wrong_password_says_why() {
     storage().clear().unwrap();

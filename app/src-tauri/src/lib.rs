@@ -5,6 +5,7 @@ mod secrets;
 mod op_env;
 mod paste_guard;
 mod api_client;
+mod comms_bridge;
 mod core_bridge;
 mod library_bridge;
 mod download;
@@ -758,6 +759,7 @@ pub fn run() {
             library_bridge::library_state,
             tasks_bridge::tasks_ask,
             tasks_bridge::tasks_state,
+            comms_bridge::comms,
             open_attachment,
             save_attachment,
             read_dropped_file,

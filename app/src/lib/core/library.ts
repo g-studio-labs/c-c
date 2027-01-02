@@ -1,6 +1,6 @@
 import type { LibraryAnswer, LibraryAsk, LibraryChange, LibraryError } from "cac-web";
 
-import { serverError } from "@/lib/api";
+import { apiError } from "@/lib/api-error";
 import { phraseFor } from "@/lib/server-errors";
 import { useAuthStore } from "@/store/auth.store";
 import { useConnectionStore } from "@/store/connection.store";
@@ -90,7 +90,7 @@ export async function askLibrary<T = void>(ask: LibraryAsk): Promise<T> {
   const { error } = answer;
   if (!error) return answer.value as T;
   if (error.status === 0 || error.code === "session-expired") throw new Error(error.code);
-  throw serverError(error.code, error.message);
+  throw apiError(error.code, error.message);
 }
 
 const OLD_NOTES = "cac-notes";

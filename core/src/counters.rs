@@ -61,9 +61,7 @@ pub fn counted_label(label: &str, count: Option<i64>) -> String {
 /// Los eventos que dejan fila en la campana, siempre.
 ///
 /// El servidor guarda el aviso en su tabla, pero la campana no se entera
-/// sola: hay que volver a preguntar. Como `DEJAN_FILA` en
-/// `app/src/hooks/use-report-events.ts`, que existe porque hubo un tiempo en
-/// que sólo tres de estos la refrescaban.
+/// sola: hay que volver a preguntar.
 const RING_THE_BELL: &[&str] = &[
     "report:new",
     "telemetry:alert",
@@ -408,7 +406,24 @@ impl Counters {
     /// Vuelve a pedir las conversaciones privadas ya, sin respiro: tras
     /// abrir una, que tiene que estar en la lista para poder elegirla.
     pub(crate) async fn reload_directs(&self) {
-        self.load_one(Source::Dms).await;
+        self.load_directs().await;
+    }
+
+    async fn load_directs(&self) {
+        // The page opens one by its address before saying where it is.
+        if self.state().org_id.is_none() && !self.core.inner.config.page {
+            return;
+        }
+        let asked = self.core.asked();
+        let asked_at = Instant::now();
+        // A server that does not know the groups ignores it.
+        let path = if self.core.inner.config.page { "/api/v1/dm/" } else { "/api/v1/dm/?groups=1" };
+        let Ok(rows) = self.core.get_list::<DmSummary>(path).await else { return };
+        let rows = self.core.comms().with_missing_groups(rows).await;
+        let rows = self.directs_arrived(rows, asked);
+        // Con ellas, los avisos saben qué mensaje privado era nuevo.
+        self.core.notices().directs_loaded(&rows, asked_at);
+        self.core.comms().back_in_closed_group();
     }
 
     /// Cuenta para esa organización. Sin ninguna —alguien a quien acaban de
@@ -450,6 +465,16 @@ impl Counters {
     /// Pregunta una cosa. Si falla, se queda lo que hubiera: lo último que se
     /// supo, o nada si no se llegó a saber.
     async fn load_one(&self, source: Source) {
+        if self.core.inner.config.page {
+            match source {
+                // It paints the bell with the tray, that knows which rows it
+                // cannot open: one reading for both.
+                Source::Notifications => return self.core.inbox().load().await,
+                // It asks for these on its own.
+                Source::Servers | Source::Invitations => return,
+                Source::Channels | Source::Dms => {}
+            }
+        }
         let asked = self.core.asked();
         let org_id = self.state().org_id;
         if matches!(source, Source::Invitations) {
@@ -479,16 +504,7 @@ impl Counters {
                 let Ok(rows) = self.core.get_list::<ChatUnread>("/api/v1/chat/unread").await else { return };
                 self.update(|data| data.chat = Some(rows));
             }
-            Source::Dms => {
-                let asked_at = Instant::now();
-                // A server that does not know the groups ignores it.
-                let Ok(rows) = self.core.get_list::<DmSummary>("/api/v1/dm/?groups=1").await else { return };
-                let rows = self.core.comms().with_missing_groups(rows).await;
-                let rows = self.directs_arrived(rows, asked);
-                // Con ellas, los avisos saben qué mensaje privado era nuevo.
-                self.core.notices().directs_loaded(&rows, asked_at);
-                self.core.comms().back_in_closed_group();
-            }
+            Source::Dms => self.load_directs().await,
             Source::Servers => {
                 // The server refuses them to the web, and the phones have no
                 // screen for them.

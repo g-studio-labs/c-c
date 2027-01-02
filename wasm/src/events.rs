@@ -3,7 +3,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cac_core::{ActivityState, ActivityView, ConnectionState, Core, LibraryChange, Listener, MyWorkState, OpenListState, OrgsState, ServerEvent, Session, TaskState, TreeState};
+use cac_core::comms_page::CommsEvent;
+use cac_core::{ActivityState, ActivityView, Announcement, CommsState, ConnectionState, Core, InboxState, LibraryChange, Listener, MyWorkState, OpenListState};
+use cac_core::{OrgsState, RequestsState, ServerEvent, Session, TaskState, ThreadState, TreeState, WallState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -40,6 +42,7 @@ pub enum CoreEvent {
     Task(TaskState),
     Activity(Option<ActivityView>),
     Connection(ConnectionState),
+    Comms(CommsEvent),
     /// An event of the server, as it came. What it changes in the core comes
     /// on its own.
     Server(ServerEvent),
@@ -106,6 +109,24 @@ impl Listener for Forward {
     }
     fn connection_changed(&self, state: ConnectionState) {
         self.send(|_| Some(CoreEvent::Connection(state)));
+    }
+    fn comms_changed(&self, _: CommsState) {
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Comms(CommsEvent::Lists(core.comms().view()))));
+    }
+    fn thread_changed(&self, state: ThreadState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Thread(state))));
+    }
+    fn inbox_changed(&self, state: InboxState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Inbox(state))));
+    }
+    fn wall_changed(&self, state: WallState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Wall(state))));
+    }
+    fn requests_changed(&self, state: RequestsState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Requests(state.into()))));
+    }
+    fn announce(&self, announcement: Announcement) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Announce(announcement.into()))));
     }
     fn server_event(&self, event: ServerEvent) {
         self.send(|_| Some(CoreEvent::Server(event)));

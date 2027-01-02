@@ -16,14 +16,11 @@ import type { MessageKey } from "@/lib/i18n";
 import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
 import { core } from "@/lib/core/bridge";
 import { ask } from "@/lib/core/tasks";
-import { nombreDe } from "@/lib/nombres";
+import { act, commsHeard, onComms, type AnnouncementView } from "@/lib/core/comms";
 import { useAuthStore } from "@/store/auth.store";
 import { useCalls, type CallKnock } from "@/store/calls.store";
 import { useDeploymentsStore, type DeployLogEvent } from "@/store/deployments.store";
 import type { Deployment, ImageBuild } from "@/types/deploy";
-import { useTasksStore } from "@/store/tasks.store";
-import { useChatStore } from "@/store/chat.store";
-import { useDMStore } from "@/store/dm.store";
 import { useConnectionStore } from "@/store/connection.store";
 import { useNotificationsStore } from "@/store/notifications.store";
 import { useBackupsStore } from "@/store/backups.store";
@@ -35,7 +32,6 @@ import { useCallChat } from "@/store/call-chat.store";
 import { useMeetingsStore, type ReunionEntrante } from "@/store/meetings.store";
 import { useMyWorkStore } from "@/store/mywork.store";
 import { useRepoDocs } from "@/store/repo-docs.store";
-import { usePostsStore } from "@/store/posts.store";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
 import { bringToFront } from "@/lib/window-front";
 
@@ -128,56 +124,6 @@ const inTauri = isTauri;
  * Se exporta para poder probarlo de verdad, y lo usan los dos transportes —el
  * del escritorio y el del core en la web—, que tenían el mismo agujero.
  */
-/**
- * ¿Este evento deja fila en la campana?
- *
- * El backend guarda la notificación en su tabla, pero la campana no se entera
- * sola: hay que volver a pedir la bandeja. Sólo lo hacían tres ramas del
- * conmutador —reportes y comentarios de tarea—, así que un mensaje de canal o un
- * directo se guardaban y **no aparecían** hasta que algo recargaba la bandeja
- * por otro motivo: arrancar la app, iniciar sesión o cambiar de organización.
- * Desde fuera parecía que llegaban al entrar en la sección.
- *
- * Se escribe como lista y no repartido por el conmutador para que se pueda leer
- * de un vistazo qué avisa y qué no — que es justo la pregunta que nadie podía
- * contestar cuando esto estaba roto.
- */
-const DEJAN_FILA = new Set([
-  "report:new",
-  // El vigilante de la telemetría: llega ya escrito en la campana.
-  "telemetry:alert",
-  "report:comment",
-  "task:comment",
-  "task:assigned",
-  "task:status",
-  "chat:message",
-  "chat:mention",
-  "dm:message",
-  // Una reunión deja constancia además de sonar: la tarjeta caduca en un
-  // minuto, y quien no estaba delante tiene que poder enterarse después de que
-  // la hubo.
-  "meeting:reminder",
-  // Un agente que te avisa (#153): llega ya escrito en tu campana.
-  "agent:notice",
-  // El muro (#189): un feedback nuevo deja fila en la campana del equipo de
-  // cac, y un comentario en la del autor y de quienes comentaron.
-  "post:new",
-  "post:comment",
-]);
-
-/**
- * Los que dejan fila **según lo que traen** (R9): un run del CI sólo cuando
- * termina, y un deploy sólo cuando acaba. Mientras corren se ven en vivo en la
- * Actividad, pero releer la campana en cada paso sería pedir la bandeja tres
- * veces por run sin que haya nada nuevo en ella.
- */
-const DEJAN_FILA_SI: Record<string, (p: Record<string, unknown>) => boolean> = {
-  "ci:run": (p) => p.status === "completed",
-  "deploy:status": (p) => p.status === "succeeded" || p.status === "failed",
-  // Un backup que falla deja fila a los admins (#166); uno que va bien, no.
-  "backup:status": (p) => p.status === "failed",
-};
-
 /** Lo que manda el vigilante de la telemetría por el stream. */
 interface TelemetryAlert {
   key: string;
@@ -195,17 +141,6 @@ const TELEMETRY_TITLE: Record<string, MessageKey> = {
   "telemetry.healthy": "notifications:telemetry.healthy",
 };
 
-export function tocaLaCampana(evento: string, data?: string): boolean {
-  if (DEJAN_FILA.has(evento)) return true;
-  const si = DEJAN_FILA_SI[evento];
-  if (!si || data === undefined) return false;
-  try {
-    return si(JSON.parse(data) as Record<string, unknown>);
-  } catch {
-    return false;
-  }
-}
-
 export function vigilanteDeReconexion() {
   let caido = false;
   return (estado: "open" | "connecting" | "down"): boolean => {
@@ -219,6 +154,20 @@ export function vigilanteDeReconexion() {
     }
     return false;
   };
+}
+
+const NOTICE_KINDS: Record<AnnouncementView["announcement"]["kind"], string> = {
+  Mention: "chat:mention",
+  Reply: "chat:mention",
+  Direct: "dm:message",
+  ChannelMessage: "chat:message",
+};
+
+export function announce(view: AnnouncementView, notify: (kind: string, title: string, body: string) => void): void {
+  const { title, body } = i18next.language?.startsWith("es") ? view.es : view.en;
+  const { kind } = view.announcement;
+  toast.message(kind === "ChannelMessage" ? i18next.t("common:last.newMessageIn", { where: title }) : title);
+  notify(NOTICE_KINDS[kind], title, body);
 }
 
 /**
@@ -263,23 +212,6 @@ export function useReportEvents() {
      * leaves no trace at all, which is exactly what made "it didn't arrive"
      * indistinguishable from "nothing happened" — see the notifications store.
      */
-    /**
-     * Vuelve a pedir la bandeja del servidor.
-     *
-     * El backend ya escribe la fila; sin esto, con la app abierta el contador
-     * de la campana no se movía hasta cambiar de organización o reiniciar — la
-     * notificación existía y no se veía, que es la mitad del fallo original
-     * contada al revés.
-     *
-     * Del `orgId` que la bandeja ya tiene: quien la cargó sabe de qué
-     * organización es, y adivinarlo aquí sería una segunda fuente para la misma
-     * verdad.
-     */
-    const releerBandeja = () => {
-      const inbox = useInboxStore.getState();
-      void inbox.load(inbox.orgId).catch(() => {});
-    };
-
     const notify = (kind: string, title: string, body: string, reportId?: string) => {
       void (async () => {
         const log = useNotificationsStore.getState().add;
@@ -304,37 +236,7 @@ export function useReportEvents() {
       })();
     };
 
-    /**
-     * Volver a pedir lo que hay en pantalla.
-     *
-     * Se llama al recuperar el foco y —lo que faltaba— **cuando el stream se
-     * cae y vuelve**. Un evento emitido mientras nadie escuchaba no se reenvía:
-     * si no se recupera aquí, se ha perdido hasta que alguien recargue.
-     *
-     * Antes sólo miraba los reportes, y por eso el chat se quedaba atrás sin
-     * que nada lo delatara: los mensajes llegaban en vivo o no llegaban. Es la
-     * causa de tener que recargar para leer lo que te habían escrito, y se nota
-     * sobre todo en una llamada, que es cuando pasas media hora sin quitarle el
-     * foco a la ventana ni una vez.
-     */
-    const refresh = () => {
-      const chat = useChatStore.getState();
-      void chat.fetchUnread();
-      // Sólo el canal que está a la vista: recargar los demás sería pedir el
-      // historial entero de la organización cada vez que parpadea la red.
-      //
-      // Y `refrescar`, no `fetch`: éste último vacía la lista —está escrito para
-      // cambiar de canal— y usarlo aquí tiraba el historial que alguien había
-      // cargado subiendo, cada vez que volvía a la ventana.
-      if (chat.panelOpen && chat.spaceId) void chat.refrescar();
-
-      const dm = useDMStore.getState();
-      if (dm.conversationId) void dm.refrescar();
-
-      // Y la campana, que faltaba: sin esto un aviso emitido durante una caída
-      // no se recuperaba nunca, ni volviendo a la ventana.
-      const inbox = useInboxStore.getState();
-      void inbox.load(inbox.orgId).catch(() => {});
+    const refreshHere = () => {
 
       // «Mi trabajo» ya no recarga al volver a la pantalla, porque los eventos
       // la mantienen al día; durante una caída no llegó ninguno, así que aquí
@@ -342,6 +244,20 @@ export function useReportEvents() {
       const work = useMyWorkStore.getState();
       if (work.loadedKey !== null) void work.load(work.orgId).catch(() => {});
     };
+
+    /**
+     * Volver a pedir lo que hay en pantalla: al recuperar el foco y **cuando el
+     * stream se cae y vuelve**. Un evento emitido mientras nadie escuchaba no
+     * se reenvía.
+     */
+    const refresh = (afterCut: boolean) => {
+      refreshHere();
+      void act({ do: "catchUp", afterCut }).catch(() => {});
+    };
+
+    // Which message is worth interrupting for is the core's to decide, with
+    // what is in front; here it is only shown.
+    onComms("announce", (view) => announce(view, notify));
 
     /**
      * Did this console cause the event?
@@ -367,14 +283,9 @@ export function useReportEvents() {
 
     /** One frame → toasts, notifications and refetches. Transport-agnostic. */
     const handle = (event: string, data: string) => {
-      // La campana, en un solo sitio y antes del conmutador.
-      //
-      // Estaba repartida en tres ramas y faltaba en cinco. Ponerla aquí evita
-      // además la trampa que tenía: varias ramas se cortan antes de terminar
-      // —«ya estás mirando esa conversación», «no hay lista abierta»— y esos
-      // cortes son razones para **no interrumpirte**, no para dejar la campana
-      // sin actualizar.
-      if (tocaLaCampana(event, data)) releerBandeja();
+      // What is Communication, the bell or the requests is the core's; where
+      // the stream is not, it is told here.
+      commsHeard(event, data);
       // Las tareas y la Actividad las lleva el core. Donde el stream es suyo ya
       // lo oyó; en el escritorio, que tiene el suyo, se le pasa.
       if (!core.stream && /^(task:|ci:run$|deploy:status$)/.test(event)) {
@@ -405,20 +316,19 @@ export function useReportEvents() {
         case "report:new": {
           const p = parse(data);
           if (mine(p)) {
-            refresh();
+            refreshHere();
             break;
           }
           const desc = `${p.folio ?? ""} ${p.title ?? ""}`.trim();
           toast.info(i18next.t("common:last.newReport"), { description: desc });
           notify("report:new", "New report", desc || "A new report was filed", p.reportId);
-          releerBandeja();
-          refresh();
+          refreshHere();
           break;
         }
         case "report:status": {
           const moved = parse(data);
           if (mine(moved)) {
-            refresh();
+            refreshHere();
             break;
           }
           // Folded through the same map as the board, so the toast can't name a
@@ -441,7 +351,7 @@ export function useReportEvents() {
                 : i18next.t("common:last.reportStatusChanged"),
             },
           );
-          refresh();
+          refreshHere();
           break;
         }
         case "report:comment": {
@@ -449,7 +359,7 @@ export function useReportEvents() {
           // Not your own. The refresh below still runs — the thread should show
           // your comment — but nothing announces it back at you.
           if (mine(p)) {
-            refresh();
+            refreshHere();
             break;
           }
           // Who actually replied, rather than assuming it was the reporter: the
@@ -464,119 +374,17 @@ export function useReportEvents() {
           const cual = nombreDeFicha(p);
           toast.message(cual || who, { description: cual ? who : undefined });
           notify("report:comment", cual || "New reply", who, p.reportId);
-          refresh();
+          refreshHere();
           break;
         }
         case "report:attachment":
-          refresh();
+          refreshHere();
           break;
         // Un push cambió los .md de un repo atado a un espacio (docs as code):
         // el panel, el fichero abierto y los includes de ese repo, al día.
         case "repo-docs:changed": {
           const p = parse(data) as { spaceId?: string; repoId?: string };
           if (p.spaceId && p.repoId) useRepoDocs.getState().refreshRepo(p.spaceId, Number(p.repoId));
-          break;
-        }
-        // Una reacción no es un mensaje: no avisa, no suma no leídos ni deja
-        // fila en la campana. Sólo se relee lo que está abierto. Tampoco se
-        // descarta el eco propio: mis otras pantallas también tienen que
-        // verlo, y en esta la cuenta optimista ya coincide con lo que vuelve.
-        // El muro (#189): sólo traen ids; el store vuelve a pedir lo que hay en
-        // pantalla, y el servidor decide qué se ve.
-        case "post:new":
-        case "post:updated":
-        case "post:comment":
-        case "post:reaction":
-        case "post:deleted":
-          void usePostsStore.getState().onEvent(event, parse(data) as { postId?: string });
-          break;
-        case "chat:reaction": {
-          const p = parse(data) as Payload & { spaceId?: string };
-          if (p.spaceId) void useChatStore.getState().onReaction(p.spaceId);
-          break;
-        }
-        case "dm:reaction": {
-          const p = parse(data) as Payload & { conversationId?: string };
-          if (p.conversationId) void useDMStore.getState().onReaction(p.conversationId);
-          break;
-        }
-        case "chat:message": {
-          const p = parse(data) as Payload & {
-            spaceId?: string;
-            mentions?: string[];
-            repliedTo?: string;
-            spaceName?: string;
-            authorName?: string;
-            preview?: string;
-            kind?: "user" | "system";
-            edited?: boolean;
-          };
-          if (!p.spaceId) break;
-          // Your own line, echoed back by the stream every console hears. The
-          // panel already shows it — the post refetched — so there is nothing
-          // to do at all here, not even a refresh.
-          //
-          // **Salvo que la haya puesto cac.** `actorId` de una línea del
-          // sistema es quien la provocó —quien grabó—, y esa persona no ha
-          // refrescado nada: tomarla por un eco suyo la dejaría sin ver que su
-          // grabación ya está, que es justo a quien más le importa.
-          //
-          // Lo que sí se le ahorra es el anuncio, más abajo: el servidor
-          // tampoco le anota el aviso en la bandeja. Refrescar es enseñarle lo
-          // que acaba de pasar; anunciarlo es interrumpirle con algo que pidió.
-          const own = mine(p);
-          if (own && p.kind !== "system") break;
-          // La última línea del canal, para su fila en la lista: con lo que
-          // trae el evento, sin pedir nada.
-          useChatStore.getState().noteLatest({
-            spaceId: p.spaceId, authorUserId: p.actorId ?? "", authorName: p.authorName ?? "",
-            kind: p.kind, body: p.preview ?? "", createdAt: new Date().toISOString(),
-          });
-          void useChatStore.getState().onIncoming(p.spaceId);
-          // Una línea que ya estaba y cambió (el resumen de una llamada cuando
-          // su grabación queda lista): se refresca, pero ya avisó al ponerse.
-          if (p.edited) break;
-          // Only announce what you aren't already looking at. onIncoming has the
-          // same condition; it is repeated rather than returned because the two
-          // decisions are different — one updates a badge, one interrupts you.
-          // El nombre lo manda el servidor; el árbol local es sólo el respaldo.
-          //
-          // Antes era al revés y por eso los avisos decían «a channel»: el
-          // árbol de espacios sólo está cargado si has abierto esa pantalla, y
-          // quien recibe un mensaje con el tablero delante no lo tiene.
-          const space = useTasksStore.getState().tree.find((s) => s.id === p.spaceId);
-          const nombre = p.spaceName || space?.name;
-          const where = nombre ? `#${nombre}` : "a channel";
-          // «Quién: qué», que es como se lee un chat.
-          // El servidor ya manda `authorName` vacío en una línea del sistema
-          // —ahí no hay nadie firmando—, así que esto queda en el adelanto solo
-          // sin necesitar una rama propia.
-          const linea =
-            p.authorName && p.preview
-              ? `${p.authorName}: ${p.preview}`
-              : p.preview || (p.authorName ? i18next.t("notifications:wrote", { who: p.authorName }) : "New message in the channel");
-
-          // Being named is different from a message arriving: it is addressed
-          // to you, so it interrupts even while you are looking at the channel
-          // — the one case where the "you can already see it" rule is wrong.
-          const me = useAuthStore.getState().session?.id;
-          if (me && p.mentions?.includes(me)) {
-            toast.message(i18next.t("common:last.mentionedIn", { where }));
-            notify("chat:mention", `Mentioned in ${where}`, linea);
-            break;
-          }
-          // Contestarte es hablarte a ti, igual que nombrarte: interrumpe aunque
-          // estés mirando el canal. La misma clase de aviso que la mención.
-          if (me && p.repliedTo === me && !own) {
-            toast.message(i18next.t("common:last.repliedIn", { where }));
-            notify("chat:mention", i18next.t("common:last.repliedIn", { where }), linea);
-            break;
-          }
-
-          const chat = useChatStore.getState();
-          if (own || (chat.panelOpen && chat.spaceId === p.spaceId)) break;
-          toast.message(i18next.t("common:last.newMessageIn", { where }));
-          notify("chat:message", where, linea);
           break;
         }
         /**
@@ -631,48 +439,6 @@ export function useReportEvents() {
           if (c?.sessionId) void useCallChat.getState().onIncoming(c.sessionId);
           break;
         }
-        // El otro leyó la conversación: lo tuyo pasa a leído (las palomitas).
-        case "dm:read": {
-          const r = parse(data) as { conversationId?: string; at?: string } | null;
-          if (r?.conversationId && r.at) useDMStore.getState().onRead(r.conversationId, r.at);
-          break;
-        }
-        case "dm:message": {
-          // Addressed by the server to one person, so arriving at all means it
-          // is yours — the hub does the filtering that `mine()` does for the
-          // org-wide streams. The actor check stays anyway: you are told about
-          // your own message on no channel.
-          const p = parse(data) as Payload & {
-            conversationId?: string;
-            authorName?: string;
-            viaAgent?: boolean;
-          };
-          if (!p.conversationId) break;
-          // Lo que un agente escribió con tu token no tiene copia optimista en
-          // esta consola: se refresca, sin aviso ni campana por tus propias palabras.
-          if (mine(p)) {
-            if (p.viaAgent) void useDMStore.getState().onIncoming(p.conversationId);
-            break;
-          }
-          void useDMStore.getState().onIncoming(p.conversationId);
-
-          const dm = useDMStore.getState();
-          if (dm.conversationId === p.conversationId) break;
-          // El nombre lo manda el servidor; la lista local es sólo el respaldo.
-          //
-          // Antes era al revés, y `conversations` sólo está cargada si has
-          // abierto la sección de directos. Quien recibe un directo con el
-          // tablero delante no la tiene, y el aviso decía «Direct message» —
-          // indistinguible de cualquier otro.
-          const matched = dm.conversations.find((c) => c.conversationId === p.conversationId);
-          const who = p.authorName || (matched ? nombreDe(matched) : undefined);
-          toast.message(who ? `${who} wrote to you` : "New direct message");
-          // Sin cuerpo: el texto de un directo no sale de la conversación, ni
-          // aquí ni en la fila de la bandeja. Con el nombre en el título basta
-          // para saber a dónde ir, que es para lo que sirve un aviso.
-          notify("dm:message", who ? `${who} wrote to you` : "New direct message", "");
-          break;
-        }
         // ── El timbre de la voz ─────────────────────────────────────────
         //
         // Dirigidos a una persona por el servidor, igual que un directo: que
@@ -721,14 +487,6 @@ export function useReportEvents() {
           notify("agent:notice", a.title, a.body ?? "");
           break;
         }
-        // Los pedidos de los agentes (command-and-control-504): la bandeja y su
-        // contador se repintan solos.
-        case "request:created":
-        case "request:updated":
-        case "request:answered":
-        case "request:withdrawn":
-          useAgentRequestsStore.getState().onChange();
-          break;
         // Un agente pide que la persona mire un pedido ya: la ventana al
         // frente y «Por atender» con él abierto. El «lo abrí» lo manda la
         // pantalla al enseñarlo (`usePendingRequestOpen`).
@@ -838,7 +596,7 @@ export function useReportEvents() {
             // reenvía. Sin esto la reconexión era silenciosa y perfecta salvo
             // por el detalle de que faltaban mensajes.
             if (volvio(s === "open" ? "open" : s === "connecting" ? "connecting" : "down")) {
-              refresh();
+              refresh(true);
               void ask({ ask: "caughtUp" }).catch(() => {});
             }
 
@@ -859,7 +617,7 @@ export function useReportEvents() {
       // Coming back after the app sat idle is when the user expects fresh data;
       // the stream's own health is Rust's problem now.
       const onVisible = () => {
-        if (!document.hidden && !stopped) refresh();
+        if (!document.hidden && !stopped) refresh(false);
       };
       document.addEventListener("visibilitychange", onVisible);
       window.addEventListener("focus", onVisible);
@@ -880,12 +638,13 @@ export function useReportEvents() {
     const volvio = vigilanteDeReconexion();
     void core.on("server", ({ event, data }) => handle(event, data));
     const offStatus = useConnectionStore.subscribe((s, prev) => {
-      if (s.stream !== prev.stream && s.stream !== "idle" && volvio(s.stream)) refresh();
+      // Its own part, the core caught up with on its own.
+      if (s.stream !== prev.stream && s.stream !== "idle" && volvio(s.stream)) refreshHere();
     });
     core.stream?.start();
 
     const onVisible = () => {
-      if (!document.hidden) refresh();
+      if (!document.hidden) refresh(false);
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);

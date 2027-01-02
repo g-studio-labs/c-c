@@ -14,8 +14,8 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 const ME = "11111111-1111-4111-8111-111111111111";
 const BEA = "22222222-2222-4222-8222-222222222222";
 
-const { post } = vi.hoisted(() => ({ post: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), post, postForm: vi.fn() }, apiUrl: (p: string) => p }));
+vi.mock("@/lib/core/comms", () => import("@/test-comms"));
+vi.mock("@/lib/api", () => ({ api: { get: vi.fn(), post: vi.fn(), postForm: vi.fn() }, apiUrl: (p: string) => p }));
 vi.mock("@/store/auth.store", () => ({
   useAuthStore: Object.assign(
     (sel: (s: Record<string, unknown>) => unknown) => sel({ session: { id: ME } }),
@@ -42,18 +42,17 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({
 vi.mock("@/components/markdown/Markdown", () => ({ default: ({ children }: { children: string }) => <p>{children}</p> }));
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => async () => true }));
 
+const { doneOf, forget } = await import("@/test-comms");
 const { default: DMThread } = await import("./DMThread");
 const { useDMStore } = await import("@/store/dm.store");
 
 const now = new Date().toISOString();
 beforeEach(() => {
-  post.mockReset().mockResolvedValue({ data: { id: "nuevo" } });
+  forget();
   useDMStore.setState({
     conversationId: "c-1",
     conversations: [],
     loading: false,
-    // El refresco tras mandar no importa aquí.
-    fetch: vi.fn().mockResolvedValue(undefined),
     messages: [
       { id: "m-bea", conversationId: "c-1", authorUserId: BEA, authorName: "bea", body: "¿vienes?", createdAt: now, updatedAt: "" },
       {
@@ -81,7 +80,9 @@ describe("responder en un directo", () => {
     fireEvent.change(caja, { target: { value: "sí" } });
     fireEvent.keyDown(caja, { key: "Enter" });
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/api/v1/dm/c-1/messages", { body: "sí", replyToId: "m-bea" }, true),
+      expect(doneOf("sendMessage")).toEqual([
+        { do: "sendMessage", conversation: { kind: "direct", conversationId: "c-1" }, body: "sí", replyToId: "m-bea" },
+      ]),
     );
   });
 

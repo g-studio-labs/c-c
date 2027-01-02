@@ -6,9 +6,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  *
  * Cada sección cuenta **sólo su org**: lo no leído llega del servidor con
  * todas juntas (fixture de `AppSidebar.unread.test.tsx`: 2 y no 7 en canales,
- * 1 y no 5 en directos). Pide conversaciones y gente una vez por org —y otra
- * al cambiar, que es el «había que recargar la app» de `DMSwitcher`—, y vigila
- * la voz mientras está montado. Mutantes: sumar todas las orgs; un efecto que
+ * 1 y no 5 en directos). Pide la gente una vez por org —y otra al cambiar, que
+ * es el «había que recargar la app» de `DMSwitcher`—, y vigila la voz mientras está montado. Mutantes: sumar todas las orgs; un efecto que
  * no depende de la org; no soltar la vigilancia al desmontar.
  */
 
@@ -49,7 +48,6 @@ const mount = () =>
   );
 
 const peopleAsked = () => ask.mock.calls.map(([question]) => question).filter((question) => question.ask === "people").map((question) => question.orgId);
-const calls = (prefix: string) => api.get.mock.calls.filter(([u]) => String(u).startsWith(prefix));
 
 beforeEach(() => {
   watchOccupancy.mockReturnValue(stopWatching);
@@ -57,8 +55,7 @@ beforeEach(() => {
   ask.mockImplementation(async (question: { ask: string; orgId?: string }) =>
     question.ask === "people" ? (PEOPLE[question.orgId ?? ""] ?? []) : null,
   );
-  api.get.mockImplementation(async (url: string) => {
-    if (url.startsWith("/api/v1/dm")) return { success: true, data: CONVERSATIONS };
+  api.get.mockImplementation(async () => {
     return { success: true, data: [] };
   });
   useTasksStore.setState({
@@ -67,7 +64,7 @@ beforeEach(() => {
   useChatStore.setState({ unreadBySpace: { "sp-1": 2, "sp-2": 5 } } as never);
   useOrgsStore.setState({ currentOrgId: "org-1" } as never);
   useAuthStore.setState({ session: { id: "u-1", username: "ana" }, accessToken: "t" } as never);
-  useDMStore.setState({ conversations: [], conversationId: null, conversationOrgId: null });
+  useDMStore.setState({ conversations: CONVERSATIONS, conversationId: null, conversationOrgId: null });
   usePeopleStore.setState({ byOrg: {} });
   useLayoutStore.setState({ expanded: {} });
 });
@@ -84,10 +81,9 @@ describe("el panel de Comunicación", () => {
     expect(header(/Direct messages/).textContent).not.toContain("5");
   });
 
-  it("pide conversaciones y gente una vez, y otra al cambiar de org", async () => {
+  it("pide la gente una vez, y otra al cambiar de org", async () => {
     const { rerender } = mount();
     await waitFor(() => expect(peopleAsked()).toEqual(["org-1"]));
-    expect(calls("/api/v1/dm")).toHaveLength(1);
     expect(usePeopleStore.getState().byOrg["org-1"]).toHaveLength(1);
 
     useOrgsStore.setState({ currentOrgId: "org-2" } as never);
@@ -97,7 +93,6 @@ describe("el panel de Comunicación", () => {
       </MemoryRouter>,
     );
     await waitFor(() => expect(usePeopleStore.getState().byOrg["org-2"]?.[0]?.username).toBe("carmen"));
-    expect(calls("/api/v1/dm")).toHaveLength(2);
   });
 
   it("vigila la voz de su org mientras está montado, y la suelta al irse", () => {

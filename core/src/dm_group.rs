@@ -32,6 +32,7 @@ const PROBE_PATH: &str = "/api/v1/dm/00000000-0000-0000-0000-000000000000/member
 
 /// Somebody named in a [`GroupEvent`], as they were called then.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct GroupPerson {
@@ -43,6 +44,7 @@ pub struct GroupPerson {
 /// it is the author of the line. `action` stays a string: a newer server may
 /// send one this version does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct GroupEvent {

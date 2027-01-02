@@ -62,10 +62,10 @@ describe("el panel de Trabajo", () => {
   // Rotura que atrapa: «Por atender» sin su contador, o contando los del equipo.
   it("«Por atender» lleva cuántos pedidos te esperan", async () => {
     const { useAgentRequestsStore } = await import("@/store/agent-requests.store");
-    const mine = (code: string, orgId: string) => ({ code, orgId }) as never;
-    // Dos de la org que se mira y uno de otra: el número cuenta sólo los primeros.
+    // En «Equipo» la lista trae uno de otra persona: el número es el de los tuyos.
     useAgentRequestsStore.setState({
-      mineOpen: [mine("a", "org-1"), mine("b", "org-1"), mine("c", "org-2")],
+      mineCount: 2,
+      open: [{ code: "a" }, { code: "b" }, { code: "c" }] as never,
       refreshCount: async () => {},
     });
     mount();

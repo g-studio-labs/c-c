@@ -36,7 +36,7 @@ export default function VoiceChat({ spaceId, spaceName }: { spaceId: string; spa
   const messages = useChatStore((s) => s.messages);
   const loading = useChatStore((s) => s.loading);
   const openSpaceId = useChatStore((s) => s.spaceId);
-  const fetch = useChatStore((s) => s.fetch);
+  const open = useChatStore((s) => s.open);
   const post = useChatStore((s) => s.post);
 
   const [draft, setDraft] = useState("");
@@ -52,8 +52,8 @@ export default function VoiceChat({ spaceId, spaceName }: { spaceId: string; spa
   // —`ChannelView` lo pidió al entrar— y volver a pedirlo por abrir el panel
   // sería una petición por cada vez que se pulsa el botón.
   useEffect(() => {
-    if (openSpaceId !== spaceId) void fetch(spaceId);
-  }, [openSpaceId, spaceId, fetch]);
+    if (openSpaceId !== spaceId) void open(spaceId).catch(() => {});
+  }, [openSpaceId, spaceId, open]);
 
   // Al fondo con cada mensaje: en una llamada lo que importa es lo último, y
   // aquí no cabe el historial de todos modos.

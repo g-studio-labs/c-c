@@ -16,8 +16,8 @@ vi.stubGlobal("EventSource", opened);
 const { startCoreSession } = await import("@/lib/core-session");
 const { useReportEvents } = await import("./use-report-events");
 const { useAuthStore } = await import("@/store/auth.store");
-const { useInboxStore } = await import("@/store/inbox.store");
-const { usePostsStore } = await import("@/store/posts.store");
+const { useMyWorkStore } = await import("@/store/mywork.store");
+const { useReportsStore } = await import("@/store/reports.store");
 const load = vi.fn(async () => {});
 
 const streams = () => asked.map(([what]) => what).filter((what) => /Stream$/.test(what));
@@ -27,7 +27,8 @@ beforeEach(async () => {
   await startCoreSession();
   asked.length = 0;
   load.mockClear();
-  useInboxStore.setState({ load });
+  useMyWorkStore.setState({ load, loadedKey: "k" });
+  useReportsStore.setState({ fetchReports: vi.fn(async () => {}) } as never);
   useAuthStore.setState({ accessToken: "a-1" });
 });
 
@@ -44,14 +45,12 @@ describe("the stream in a browser", () => {
 
   it("hands every event out", () => {
     const { unmount } = renderHook(() => useReportEvents());
-    const onEvent = vi.fn(async () => {});
-    usePostsStore.setState({ onEvent });
-    const post = () => say({ kind: "server", state: { event: "post:new", data: '{"postId":"p1"}' } });
-    act(post);
-    expect(onEvent).toHaveBeenCalledTimes(1);
+    const arrives = () => say({ kind: "server", state: { event: "report:attachment", data: '{"reportId":"r1"}' } });
+    act(arrives);
+    expect(load).toHaveBeenCalledTimes(1);
     unmount();
-    post();
-    expect(onEvent).toHaveBeenCalledTimes(1);
+    arrives();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it("coming back from a cut asks for what was missed; opening does not", () => {

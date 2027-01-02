@@ -8,10 +8,13 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cac_core::{ActivityState, ActivityView, Config, Core, FileStorage, Listener, MyWorkState, OpenListState, Session, TaskState, TreeState, WorkLens, WorkScope};
+use cac_core::comms_page::CommsEvent;
+use cac_core::{ActivityState, ActivityView, Announcement, CommsState, Config, Core, FileStorage, InboxState, Listener, MyWorkState, OpenListState};
+use cac_core::{RequestsState, Session, TaskState, ThreadState, TreeState, WallState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::comms_bridge::tell;
 use crate::tasks_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
@@ -97,6 +100,27 @@ impl Listener for Forward {
     fn activity_changed(&self, state: Option<ActivityState>) {
         let _ = self.app.emit(tasks_bridge::ACTIVITY_EVENT, state.map(ActivityView::from));
     }
+
+    fn comms_changed(&self, _: CommsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            tell(&self.app, CommsEvent::Lists(core.comms().view()));
+        }
+    }
+    fn thread_changed(&self, state: ThreadState) {
+        tell(&self.app, CommsEvent::Thread(state));
+    }
+    fn inbox_changed(&self, state: InboxState) {
+        tell(&self.app, CommsEvent::Inbox(state));
+    }
+    fn wall_changed(&self, state: WallState) {
+        tell(&self.app, CommsEvent::Wall(state));
+    }
+    fn requests_changed(&self, state: RequestsState) {
+        tell(&self.app, CommsEvent::Requests(state.into()));
+    }
+    fn announce(&self, announcement: Announcement) {
+        tell(&self.app, CommsEvent::Announce(announcement.into()));
+    }
 }
 
 /// Arranca el core y devuelve la sesión que hubiera guardada.
@@ -107,9 +131,8 @@ impl Listener for Forward {
 pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) -> Result<SessionView, String> {
     if slot.0.get().is_none() {
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let mut config = Config::new(base_url);
+        let mut config = Config::for_page(base_url);
         config.client = Some("desktop".to_string());
-        config.live_counts = true;
         config.device = Some(cac_core::Device {
             kind: "desktop".into(),
             name: String::new(),

@@ -26,6 +26,7 @@ pub mod chat;
 pub mod chat_agents;
 pub mod chat_drafts;
 pub mod comms;
+pub mod comms_page;
 pub mod coverage;
 pub mod comms_text;
 pub mod comms_wire;
@@ -373,9 +374,11 @@ pub struct Config {
     pub provision_poll_every: Duration,
     /// Cuánto se agrupan las teclas antes de guardar un borrador en disco.
     pub draft_save_every: Duration,
-    /// Whether the counts of the tree follow what happens to the tasks. Off
-    /// where the tree is asked for again by other means.
-    pub live_counts: bool,
+    /// Whoever paints is the React page, in a browser or in the Tauri app. It
+    /// does not paint private groups nor withdrawn messages, so neither is
+    /// asked for; and it moves between screens and organizations by itself,
+    /// with its address, so the core does not. Goes away with it.
+    pub page: bool,
 }
 
 impl Config {
@@ -397,8 +400,12 @@ impl Config {
             browser_sign_in_for: Duration::from_secs(10 * 60),
             provision_poll_every: Duration::from_secs(5),
             draft_save_every: Duration::from_secs(1),
-            live_counts: false,
+            page: false,
         }
+    }
+
+    pub fn for_page(base_url: impl Into<String>) -> Self {
+        Self { page: true, ..Self::new(base_url) }
     }
 }
 

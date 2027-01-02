@@ -4,6 +4,7 @@ import { isTauri } from "@/lib/platform";
 import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
 import type { OpenTask } from "@/types/task";
+import type { CommsAction, CommsEvent } from "cac-web";
 
 import type { ActivityView, OpenListState, TaskAsk, TaskState, TreeState } from "cac-web";
 
@@ -67,6 +68,9 @@ export interface CoreBridge {
     adoptsNotes: boolean;
   };
 
+  /** See `./comms`. */
+  comms(action: CommsAction): Promise<unknown>;
+
   orgs?: {
     state(): OrgsView;
     load(): Promise<void>;
@@ -125,6 +129,7 @@ export interface CoreStates {
   activity: ActivityView | null;
   orgs: OrgsView;
   connection: ConnectionView;
+  comms: CommsEvent;
   /** An event of the server, as it came. */
   server: { event: string; data: string };
 }

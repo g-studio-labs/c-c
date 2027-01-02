@@ -19,6 +19,7 @@ const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   openList: "core://open-list",
   task: "core://task",
   activity: "core://activity",
+  comms: "core://comms",
 };
 
 export const tauriBridge: CoreBridge = {
@@ -73,4 +74,6 @@ export const tauriBridge: CoreBridge = {
       void (await call<LibraryAnswer>("library_ask", { ask: { ask: "repoDocsChanged", spaceId, repoId } })),
     adoptsNotes: true,
   },
+
+  comms: (action) => call<unknown>("comms", { action }),
 };

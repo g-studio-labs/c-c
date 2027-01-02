@@ -5,6 +5,7 @@
 //! that comes back through `CoreEvent`, whole each time. The TypeScript types
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
+pub mod comms;
 pub mod events;
 pub mod library;
 pub mod storage;
@@ -36,13 +37,13 @@ pub(crate) fn to_js<T: Serialize>(value: &T) -> JsValue {
     value.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).unwrap_or(JsValue::NULL)
 }
 
-fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
+pub(crate) fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|error| js_sys::Error::new(&error.to_string()).into())
 }
 
 /// An `Error` with the `code` to tell cases apart and the `status`, besides
 /// the phrase to read.
-fn js_error(error: ApiError) -> JsValue {
+pub(crate) fn js_error(error: ApiError) -> JsValue {
     let (code, status) = match &error {
         ApiError::Network(_) => ("network-error", 0),
         ApiError::SessionExpired => ("session-expired", 401),
@@ -58,7 +59,7 @@ fn js_error(error: ApiError) -> JsValue {
 /// The core of this tab. One per page.
 #[wasm_bindgen]
 pub struct CacCore {
-    core: Core,
+    pub(crate) core: Core,
     slot: CoreSlot,
     on_storage: Closure<dyn FnMut(StorageEvent)>,
 }
@@ -75,9 +76,8 @@ impl CacCore {
     ) -> Result<CacCore, JsValue> {
         console_error_panic_hook::set_once();
         let window = web_sys::window().ok_or_else(|| js_sys::Error::new("the core needs a window"))?;
-        let mut config = Config::new(base_url);
+        let mut config = Config::for_page(base_url);
         config.client = Some("web".into());
-        config.live_counts = true;
         let slot = CoreSlot::default();
         let core = Core::new(config, Arc::new(LocalStorage), Arc::new(Forward::new(on_event, Rc::clone(&slot)))).map_err(js_error)?;
         *slot.borrow_mut() = Some(core.clone());

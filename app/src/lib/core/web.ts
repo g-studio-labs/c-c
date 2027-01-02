@@ -89,6 +89,8 @@ export const webBridge: CoreBridge = {
     adoptsNotes: false,
   },
 
+  comms: async (action) => (await up).comms(action),
+
   orgs: {
     state: () => (core?.orgs() ?? { orgs: [], currentOrgId: null, loading: false, error: null }) as OrgsView,
     load: async () => (await up).loadOrgs(),

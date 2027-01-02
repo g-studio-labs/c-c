@@ -65,6 +65,7 @@ const VIA_AGENT: &str = "mcp";
 
 /// Un mensaje de la conversación, sea de un canal o de un directo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadMessage {
@@ -137,6 +138,7 @@ impl From<DmMessage> for ThreadMessage {
 
 /// La conversación que se tiene delante, tal como se pinta.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadState {
@@ -214,6 +216,8 @@ struct Open {
     /// Cuántos sin leer tenía su fila al abrirla (antes de marcarla leída).
     unread_at_open: i64,
     first_unread: Option<String>,
+    /// Why the last page that failed did.
+    error: Option<ApiError>,
 }
 
 /// Lo que hay detrás de la conversación.
@@ -317,9 +321,18 @@ pub(crate) fn query_escaped(value: &str) -> String {
 /// La ruta de una página de esa conversación. `before` es el `createdAt` del
 /// mensaje más viejo que se tiene, **tal como llegó**.
 pub(crate) fn page_path(conversation: &Conversation, before: Option<&str>) -> String {
+    path_of(conversation, before, "&withTombstones=1", "&groups=1")
+}
+
+/// The same for a page that does not paint withdrawn messages nor groups.
+fn plain_page_path(conversation: &Conversation, before: Option<&str>) -> String {
+    path_of(conversation, before, "", "")
+}
+
+fn path_of(conversation: &Conversation, before: Option<&str>, tombstones: &str, groups: &str) -> String {
     let mut path = match conversation {
-        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}&withTombstones=1"),
-        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}&withTombstones=1&groups=1"),
+        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}{tombstones}"),
+        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}{tombstones}{groups}"),
     };
     if let Some(before) = before {
         path.push_str("&before=");
@@ -416,7 +429,13 @@ impl Chat {
         match conversation {
             Conversation::Direct { .. } => true,
             Conversation::Channel { .. } => {
-                let role = self.core.orgs().state().current().map(|org| org.role.clone()).unwrap_or_default();
+                let orgs = self.core.orgs().state();
+                // The Tauri page may not have brought them here: the server
+                // says it then.
+                if self.core.inner.config.page && orgs.current().is_none() {
+                    return true;
+                }
+                let role = orgs.current().map(|org| org.role.clone()).unwrap_or_default();
                 let superadmin = self.core.session().is_some_and(|session| session.superadmin);
                 crate::tree::can_edit_tree(&role, superadmin)
             }
@@ -545,6 +564,7 @@ impl Chat {
             reread: false,
             unread_at_open,
             first_unread: None,
+            error: None,
         });
         self.publish();
         let asked = self.core.asked();
@@ -564,6 +584,7 @@ impl Chat {
                 }
                 Err(error) => {
                     open.failed = true;
+                    open.error = Some(error.clone());
                     drop(data);
                     if self.closed_by(&conversation, &error, asked) {
                         return;
@@ -594,6 +615,11 @@ impl Chat {
         self.data().open.as_ref().is_some_and(|open| open.loading && open.reread)
     }
 
+    /// Why it could not be read, said once.
+    pub(crate) fn take_error(&self) -> Option<ApiError> {
+        self.data().open.as_mut().and_then(|open| open.error.take())
+    }
+
     /// Vuelve a intentar una conversación que no se pudo leer.
     pub async fn retry(&self) {
         let target = self.data().open.as_ref().filter(|open| open.failed && !open.loading).map(|open| open.conversation.clone());
@@ -604,7 +630,7 @@ impl Chat {
 
     /// Una página de la conversación, del más viejo al más nuevo.
     pub(crate) async fn page(&self, conversation: &Conversation, before: Option<&str>) -> Result<Vec<ThreadMessage>, ApiError> {
-        let path = page_path(conversation, before);
+        let path = if self.core.inner.config.page { plain_page_path(conversation, before) } else { page_path(conversation, before) };
         match conversation {
             Conversation::Channel { .. } => Ok(self.core.get_list::<ChatMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect()),
             Conversation::Direct { .. } => Ok(self.core.get_list::<DmMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect()),
@@ -786,7 +812,10 @@ impl Chat {
                     all.append(&mut open.messages);
                     open.messages = all;
                 }
-                Err(_) => open.older_failed = true,
+                Err(error) => {
+                    open.older_failed = true;
+                    open.error = Some(error);
+                }
             }
         }
         self.publish();

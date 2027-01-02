@@ -43,10 +43,10 @@ fn no(status: u16, code: &str) -> ResponseTemplate {
 }
 
 /// Someone is in, and the organizations are not loaded: the Tauri app.
-async fn rig_with(live_counts: bool) -> Rig {
+async fn rig_with(page: bool) -> Rig {
     let server = MockServer::start().await;
     let mut config = Config::new(front(&server.uri()));
-    config.live_counts = live_counts;
+    config.page = page;
     let core = Core::new(config, Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();

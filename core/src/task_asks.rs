@@ -329,7 +329,7 @@ impl Core {
                 self.my_work().task_event(task_id, what == "new");
             }
         }
-        if self.inner.config.live_counts {
+        if self.inner.config.page {
             self.tree().recount_soon();
         }
         let on_screen = self.open_list().concerns(list_id.as_deref());
@@ -355,7 +355,7 @@ impl Core {
     pub(crate) async fn task_module_caught_up(&self) {
         self.tasks().refresh().await;
         self.open_list().refresh().await;
-        if self.inner.config.live_counts {
+        if self.inner.config.page {
             self.tree().recount_soon();
         }
     }
