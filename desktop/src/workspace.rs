@@ -726,7 +726,7 @@ impl Workspace {
             let tree = core.tree();
             match sent {
                 Naming::NewSpace => tree.create_space(&name).await,
-                Naming::NewChild { parent, parent_id, child } => tree.create_in(parent, &parent_id, child, &name).await,
+                Naming::NewChild { parent, parent_id, child } => tree.create_in(parent, &parent_id, child, &name).await.map(drop),
                 Naming::Rename { kind, id } => tree.rename(kind, &id, &name).await,
                 Naming::SpaceKey { id } => tree.set_space_key(&id, &name).await,
             }

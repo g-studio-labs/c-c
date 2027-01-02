@@ -41,6 +41,25 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// The label of this failure: what a catalogue looks its phrase up by.
+    pub fn code(&self) -> &str {
+        match self {
+            ApiError::Network(_) => "network-error",
+            ApiError::SessionExpired => "session-expired",
+            ApiError::Server { code, .. } => code,
+            ApiError::Storage(_) => "storage",
+        }
+    }
+
+    /// The HTTP status; `0` if there was no answer.
+    pub fn status(&self) -> u16 {
+        match self {
+            ApiError::SessionExpired => 401,
+            ApiError::Server { status, .. } => *status,
+            ApiError::Network(_) | ApiError::Storage(_) => 0,
+        }
+    }
+
     /// Si con este fallo puede que el servidor haya guardado lo que se mandó.
     pub fn in_doubt(&self) -> bool {
         match self {

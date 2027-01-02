@@ -5,7 +5,6 @@
 //! en `desktop/src/platform/`. El diseño, en cac: «Diseño · Plataforma en la
 //! app nativa». Cada fase añade su fichero junto a éstos.
 
-pub mod activity;
 pub mod agent;
 pub mod backups;
 pub mod deploys;
@@ -26,10 +25,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::stream::ServerEvent;
 use crate::Core;
-pub use activity::{activity_path, deploy_tone, group_attempts, matches_filter, upsert_entry, ActivityDeployment, ActivityEntry, ActivityFilter, ActivityRow, ActivityState, ActivityTone, WorkflowRun, ACTIVITY_PAGE};
+pub use crate::activity::{activity_path, deploy_tone, group_attempts, matches_filter, upsert_entry, ActivityDeployment, ActivityEntry, ActivityFilter, ActivityRow, ActivityState, ActivityTone, DeployStatus, Deployment, WorkflowRun, ACTIVITY_PAGE};
 pub use agent::{agent_base, Agent, AgentStream, AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT};
 pub use backups::{detect_databases, is_age_public_key, Backup, BackupEngine, BackupKind, BackupRecipient, BackupStatus, BackupTarget, BackupTargetForm, BackupsState, BackupsStatus, DetectedDatabase, DEFAULT_BACKUP_TIMEZONE};
-pub use deploys::{commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET};
+pub use deploys::{commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, Deployable, DeployableSettings, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET};
 pub use secret_refs::{append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState};
 pub use detail::{server_tab_label, server_tabs, AgentNote, DeployableSummary, IncidentServerRef, IncidentSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS};
 pub use edit::{server_edit_phrase, server_permissions, ServerEditError, ServerField, ServerForm, ServerPermissions, MAX_SERVER_NAME};
@@ -105,7 +104,7 @@ pub struct PlatformState {
     /// Los backups del servidor abierto, desde que se miró su pestaña.
     pub backups: Option<BackupsState>,
     /// Actividad, desde que se abrió.
-    pub activity: Option<activity::ActivityState>,
+    pub activity: Option<ActivityState>,
     /// Usuarios, desde que se abrió (sólo superadmin).
     pub users: Option<users::UsersState>,
     /// Diagnóstico, desde que se abrió.
@@ -150,7 +149,6 @@ pub(crate) struct PlatformData {
     requests_polling: Option<String>,
     provision_output: Option<provision_run::OutputData>,
     backups: Option<BackupsState>,
-    activity: Option<activity::ActivityState>,
     users: Option<users::UsersState>,
     diagnostics: Option<diagnostics::DiagnosticsState>,
 }
@@ -208,7 +206,7 @@ impl Platform {
             }),
             provision_output: data.provision_output.as_ref().map(|out| out.output.clone()),
             backups: data.backups.clone(),
-            activity: data.activity.clone(),
+            activity: self.core.activity().state(),
             users: data.users.clone().filter(|_| self.superadmin()),
             diagnostics: data.diagnostics.clone(),
         }
@@ -959,12 +957,57 @@ impl Platform {
         };
         self.change(|data| {
             close(data);
-            data.activity = None;
         });
+        self.core.activity().close();
         if reload {
             let platform = self.core.platform();
             crate::rt::spawn(async move { platform.load_activity().await });
         }
+    }
+
+    /// Pone en pantalla otra fila del panel. Usuarios no se abre a quien no
+    /// administra la plataforma, aunque se pida. Dejar los servidores cierra
+    /// el que estuviera abierto, como cambiar de ruta en Tauri.
+    pub fn show_section(&self, section: PlatformSection) -> bool {
+        if section == PlatformSection::Users && !self.superadmin() {
+            return false;
+        }
+        self.change(|data| {
+            if section != PlatformSection::Servers {
+                close(data);
+            }
+            data.section = section;
+        });
+        true
+    }
+
+    pub(crate) fn superadmin(&self) -> bool {
+        self.core.session().is_some_and(|session| session.superadmin)
+    }
+
+    /// Abre Actividad con ese filtro y pide su primera página.
+    pub async fn open_activity(&self, filter: ActivityFilter) {
+        if !self.show_section(PlatformSection::Activity) {
+            return;
+        }
+        if let Some(org_id) = self.core.orgs().state().current_org_id {
+            self.core.activity().open(&org_id, filter).await;
+        }
+    }
+
+    async fn load_activity(&self) {
+        if let Some(org_id) = self.core.orgs().state().current_org_id {
+            self.core.activity().load(&org_id).await;
+        }
+    }
+
+    pub async fn load_more_activity(&self) {
+        self.core.activity().load_more().await;
+    }
+
+    /// It is painted inside this module's state too.
+    pub(crate) fn activity_moved(&self) {
+        self.change(|_| {});
     }
 
     /// Whoever was in left: what was being read of a server stops.

@@ -3,6 +3,7 @@
 //! El core no sabe qué pinta: avisa por este trait, y cada plataforma lo
 //! convierte en lo suyo (un evento de Tauri, un `StateFlow`, un `@Published`).
 
+use crate::activity::ActivityState;
 use crate::chat::ThreadState;
 use crate::comms::CommsState;
 use crate::counters::CountersState;
@@ -11,6 +12,7 @@ use crate::inbox::InboxState;
 use crate::mywork::MyWorkState;
 use crate::notes::NotesState;
 use crate::notice::Announcement;
+use crate::open_list::OpenListState;
 use crate::org_skills::OrgSkillsState;
 use crate::overview::OverviewState;
 use crate::orgs::OrgsState;
@@ -42,6 +44,14 @@ pub trait Listener: Send + Sync {
 
     /// Llegó el árbol de espacios, o se vació al cambiar de organización.
     fn tree_changed(&self, _state: TreeState) {}
+
+    /// The board of the open list changed: another one was picked, it arrived,
+    /// or a card moved.
+    fn open_list_changed(&self, _state: OpenListState) {}
+
+    /// The activity changed: a page arrived, or a run or a deployment moved.
+    /// `None` is that nobody has it open.
+    fn activity_changed(&self, _state: Option<ActivityState>) {}
 
     /// La documentación abierta cambió: se abrió, llegó, se cambió de
     /// pestaña o se cerró.

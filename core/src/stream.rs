@@ -152,12 +152,6 @@ pub fn backoff(base: Duration, attempt: u32) -> Duration {
     (base * (1 << attempt.min(5))).min(base * 30)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskEvent {
-    task_id: Option<String>,
-}
-
 /// El stream de este core.
 pub struct Stream {
     core: Core,
@@ -407,7 +401,7 @@ impl Stream {
                     work.load(state.org_id).await;
                 }
             }
-            core.tasks().refresh().await;
+            core.task_module_caught_up().await;
             // El documento abierto también: lo que se escriba en él no se
             // toca (`Docs::refresh`).
             core.docs().refresh().await;
@@ -474,19 +468,7 @@ impl Stream {
             let core = self.core.clone();
             crate::rt::spawn(async move { core.my_work().reload_brief().await });
         }
-        if let Some(kind) = event.event.strip_prefix("task:") {
-            let task_id = serde_json::from_str::<TaskEvent>(&event.data).ok().and_then(|e| e.task_id);
-            if let Some(task_id) = task_id {
-                if kind == "delete" {
-                    self.core.my_work().forget(&task_id);
-                    self.core.tasks().task_deleted(&task_id);
-                } else {
-                    self.core.my_work().task_event(&task_id, kind == "new");
-                    let core = self.core.clone();
-                    crate::rt::spawn(async move { core.tasks().task_event(&task_id).await });
-                }
-            }
-        }
+        self.core.task_module_event(&event);
         self.core.counters().server_event(&event);
         self.core.orgs().server_event(&event);
         self.core.comms().server_event(&event);
@@ -503,7 +485,6 @@ impl Stream {
         self.core.voice().server_event(&event);
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
-        self.core.platform().activity_event(&event);
         self.core.tell(|to| to.server_event(event));
     }
 }

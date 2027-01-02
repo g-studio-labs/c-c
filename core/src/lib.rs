@@ -12,6 +12,7 @@ compile_error!("the servers module is not part of the web: build cac-core with d
 uniffi::setup_scaffolding!();
 
 pub mod account;
+pub mod activity;
 pub mod app_link;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod browser_sign_in;
@@ -66,6 +67,7 @@ pub mod alerts;
 pub mod notice;
 pub mod notice_prefs;
 pub mod notice_sound;
+pub mod open_list;
 pub mod org_admin;
 pub mod org_basecamp;
 pub mod org_github;
@@ -101,6 +103,7 @@ pub mod session;
 pub mod storage;
 pub mod stream;
 pub mod task;
+pub mod task_asks;
 pub mod texts;
 pub mod tokens;
 pub mod transport;
@@ -196,6 +199,7 @@ pub use mywork::{
     week_start, week_title, week_view, weekday_name, CalendarChip, CalendarCursor, CalendarDay, CalendarView, CalendarWeek, MonthView,
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
+pub use activity::*;
 pub use alerts::{alert_for, org_line, AlertText, AlertVar, SystemAlert};
 pub use notice_prefs::{pref_rows, DeliveryLog, Delivered, NotificationPrefs, PrefKey, PrefRow, PrefsHandle, PREF_KEYS};
 pub use notice::{channel_notice, direct_notice, Announcement, NoticeKind, NoticeTarget, Notices, Viewer};
@@ -204,6 +208,8 @@ pub use inbox_peek::{notice_message, peek_path, previews_wanted, quick_lines, ro
 pub use notice_sound::{render, tone_for, Chime, Tone, TONE_GAP};
 pub use nav::{docs_reachable_from_scope, tree_click, Looking, NodeKind, TreeClick};
 pub use hue::{hue_index, HUES};
+pub use open_list::{OpenList, OpenListState};
+pub use task_asks::{AskError, TaskAsk};
 pub use org_admin::{
     account_notice, can_manage_org, date_with_year, delete_org_confirmed, delete_org_phrase, invitation_deadline, member_face, members_matching, org_summary, org_tabs, space_access_text, space_cards,
     username_initials, valid_email, valid_team_zone, AccountLink, AccountNotice, AddOutcome, Invitation, OrgMember, OrgPatch, OrgTab, PersonHit, ReportProject, SpaceAccess, SpaceCard, SpaceFace, ORG_ROLES,
@@ -246,10 +252,8 @@ pub use platform::{
     agent_base, agent_update_outcome, platform_sections, server_edit_phrase, server_permissions, server_tab_label, server_tabs, servers_of, Agent, AgentAction, AgentIdentity, AgentInstallOutcome, AgentInstallPhase, AgentJob, AgentNote, AgentWait, AGENT_VERSION_LATEST, DeployableSummary, ProvisioningRun, ServerOverview, ServerTab, AGENT_VERSION_DEPLOYS, AgentStream, Platform, PlatformSection, PlatformState, Server, ServerEditError, ServerField, ServerForm, ServerHealth, ServerKind, ServerPermissions,
     AGENT_TIMEOUT, PASS_MARGIN, PROBE_TIMEOUT, filter_services, LogLine, LogStatus, ServiceHealth, ServiceLogs, ServiceReplicas, SwarmService, LOG_LINES_KEPT, cpu_load, format_bytes, mem_load, stats_view, cert_warns, cluster_status, days_until, route_links, workloads_failing_first, ClusterBadge, ClusterStatus, Integration, IntegrationForm, INTEGRATION_KINDS, K8sCert, K8sDatastore, K8sGateway, K8sHealth, K8sHub, K8sNode, K8sRoute, K8sRoutes, K8sWorkload, CERT_WARN_DAYS, ContainerStats, Load, StatsColumn, StatsSort, StatsView, SwarmNode,
     append_rows, env_import_rows, env_of, envs_in, label_to_name, merge_build_args, ref_problems, valid_secret_name, valid_secret_ref, RefProblem, SecretRefRow, SecretRotation, SecretUsage, SecretsState,
-    commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, DeployStatus, Deployable, DeployableSettings, Deployment, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
+    commit_pick, infer_owner_repo, repo_of_deployable, CommitPick, CommitRow, ci_notice_step, guess_environment, is_sha, repo_from_image, runs_commit, short_ref, short_service_name, uses_short_sha, CiKey, CiNotify, Deployable, DeployableSettings, DeploysState, ImageBuild, NewDeployable, RepoCommit, AGENT_VERSION_BUILDS, AGENT_VERSION_MIGRATES, LIST_PREVIEW, SECRETS_ENTRYPOINT_SNIPPET,
 };
-#[cfg(feature = "servers")]
-pub use platform::activity::*;
 #[cfg(feature = "servers")]
 pub use platform::users::*;
 #[cfg(feature = "servers")]
@@ -367,6 +371,9 @@ pub struct Config {
     pub provision_poll_every: Duration,
     /// Cuánto se agrupan las teclas antes de guardar un borrador en disco.
     pub draft_save_every: Duration,
+    /// Whether the counts of the tree follow what happens to the tasks. Off
+    /// where the tree is asked for again by other means.
+    pub live_counts: bool,
 }
 
 impl Config {
@@ -388,6 +395,7 @@ impl Config {
             browser_sign_in_for: Duration::from_secs(10 * 60),
             provision_poll_every: Duration::from_secs(5),
             draft_save_every: Duration::from_secs(1),
+            live_counts: false,
         }
     }
 }
