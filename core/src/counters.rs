@@ -164,6 +164,13 @@ pub(crate) struct CountersData {
 }
 
 impl CountersData {
+    /// Both at once: in between, a late «not found» of the group would find it
+    /// still there and not say that one is out.
+    fn leave(&mut self, conversation_id: &str) {
+        self.stays.left(conversation_id);
+        self.groups.retain(|group| group.conversation_id != conversation_id);
+    }
+
     /// Vuelve a contar lo que sale de las listas.
     fn recount(&mut self) {
         let org_id = self.state.org_id.as_deref();
@@ -264,17 +271,16 @@ impl Counters {
         });
     }
 
-    /// From here on, what was asked for of that group before is refused.
-    /// Without telling the screen: [`Self::let_go_of_group`] does.
+    /// From here on, one is not in that group and what was asked for of it
+    /// before is refused. Without telling the screen: [`Self::let_go_of_group`] does.
     pub(crate) fn note_left(&self, conversation_id: &str) {
-        self.core.inner.counters.lock().expect("counters lock").stays.left(conversation_id);
+        self.core.inner.counters.lock().expect("counters lock").leave(conversation_id);
     }
 
     /// A part of `Comms::let_go_of_group`, which is what has to be called. The
     /// server takes the rows of the group out of the bell, so it is counted again.
     pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
         self.update(|data| {
-            data.groups.retain(|group| group.conversation_id != conversation_id);
             if let Some(rows) = data.dms.as_mut() {
                 rows.retain(|direct| direct.conversation_id != conversation_id);
             }
@@ -589,6 +595,20 @@ impl Counters {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Breakages it catches: a group one has left still counted as one of
+    /// theirs, or its stay still open; another group going with it.
+    #[test]
+    fn leaving_a_group_takes_it_out_and_ends_the_stay_at_once() {
+        let group = |id: &str| DmSummary { conversation_id: id.into(), kind: crate::dm_group::GROUP_KIND.into(), ..Default::default() };
+        let mut data = CountersData { groups: vec![group("g1"), group("g2")], ..Default::default() };
+        data.stays.entered("g1");
+        data.stays.entered("g2");
+        data.leave("g1");
+        let left: Vec<&str> = data.groups.iter().map(|group| group.conversation_id.as_str()).collect();
+        assert_eq!(left, ["g2"]);
+        assert!(data.stays.is_out("g1") && !data.stays.is_out("g2"));
+    }
 
     /// Rotura que atrapa: pintar un «0»; pintar algo cuando la cuenta no se
     /// pudo cargar; escribir «10» en la campana o «100» en el riel, que no
