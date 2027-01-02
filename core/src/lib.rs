@@ -114,7 +114,10 @@ pub mod inbox;
 pub mod inbox_peek;
 pub mod tree_rows;
 pub mod ring_tone;
+pub mod call_asks;
 pub mod call_chat;
+pub mod call_guest;
+pub mod call_lists;
 pub mod call_lobby;
 pub mod call_meeting;
 pub mod call_recording;
@@ -306,6 +309,9 @@ pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, t
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
+pub use call_asks::{CallAsk, CallFailure};
+pub use call_guest::GuestEntry;
+pub use call_lists::{CallLists, CallListsState};
 pub use call_meeting::{is_guest_identity, MovedInvite};
 pub use call_lobby::{lobbies_for, GuestKnock, MeetingLobby, WaitingGuest};
 pub use call_recording::{already_started_phrase, can_record, consent_question, name_in_room, recording_banner_shown, recording_error_phrase, room_metadata_event, started_notice, stop_question, ConsentQuestion, RecordingNote, StopQuestion};
@@ -352,6 +358,9 @@ pub struct Config {
     /// How often the people list and the direct conversations are re-read
     /// while Communication is on screen, so presence dots stay current.
     pub comms_presence_every: Duration,
+    /// How often a guest asks for the chat of the call while looking at it:
+    /// they have no events.
+    pub guest_chat_every: Duration,
     /// Cuánto suena un timbre que sale antes de rendirse. **Tiene que
     /// coincidir con `service.TimbreTTL` del backend**, que pone el
     /// `expiresAt` del que entra.
@@ -383,6 +392,7 @@ impl Config {
             stream_grace: Duration::from_secs(45),
             voice_presence_every: Duration::from_secs(15),
             comms_presence_every: Duration::from_secs(60),
+            guest_chat_every: Duration::from_secs(3),
             ring_for: Duration::from_secs(20),
             stats_every: Duration::from_secs(5),
             browser_sign_in_for: Duration::from_secs(10 * 60),

@@ -24,6 +24,7 @@ pub const SYSTEM_KIND: &str = "system";
 
 /// Un emoji de un mensaje, ya contado. Espejo de `domain.ReactionSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionSummary {

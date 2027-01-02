@@ -501,6 +501,7 @@ impl Stream {
         self.core.wall().server_event(&event);
         self.core.overview().server_event(&event);
         self.core.voice().server_event(&event);
+        self.core.call_lists().server_event(&event);
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
         self.core.platform().activity_event(&event);

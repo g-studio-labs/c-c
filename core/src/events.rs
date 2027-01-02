@@ -3,6 +3,7 @@
 //! El core no sabe qué pinta: avisa por este trait, y cada plataforma lo
 //! convierte en lo suyo (un evento de Tauri, un `StateFlow`, un `@Published`).
 
+use crate::call_lists::CallListsState;
 use crate::chat::ThreadState;
 use crate::comms::CommsState;
 use crate::counters::CountersState;
@@ -90,6 +91,10 @@ pub trait Listener: Send + Sync {
     /// La voz cambió: la sala en la que estás, quién habla, el timbre, o
     /// quién anda por los canales.
     fn voice_changed(&self, _state: VoiceState) {}
+
+    /// The lists around the calls changed: what was recorded in a channel, its
+    /// calls with guests, or the meetings of the organization.
+    fn call_lists_changed(&self, _state: CallListsState) {}
 
     /// Plataforma cambió: llegaron los servidores, se entró en uno, o se
     /// cambió de organización.

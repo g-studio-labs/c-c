@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cac_core::{voice_tiles, Config, Core, Locale, Publishing, ScreenSource, ScreenSources, ServerEvent, Session, Storage, VideoSource, VoiceEngine, VoiceEvent, VoiceFocus, VoiceFuture, VoiceLayout, VoicePhase, VoiceState};
+use cac_core::{voice_tiles, GuestEntry, Config, Core, Locale, Publishing, ScreenSource, ScreenSources, ServerEvent, Session, Storage, VideoSource, VoiceEngine, VoiceEvent, VoiceFocus, VoiceFuture, VoiceLayout, VoicePhase, VoiceState};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -174,6 +174,7 @@ async fn rig_with(every: Duration, gated: bool) -> Rig {
     let mut config = Config::new(proxy.as_ref().map_or_else(|| server.uri(), GatedProxy::uri));
     config.voice_presence_every = every;
     config.ring_for = RING_FOR;
+    config.guest_chat_every = Duration::from_millis(40);
     let storage = Arc::new(MemoryStorage::default());
     let core = Core::new(config, storage.clone(), Arc::new(Quiet)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
@@ -700,6 +701,8 @@ async fn being_rung() {
     rig.core.voice().accept_ring(state(&rig).incoming.unwrap()).await;
     let now = state(&rig);
     assert_eq!((now.meet_id.as_deref(), now.space_id.as_deref()), (Some("m1"), None));
+    rig.core.stream().deliver(event("voice.ring", json!({ "ringId": "r-again", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u3", "name": "Eva" }, "expiresAt": expires, "inviteId": "m1", "title": "Con el cliente" })));
+    assert!(state(&rig).incoming.is_none(), "ya estás en esa reunión");
 }
 
 /// En una llamada no suena ningún aviso: se metería en lo que oyes.
@@ -1543,7 +1546,7 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
     let rig = rig().await;
     let created = json!({ "id": "m1", "orgId": "o1", "spaceId": "a", "title": "Con el cliente", "expiresAt": "2026-12-06T10:00:00Z", "link": "tok" });
     Mock::given(method("POST")).and(path("/api/v1/call-invites")).respond_with(ok(created)).mount(&rig.server).await;
-    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/participants/guest%3Ag1/remove")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/participants/guest:g1/remove")).respond_with(ok(json!(null))).mount(&rig.server).await;
 
     assert!(rig.core.voice().invite_from_call("Con el cliente", 24).await.is_err(), "sin llamada");
     assert!(rig.core.voice().remove_guest("guest:g1").await.is_err(), "sin reunión");
@@ -1561,7 +1564,7 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
 
     assert!(rig.core.voice().remove_guest("u2").await.is_err(), "un compañero no es un invitado");
     rig.core.voice().remove_guest("guest:g1").await.unwrap();
-    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest%3Ag1/remove").await.len(), 1);
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest:g1/remove").await.len(), 1);
 }
 
 /// El enlace de invitado se pide a la reunión en la que estás y va a la web
@@ -1630,4 +1633,176 @@ async fn signing_out_hangs_up_the_call() {
     rig.core.logout().await;
     wait_until("el motor cuelga", || rig.engine.calls().last().map(String::as_str) == Some("leave")).await;
     assert_eq!(state(&rig), VoiceState::default());
+}
+
+fn guest_entry() -> GuestEntry {
+    GuestEntry { url: "wss://sfu".into(), token: "t-guest".into(), identity: "guest:g1".into(), pass: "pass-1".into(), title: "With a client".into(), invite_token: "link-1".into(), mic: true, camera: false }
+}
+
+async fn public_chat(rig: &Rig) {
+    let said = json!([
+        { "id": "c1", "sessionId": "cs1", "authorGuestId": "g1", "authorName": "Marta", "body": "mine", "createdAt": "2026-12-05T10:00:00Z" },
+        { "id": "c2", "sessionId": "cs1", "authorUserId": "u2", "authorName": "Luis", "body": "theirs", "createdAt": "2026-12-05T10:00:00Z" },
+    ]);
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat")).respond_with(ok(json!([]))).up_to_n_times(1).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat")).respond_with(ok(said)).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat/send")).respond_with(ok(json!(null))).mount(&rig.server).await;
+}
+
+/// Someone from outside comes in with what the public door gave them: nothing
+/// is asked with a session, and what they chose before coming in holds from
+/// the first moment.
+///
+/// Breakages it catches: asking the pass of a member; coming in with the
+/// microphone open after closing it; leaving the camera off; sending a token.
+#[tokio::test]
+async fn a_guest_comes_in_as_they_chose_and_without_a_session() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    let before = rig.server.received_requests().await.unwrap().len();
+    rig.core.voice().join_as_guest(GuestEntry { mic: false, camera: true, ..guest_entry() }).await;
+
+    let now = state(&rig);
+    assert_eq!((now.phase, now.visitor, now.mic, now.camera), (VoicePhase::In, true, false, Publishing::Starting));
+    assert_eq!((now.title.as_deref(), now.meet_id, now.space_id), (Some("With a client"), None, None));
+    assert_eq!(rooms(&rig), ["join wss://sfu t-guest noise=true"]);
+    assert_eq!(audio(&rig), ["deaf false", "mic false"]);
+    let asked: Vec<_> = rig.server.received_requests().await.unwrap().split_off(before);
+    assert!(!asked.is_empty(), "the chat is asked for");
+    for request in asked {
+        assert!(request.url.path().starts_with("/api/v1/public/"), "{}", request.url);
+        assert!(!request.headers.contains_key("authorization"), "{}", request.url);
+    }
+}
+
+/// The chat of a guest: with the link and the pass, asked for again only while
+/// the panel is open, and what they wrote is not news.
+///
+/// Breakages it catches: going on asking after closing the panel or hanging
+/// up; counting one's own as unread; sending it as a member.
+#[tokio::test]
+async fn a_guest_reads_and_writes_the_chat_with_their_pass() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    async fn reads(rig: &Rig) -> usize {
+        requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len()
+    }
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    assert!(state(&rig).guest_chat);
+    assert_eq!(reads(&rig).await, 1, "closed, it is asked for once");
+
+    rig.core.voice().load_chat().await;
+    assert_eq!(state(&rig).chat.unread, 1, "only the one from the other");
+
+    rig.core.voice().set_chat_open(true);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(reads(&rig).await >= 4, "open, it is asked for on its own");
+    rig.core.voice().set_chat_open(false);
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let closed = reads(&rig).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(reads(&rig).await, closed, "closed, it stops");
+
+    rig.core.voice().send_chat(" hello ").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/public/calls/chat/send").await, [json!({ "token": "link-1", "pass": "pass-1", "body": "hello" })]);
+
+    rig.core.voice().set_chat_open(true);
+    rig.core.voice().leave().await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let left = reads(&rig).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(reads(&rig).await, left, "outside, it stops");
+}
+
+/// When a guest is cut off, the screen of after still knows which call it was;
+/// hanging up forgets it, and a member who comes in later is not a guest.
+///
+/// Breakages it catches: emptying everything on a cut; a member reading the
+/// chat with the pass of whoever was before.
+#[tokio::test]
+async fn a_guest_who_is_cut_off_keeps_the_call_it_was() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    rig.core.voice().engine_event(VoiceEvent::Disconnected { reason: "ParticipantRemoved".into() });
+    let now = state(&rig);
+    assert_eq!((now.phase, now.visitor, now.guest_chat), (VoicePhase::Out, true, false));
+    assert_eq!(now.title.as_deref(), Some("With a client"));
+    assert_eq!(now.error.unwrap().code, "voice-removed");
+
+    Mock::given(method("GET")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(json!([]))).mount(&rig.server).await;
+    let before = requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len();
+    rig.core.voice().join_meeting("m1").await;
+    assert!(!state(&rig).visitor);
+    assert_eq!(requests(&rig.server, "GET", "/api/v1/call-sessions/cs1/messages").await.len(), 1);
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len(), before);
+
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    rig.core.voice().leave().await;
+    assert!(!state(&rig).visitor, "hanging up is not being cut off");
+}
+
+/// A screen that keeps its own organization says which one it looks at. What
+/// there was of the one before is not painted, and letting go stops asking.
+///
+/// Breakages it catches: asking for the organization of the core instead; not
+/// asking right away on a change; counting a change as the first to watch.
+#[tokio::test]
+async fn the_occupancy_is_of_the_organization_one_says() {
+    let rig = rig_polling_every(Duration::from_secs(60)).await;
+    let voice = rig.core.voice();
+    voice.watch_org("o2");
+    wait_until("the occupancy of o2", || state(&rig).occupancy.contains_key("a")).await;
+    voice.watch_org("o3");
+    until_asked(&rig.server, 2, "o3 without waiting for the next round").await;
+    let organizations: Vec<_> = rig.server.received_requests().await.unwrap().into_iter().filter(|r| r.url.path().ends_with("voice-presence")).map(|r| r.url.query().unwrap().to_string()).collect();
+    assert_eq!(organizations, ["orgId=o2", "orgId=o3"]);
+
+    let quick = rig_polling_every(Duration::from_millis(20)).await;
+    let voice = quick.core.voice();
+    voice.watch_org("o2");
+    voice.watch_org("o2");
+    voice.stop_watching();
+    let so_far = asked(&quick.server).await;
+    until_asked(&quick.server, so_far + 2, "one still looks").await;
+    voice.stop_watching();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let stopped = asked(&quick.server).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(asked(&quick.server).await, stopped);
+}
+
+/// A question that fails says nothing and takes nobody away.
+///
+/// Breakage it catches: painting every channel empty with each blink of the
+/// network.
+#[tokio::test]
+async fn an_occupancy_that_does_not_arrive_keeps_the_last_one() {
+    let rig = rig_polling_every(Duration::from_millis(20)).await;
+    rig.core.voice().watch_org("o1");
+    wait_until("the occupancy", || state(&rig).occupancy.contains_key("a")).await;
+    rig.server.reset().await;
+    until_asked(&rig.server, 2, "asked again, and refused").await;
+    assert!(state(&rig).occupancy.contains_key("a"));
+    assert!(state(&rig).error.is_none());
+}
+
+/// The desktop screen loads again over a call that goes on: it is found small,
+/// and nobody of the screen of before keeps watching.
+///
+/// Breakages it catches: hanging up; taking the whole screen; asking forever
+/// for who is no longer looking.
+#[tokio::test]
+async fn a_screen_that_loads_again_finds_the_call_small() {
+    let rig = rig_polling_every(Duration::from_millis(20)).await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.watch_org("o1");
+    voice.screen_opened();
+    let now = state(&rig);
+    assert_eq!((now.phase, now.stage_open, now.space_id.as_deref()), (VoicePhase::In, false, Some("a")));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let stopped = asked(&rig.server).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(asked(&rig.server).await, stopped);
 }

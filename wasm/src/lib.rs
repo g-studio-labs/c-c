@@ -5,6 +5,7 @@
 //! that comes back through `CoreEvent`, whole each time. The TypeScript types
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
+pub mod calls;
 pub mod events;
 pub mod storage;
 
@@ -34,13 +35,13 @@ pub(crate) fn to_js<T: Serialize>(value: &T) -> JsValue {
     value.serialize(&serde_wasm_bindgen::Serializer::json_compatible()).unwrap_or(JsValue::NULL)
 }
 
-fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
+pub(crate) fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue> {
     serde_wasm_bindgen::from_value(value).map_err(|error| js_sys::Error::new(&error.to_string()).into())
 }
 
 /// An `Error` with the `code` to tell cases apart and the `status`, besides
 /// the phrase to read.
-fn js_error(error: ApiError) -> JsValue {
+pub(crate) fn js_error(error: ApiError) -> JsValue {
     let (code, status) = match &error {
         ApiError::Network(_) => ("network-error", 0),
         ApiError::SessionExpired => ("session-expired", 401),

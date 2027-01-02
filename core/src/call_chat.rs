@@ -19,6 +19,7 @@ use crate::voice::Voice;
 
 /// Un mensaje de la llamada (`domain.CallMessage`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase", default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CallMessage {
@@ -34,6 +35,7 @@ pub struct CallMessage {
 
 /// El chat de la sala abierta.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct CallChat {
     pub messages: Vec<CallMessage>,
@@ -96,9 +98,13 @@ pub fn has_chat(state: &crate::voice::VoiceState) -> bool {
 }
 
 impl CallMessage {
-    /// Si lo escribiste tú (sólo lo tuyo se retira).
+    /// Si lo escribiste tú (sólo lo tuyo se retira). Un invitado es su
+    /// identidad en la sala (`guest:<id>`).
     pub fn is_mine(&self, me: &str) -> bool {
-        !me.is_empty() && self.author_user_id.as_deref() == Some(me)
+        match me.strip_prefix("guest:") {
+            Some(guest) => self.author_guest_id.as_deref() == Some(guest),
+            None => !me.is_empty() && self.author_user_id.as_deref() == Some(me),
+        }
     }
 }
 
@@ -116,7 +122,30 @@ impl CallChat {
 
 impl Voice {
     fn my_id(&self) -> String {
+        if let Some(guest) = self.guest_pass() {
+            return guest.identity;
+        }
         self.core.session().map(|session| session.id).unwrap_or_default()
+    }
+
+    /// Which chat is being looked at: the call kept by the server, or the one
+    /// a guest reads with their pass.
+    fn chat_key(&self) -> Option<String> {
+        self.guest_pass().map(|guest| guest.pass).or_else(|| self.chat_session())
+    }
+
+    async fn read_chat(&self) -> Result<Vec<CallMessage>, ApiError> {
+        if let Some(guest) = self.guest_pass() {
+            return self.read_guest_chat(&guest).await;
+        }
+        let session = self.chat_session().unwrap_or_default();
+        self.messages_of(&session).await
+    }
+
+    /// What was said in a call, also in one that is over (its summary in the
+    /// channel).
+    pub async fn messages_of(&self, session_id: &str) -> Result<Vec<CallMessage>, ApiError> {
+        self.core.get_list(&format!("/api/v1/call-sessions/{session_id}/messages")).await
     }
 
     /// La llamada guardada de la sala, si hay sala y el servidor la abrió.
@@ -127,18 +156,16 @@ impl Voice {
     /// Pide el chat de la llamada en la que estás. Al entrar y al volver el
     /// stream; el servidor manda sobre lo que hubiera.
     pub async fn load_chat(&self) {
-        let Some(session) = self.chat_session() else { return };
+        let Some(key) = self.chat_key() else { return };
         // Cada `call:message` (también una reacción o una edición) lanza su
         // carga, y pueden volver en desorden: la vieja borraría lo nuevo y,
         // al volver, se contaría otra vez como no leído.
         let turns = &self.core.own().call_chat_turn;
         let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
-        let Ok(messages) = self.core.get_list::<CallMessage>(&format!("/api/v1/call-sessions/{session}/messages")).await else {
-            return;
-        };
+        let Ok(messages) = self.read_chat().await else { return };
         let me = self.my_id();
         // Se colgó (o cambió de llamada) mientras se pedía: ya no es lo que se mira.
-        if self.chat_session().as_deref() != Some(session.as_str()) || turns.load(Ordering::SeqCst) != turn {
+        if self.chat_key().as_deref() != Some(key.as_str()) || turns.load(Ordering::SeqCst) != turn {
             return;
         }
         self.change(|state| state.chat.replace(messages, &me));
@@ -152,11 +179,17 @@ impl Voice {
                 state.chat.unread = 0;
             }
         });
+        self.poll_guest_chat();
     }
 
     /// Escribe a la llamada. La caja del que escribe sólo se vacía si salió.
     pub async fn send_chat(&self, body: &str) -> Result<(), ApiError> {
         let body = body.trim();
+        if let Some(guest) = self.guest_pass().filter(|_| !body.is_empty()) {
+            self.send_guest_chat(&guest, body).await?;
+            self.load_chat().await;
+            return Ok(());
+        }
         let Some(session) = self.chat_session().filter(|_| !body.is_empty()) else { return Ok(()) };
         self.core.call_ok("POST", &format!("/api/v1/call-sessions/{session}/messages"), Some(serde_json::json!({ "body": body }))).await?;
         self.load_chat().await;
