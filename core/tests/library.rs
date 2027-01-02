@@ -629,6 +629,31 @@ async fn what_the_other_tab_sent_does_not_clash_with_who_goes_on_writing() {
     assert_eq!((rig.body_of("a").as_str(), rig.copies().len()), ("one, two, three", 0));
     rig.ask(save_note("a", "one, two, three, four", Some("one"), 3)).await;
     assert_eq!((rig.body_of("a").as_str(), rig.copies().len()), ("one, two, three, four", 0));
+
+    // What is gone on with here was only written there.
+    rig.world().offline = true;
+    other.library().ask(save_note("c", "x", Some("three"), 4)).await;
+    rig.ask(open_note("c", 2)).await;
+    rig.world().offline = false;
+    other.library().ask(LibraryAsk::DrainNotes).await;
+    rig.ask(LibraryAsk::DrainNotes).await;
+    rig.ask(save_note("c", "xy", Some("three"), 5)).await;
+    assert_eq!((rig.body_of("c").as_str(), rig.copies().len()), ("xy", 0));
+
+    // The other tab sent what is being replaced here, and was not told.
+    rig.ask(open_note("c", 3)).await;
+    rig.world().offline = true;
+    rig.ask(save_note("c", "xyz", Some("xy"), 6)).await;
+    rig.ask(save_note("c", "xyz1", Some("xy"), 7)).await;
+    rig.world().offline = false;
+    rig.trouble("PATCH", "/api/v1/notes/c", Trouble::Lost);
+    other.library().ask(LibraryAsk::DrainNotes).await;
+    assert_eq!(rig.body_of("c"), "xyz1");
+    rig.world().offline = true;
+    rig.ask(save_note("c", "xyz12", Some("xy"), 8)).await;
+    rig.world().offline = false;
+    rig.ask(LibraryAsk::DrainNotes).await;
+    assert_eq!((rig.body_of("c").as_str(), rig.copies().len()), ("xyz12", 0));
 }
 
 /// Breakage it catches: two tabs that write the same note with no network
@@ -683,6 +708,22 @@ async fn what_is_waiting_can_be_gone_on_with_in_another_tab() {
     rig.world().offline = false;
     other.library().ask(LibraryAsk::DrainNotes).await;
     assert_eq!((rig.body_of("a").as_str(), rig.copies()), ("xy", vec!["xz".to_string()]));
+
+    // It goes on while the first tab is sending what it goes on from.
+    rig.world().offline = true;
+    rig.ask(save_note("c", "x", Some("three"), 3)).await;
+    other.library().ask(open_note("c", 3)).await;
+    rig.world().offline = false;
+    let gate = rig.hold("PATCH", "/api/v1/notes/c");
+    let draining = rig.start(LibraryAsk::DrainNotes);
+    gate.holds(1).await;
+    rig.world().offline = true;
+    other.library().ask(save_note("c", "xy", Some("three"), 4)).await;
+    rig.world().offline = false;
+    gate.open();
+    draining.await.unwrap();
+    other.library().ask(LibraryAsk::DrainNotes).await;
+    assert_eq!((rig.body_of("c").as_str(), rig.copies().len()), ("xy", 1));
 }
 
 /// Breakage it catches: what was sent with no answer forgotten when more is
@@ -747,6 +788,8 @@ async fn what_an_earlier_version_kept_is_taken_up_once() {
     rig.ask(LibraryAsk::AdoptNotes { record: json!({ "tree": [{ "id": "a", "title": "Alpha" }], "activeId": "a", "detail": { "note": { "id": "a", "body": "kept" } }, "pendingWrites": { "a": { "body": "waiting", "baseHash": "h", "queuedAt": 5 } } }) }).await;
     let notes = piece(&rig.core, "notes");
     assert_eq!((ids(&notes["tree"]), &notes["activeId"], &notes["detail"]["note"]["body"]), (vec!["a"], &json!("a"), &json!("waiting")), "with nothing of its own it takes it all");
+    let next = piece(&rig.other_tab(), "notes");
+    assert_eq!((ids(&next["tree"]), &next["detail"]["note"]["body"]), (vec!["a"], &json!("waiting")), "and it is kept");
 }
 
 /// Breakage it catches: an answer for somebody who left painted to the next
