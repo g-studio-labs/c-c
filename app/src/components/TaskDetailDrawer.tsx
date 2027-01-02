@@ -32,7 +32,6 @@ import {
 import Picker from "@/components/ui/picker";
 import { moveTargets } from "@/lib/move-targets";
 import { toast } from "sonner";
-import { fileCrash, rutaActual, signature, type Fichado } from "@/lib/file-crash";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -163,7 +162,7 @@ export default function TaskDetailDrawer() {
         {loading && !detail ? (
           <DocSkeleton label={i18next.t("common:servers.loading")} />
         ) : !detail ? (
-          <CouldNotOpen id={openTaskId} reason={detailError} onClose={closeTask} />
+          <CouldNotOpen reason={detailError} onClose={closeTask} />
         ) : (
           <Content />
         )}
@@ -349,7 +348,6 @@ function Content() {
   const closeTask = useTasksStore((s) => s.closeTask);
   const leave = useContext(TaskExit) ?? closeTask;
   const updateTask = useTasksStore((s) => s.updateTask);
-  const refreshOpenTask = useTasksStore((s) => s.refreshOpenTask);
   const deleteTask = useTasksStore((s) => s.deleteTask);
   const addComment = useTasksStore((s) => s.addComment);
   // Colleagues for `@`. Fetched here rather than per keystroke: a team is small
@@ -997,7 +995,7 @@ function Content() {
 
         {/* Ramas, PRs y commits de GitHub. Encima de la actividad, como el
             panel Development de Jira: es el estado del trabajo, no la charla. */}
-        <TaskGitPanel git={detail.git} taskId={task.id} onLinked={() => void refreshOpenTask()} />
+        <TaskGitPanel git={detail.git} taskId={task.id} />
 
         <TaskOutboundMessages messages={detail.outboundMessages ?? []} />
 
@@ -1163,7 +1161,7 @@ function Content() {
                     <DropdownMenuItem
                       key={s.id}
                       onClick={() => {
-                        if (s.id === task.statusId) return;
+                        if (s.id === detail.status.id) return;
                         // Appending (no neighbours) is the least surprising drop
                         // point when moving from the detail view.
                         moveTask(task.id, s.id, "", "").catch((e) => toast.error(String(e)));
@@ -1171,7 +1169,7 @@ function Content() {
                     >
                       <span className={cn("size-2 rounded-full", statusTone(s.status).dot)} />
                       {s.name}
-                      {s.id === task.statusId && <Check className="ml-auto size-3.5" />}
+                      {s.id === detail.status.id && <Check className="ml-auto size-3.5" />}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuGroup>
@@ -1445,44 +1443,19 @@ function Content() {
  * reportar, y que tapó una semana entera de reportes de cliente que no
  * aterrizaban en ningún tablero.
  *
- * Ahora dice qué contestó el servidor y levanta la tarjeta en cac por su
- * cuenta, con la misma firma que ya deduplica los pantallazos. La firma sale
- * del **motivo** y no del id: si mañana fallan cuarenta reportes por lo mismo,
- * es un problema, no cuarenta.
+ * Ahora dice qué contestó el servidor. La tarjeta en cac la levanta el core, que
+ * es quien abre la tarea: una por motivo, no una por item.
  */
-function CouldNotOpen({
-  id,
-  reason,
-  onClose,
-}: {
-  id: string;
-  reason: string | null;
-  onClose: () => void;
-}) {
-  const { t } = useT();
-  const [filed, setFichado] = useState<Fichado>("no");
-  const yaFichado = useRef<string | null>(null);
+const FILED_KEY = {
+  No: "common:crash.noSession",
+  Filing: "common:crash.filing",
+  Done: "common:crash.filed",
+  Failed: "common:crash.failed",
+} as const;
 
-  useEffect(() => {
-    if (!reason || yaFichado.current === reason) return;
-    yaFichado.current = reason;
-    void (async () => {
-      setFichado("filing");
-      setFichado(
-        await fileCrash({
-          title: `No abre una tarjeta: ${reason}`,
-          description: [
-            `**El detalle de un item no cargó.**`,
-            "",
-            `Motivo del servidor: \`${reason}\``,
-            `Item: \`${id}\``,
-            `Ruta: \`${rutaActual()}\``,
-          ].join("\n"),
-          key: signature(`detail-failed: ${reason}`),
-        }),
-      );
-    })();
-  }, [reason, id]);
+function CouldNotOpen({ reason, onClose }: { reason: string | null; onClose: () => void }) {
+  const { t } = useT();
+  const filed = useTasksStore((s) => s.detailFiled);
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 text-center">
@@ -1493,13 +1466,7 @@ function CouldNotOpen({
         </pre>
       )}
       <p className="text-xs text-muted-foreground">
-        {filed === "done"
-          ? t("common:crash.filed")
-          : filed === "failed"
-            ? t("common:crash.failed")
-            : filed === "filing"
-              ? t("common:crash.filing")
-              : t("common:crash.noSession")}
+        {t(FILED_KEY[filed])}
       </p>
       <Button size="sm" variant="outline" onClick={onClose}>
         Close

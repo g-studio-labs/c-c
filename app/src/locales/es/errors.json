@@ -432,5 +432,13 @@
   "member-not-found": "Esa persona ya no está en el grupo.",
   "group-in-person": "Quién está en un grupo privado se decide en persona, no con un token.",
   "attachment-unavailable": "Este archivo no está disponible.",
-  "not-in-group": "Ya no estás en ese grupo."
+  "not-in-group": "Ya no estás en ese grupo.",
+  "empty-name": "Escribe un nombre.",
+  "name-too-long": "Ese nombre es demasiado largo.",
+  "invalid-space-key": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra. «cac» no se puede.",
+  "no-organization": "Elige antes una organización.",
+  "node-gone": "Eso ya no está en el árbol.",
+  "folder-has-folders": "Esta carpeta tiene carpetas dentro. Borrarla las dejaría fuera del árbol, con sus listas y sus tareas: borra antes las de dentro.",
+  "column-missing": "Esa lista no tiene una columna para ese estado.",
+  "invalid-due-day": "Esa fecha no es válida."
 }

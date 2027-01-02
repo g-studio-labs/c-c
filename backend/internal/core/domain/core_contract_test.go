@@ -503,7 +503,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 		SubtaskCount: 3, SubtaskDone: 1, Tags: []TaskTag{tag}, Assignees: []UserSummary{ana},
 		UpdatedAt: at, Category: "bug", Area: "login", CreatedAt: at, Flow: FlowInternal,
 		Git:  &GitSummary{Branches: 1, PRs: 2, Commits: 3, PRBadge: PRStateOpen},
-		Keys: []string{"PROTEUS-165"},
+		Keys: []string{"PROTEUS-165"}, WaitingOn: []string{"Ana Pérez"},
 	}
 	link := TaskGitLink{
 		BaseModel: base("g1"), ItemID: "t1", RepoID: 7, RepoFullName: "g-studio-labs/c-c",

@@ -1,6 +1,6 @@
 //! Actividad (`app/src/pages/Activity.tsx`): los runs de CI y los despliegues
 //! de la organización, lo más nuevo primero. Qué entra y en qué orden lo
-//! decide el core (`cac_core::platform::activity`); aquí se pinta.
+//! decide el core (`cac_core::activity`); aquí se pinta.
 
 use cac_core::{group_attempts, short_ref, text_with, time_ago, ActivityDeployment, ActivityFilter, ActivityRow, ActivityTone, ServerTab, WorkflowRun};
 use gpui_kit::assets::IconName as Lucide;

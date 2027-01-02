@@ -54,10 +54,11 @@ pub use types::{
 
 use crate::dates::due_day;
 use crate::texts::{error_phrase, text, Locale};
-use crate::{ApiError, Core};
+use crate::{ApiError, AskError, Core};
 
 /// Una columna a la que se podría mover la tarea abierta, y si se puede.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct StatusOption {
@@ -73,6 +74,7 @@ pub struct StatusOption {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskState {
@@ -90,13 +92,18 @@ pub struct TaskState {
     pub agents: Vec<TaskAgent>,
     pub loading: bool,
     pub error: Option<String>,
+    /// `error` whole: its code finds the phrase, its status says if it is the server.
+    #[serde(default)]
+    pub failure: Option<AskError>,
     /// Si el detalle que no cargó quedó anotado como tarjeta en cac.
     pub crash: crate::file_crash::Filed,
 }
 
 /// Qué se hace con el vencimiento en un cambio.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "camelCase")]
 pub enum DueChange {
     #[default]
     Keep,
@@ -106,8 +113,10 @@ pub enum DueChange {
 }
 
 /// Lo que se cambia de una tarea. Sólo viaja lo que se puso.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
 pub struct TaskPatch {
     pub title: Option<String>,
     pub description: Option<String>,
@@ -128,8 +137,10 @@ pub struct TaskPatch {
 }
 
 /// Una tarea por crear.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
 pub struct NewTask {
     pub title: String,
     pub description: Option<String>,
@@ -388,6 +399,7 @@ impl Tasks {
                 if state.task_id.as_deref() == Some(task_id) {
                     state.loading = false;
                     state.error = Some(error.to_string());
+                    state.failure = Some((&error).into());
                 }
             });
             self.file_open_failure(task_id, &error).await;
@@ -401,7 +413,7 @@ impl Tasks {
             ApiError::Server { code, .. } => code.clone(),
             other => other.to_string(),
         };
-        let card = crate::file_crash::open_failed_card(&reason, task_id);
+        let card = crate::file_crash::open_failed_card(&reason, task_id, self.core.inner.config.client.as_deref());
         let current = |state: &TaskState| state.task_id.as_deref() == Some(task_id) && state.error.is_some();
         self.update_state(|state| {
             if current(state) {
@@ -455,7 +467,12 @@ impl Tasks {
         self.send_patch(&self.open_id()?, patch).await
     }
 
-    async fn send_patch(&self, task_id: &str, patch: TaskPatch) -> Result<(), ApiError> {
+    /// The columns of that list, in its order.
+    pub async fn columns_of(&self, list_id: &str) -> Result<Vec<TaskStatus>, ApiError> {
+        self.core.get_list(&format!("/api/v1/task-lists/{list_id}/statuses")).await
+    }
+
+    pub(crate) async fn send_patch(&self, task_id: &str, patch: TaskPatch) -> Result<(), ApiError> {
         let body = patch_body(&patch)?;
         let detail: TaskDetail =
             self.core.call("PATCH", &format!("/api/v1/tasks/{task_id}"), Some(body)).await?;
@@ -546,7 +563,11 @@ impl Tasks {
     /// Lo mismo, con una decisión que viaja en la misma petición: son un solo
     /// gesto, y partirlo deja a medias un registro del que no se puede borrar.
     pub(crate) async fn add_comment_with(&self, body: &str, visibility: Option<&str>, decision: Option<serde_json::Value>) -> Result<(), ApiError> {
-        let task_id = self.open_id()?;
+        self.comment_on(&self.open_id()?, body, visibility, decision).await
+    }
+
+    /// A comment on that task, open or not.
+    pub(crate) async fn comment_on(&self, task_id: &str, body: &str, visibility: Option<&str>, decision: Option<serde_json::Value>) -> Result<(), ApiError> {
         let mut payload = json!({ "body": body });
         if let Some(visibility) = visibility {
             payload["visibility"] = json!(visibility);
@@ -556,7 +577,7 @@ impl Tasks {
         }
         let detail: TaskDetail =
             self.core.call("POST", &format!("/api/v1/tasks/{task_id}/comments"), Some(payload)).await?;
-        self.install(&task_id, detail);
+        self.install(task_id, detail);
         Ok(())
     }
 

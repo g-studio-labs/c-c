@@ -11,9 +11,10 @@ import { cleanup, render, waitFor } from "@testing-library/react";
  * for the same reason.
  */
 
-const get = vi.fn();
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 vi.mock("@/lib/api", () => ({
-  api: { get, post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
+  api: { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
   apiUrl: (p: string) => `http://localhost${p}`,
 }));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({ default: () => null }));
@@ -38,13 +39,10 @@ const detalle = {
 };
 
 beforeEach(() => {
-  get.mockResolvedValue({
-    success: true,
-    data: [
-      { id: "s-open", name: "Open", color: "#888", kind: "open", listId: "li-otra" },
-      { id: "s-done", name: "Done", color: "#0f0", kind: "done", listId: "li-otra" },
-    ],
-  });
+  ask.mockResolvedValue([
+    { id: "s-open", name: "Open", color: "#888", kind: "open", listId: "li-otra" },
+    { id: "s-done", name: "Done", color: "#0f0", kind: "done", listId: "li-otra" },
+  ]);
   useTasksStore.setState({
     openTaskId: "t-1",
     detail: detalle,
@@ -57,7 +55,7 @@ beforeEach(() => {
   } as never);
 });
 afterEach(() => {
-  get.mockReset();
+  ask.mockReset();
   cleanup();
 });
 
@@ -70,13 +68,9 @@ describe("las columnas del detalle", () => {
         </PromptProvider>
       </ConfirmProvider>,
     );
-    await waitFor(() => expect(get).toHaveBeenCalled());
     // La lista de la tarea, no la que estuviera activa.
-    // Se busca entre todas las peticiones y no en la primera: con una org en
-    // pantalla también se pide la gente para el selector de responsables.
-    const pedidas = get.mock.calls.map((c) => String(c[0]));
-    expect(pedidas.some((u) => u.includes("/task-lists/li-otra/statuses"))).toBe(true);
-    expect(pedidas.some((u) => u.includes("/task-lists/li-abierta/statuses"))).toBe(false);
+    await waitFor(() => expect(ask).toHaveBeenCalledWith({ ask: "columns", listId: "li-otra" }));
+    expect(ask).not.toHaveBeenCalledWith({ ask: "columns", listId: "li-abierta" });
     // El título vive en un campo (un área de texto que crece, para que quepa en
     // un teléfono), no como texto: la pantalla se montó.
     await waitFor(() =>

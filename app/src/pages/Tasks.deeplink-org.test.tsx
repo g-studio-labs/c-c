@@ -3,6 +3,7 @@ import { cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 import { answerLibrary, asksOf } from "@/test-library";
+import { answerTasks } from "@/test-tasks";
 
 /**
  * Un enlace a una tarea de otra org te lleva a esa org, con la tarea abierta.
@@ -19,6 +20,7 @@ const { api } = vi.hoisted(() => ({
 vi.mock("@/lib/api", () => ({ api, apiUrl: (p: string) => `http://localhost${p}` }));
 vi.mock("@/components/ItemCalendar", () => ({ default: () => null }));
 
+const { startCoreSession } = await import("@/lib/core-session");
 const { default: Tasks } = await import("./Tasks");
 const { useTasksStore } = await import("@/store/tasks.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
@@ -33,10 +35,12 @@ const detalle = {
   tags: [], assignees: [], comments: [], attachments: [], subtasks: [], backlinks: [],
 };
 
+await startCoreSession();
+
 beforeEach(() => {
   installOrgSwitch();
-  api.get.mockImplementation(async (url: string) => {
-    if (url.startsWith("/api/v1/tasks/t-1")) return { success: true, data: detalle };
+  answerTasks({ "t-1": detalle });
+  api.get.mockImplementation(async () => {
     return { success: true, data: [] };
   });
   answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-a" } } } : {}));

@@ -68,12 +68,6 @@ export const PRIORITY_LABEL_KEYS: Record<ReportPriority, MessageKey> = {
   urgent: "work:priority.urgent",
 };
 
-/** What GET /api/v1/reports/taxonomy answers. */
-export interface ReportTaxonomy {
-  categories: ReportCategory[];
-  priorities: ReportPriority[];
-}
-
 export interface ReportProject {
   id: string;
   orgId: string;
@@ -142,14 +136,6 @@ export interface ReportListResult {
   offset: number;
 }
 
-export interface ReportImage {
-  id: string;
-  commentId?: string;
-  fileName: string;
-  url: string; // signed, short-lived proxy URL
-  createdAt: string;
-}
-
 /**
  * Who wrote a comment, tagged by the server so the UI doesn't infer it from
  * which fields are null — that inference is what made a tenant's reply show up
@@ -166,57 +152,6 @@ export interface CommentAuthor {
   projectId?: string;
   projectName?: string;
   externalId?: string;
-}
-
-export interface ReportComment {
-  id: string;
-  kind: "user" | "system";
-  author?: CommentAuthor;
-  /** @deprecated superseded by `author`; still sent for older builds. */
-  authorUserId?: string;
-  /** @deprecated superseded by `author`. */
-  authorName?: string;
-  /** @deprecated superseded by `author`. */
-  authorLabel?: string;
-  body: string;
-  images?: ReportImage[];
-  createdAt: string;
-  updatedAt: string;
-  /**
-   * Set when the comment was withdrawn. Only ever arrives in cac's own console —
-   * a tenant and the reporter never receive these rows at all — so it's safe to
-   * render the body next to the mark.
-   */
-  deletedAt?: string;
-}
-
-export interface ReportDetail {
-  id: string;
-  projectId: string;
-  projectSlug: string;
-  seq: number;
-  folio: string;
-  title: string;
-  description: string;
-  status: ReportStatus;
-  category: ReportCategory;
-  priority: ReportPriority;
-  area: string;
-  origin: string;
-  url: string;
-  userAgent: string;
-  viewport: string;
-  reporterName: string;
-  reporterEmail: string;
-  reporterId: string;
-  assigneeUserId?: string;
-  assigneeName?: string;
-  resolvedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-  images: ReportImage[];
-  comments: ReportComment[];
-  telemetry?: ReportTelemetry;
 }
 
 /** transitions map from GET /api/v1/reports/transitions */

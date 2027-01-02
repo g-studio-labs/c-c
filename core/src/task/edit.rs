@@ -362,6 +362,32 @@ impl Tasks {
         self.tag(&tag.id, true).await
     }
 
+    /// A new tag of that organization, with that colour. It joins what the
+    /// open task is offered.
+    pub(crate) async fn create_tag(&self, org_id: &str, name: &str, color: &str) -> Result<TaskTag, ApiError> {
+        let body = json!({ "orgId": org_id, "name": name, "color": color });
+        let created: TaskTag = self.core.call("POST", "/api/v1/task-tags/", Some(body)).await?;
+        self.update_state(|state| {
+            if state.detail.as_ref().is_some_and(|detail| detail.task.org_id == org_id) {
+                state.tags.push(created.clone());
+            }
+        });
+        Ok(created)
+    }
+
+    /// Another colour for a tag. Every card carries its own copy of it: it
+    /// changes in all that are held, without waiting for them to be read again.
+    pub(crate) async fn set_tag_color(&self, tag_id: &str, color: &str) -> Result<(), ApiError> {
+        let changed: TaskTag = self.core.call("PATCH", &format!("/api/v1/task-tags/{tag_id}"), Some(json!({ "color": color }))).await?;
+        self.update_state(|state| {
+            let detail = state.detail.iter_mut();
+            let held = detail.flat_map(|detail| detail.tags.iter_mut().chain(detail.subtasks.iter_mut().flat_map(|card| card.tags.iter_mut())));
+            state.tags.iter_mut().chain(held).filter(|tag| tag.id == changed.id).for_each(|tag| tag.color = changed.color.clone());
+        });
+        self.core.open_list().recolor(&changed);
+        Ok(())
+    }
+
     /// Le da la tarea a esa identidad de agente, o se la quita. Sólo su dueño
     /// puede ponerla (el servidor contesta 403 `agent-not-yours`).
     pub async fn toggle_agent(&self, token_id: &str) -> Result<(), ApiError> {

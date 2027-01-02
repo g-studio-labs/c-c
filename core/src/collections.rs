@@ -6,6 +6,9 @@
 //! el árbol se edita en memoria con funciones puras y quien pinta decide cuándo
 //! guardarlo.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
@@ -48,7 +51,7 @@ impl CollectionMeta {
 /// carpeta sólo su nombre y si está desplegada. El servidor omite los campos
 /// vacíos: al leer se rellenan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", tag = "type")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "type")]
 pub enum Node {
     Request {
         id: String,
@@ -104,7 +107,7 @@ impl Node {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct CollectionDetail {
     pub collection: CollectionMeta,
     #[serde(default)]
@@ -376,6 +379,64 @@ impl Core {
     pub async fn save_collection_tree(&self, id: &str, nodes: &[Node]) -> Result<Vec<Node>, ApiError> {
         self.call("PUT", &format!("/api/v1/collections/{id}/tree"), Some(serde_json::json!({ "nodes": nodes }))).await
     }
+
+    /// Saves the tree of whoever is writing in it: once the burst of changes
+    /// ends (`now` does not wait), and one at a time for each collection, or
+    /// two could arrive the other way round.
+    ///
+    /// `None` if something newer was asked meanwhile: what the server answered
+    /// is already old, and painting it would take away what was just written.
+    pub async fn autosave_collection(&self, id: &str, nodes: &[Node], now: bool) -> Result<Option<Vec<Node>>, ApiError> {
+        let me = self.seated();
+        let slot = me.own().collection_saves.lock().expect("collection saves lock").entry(id.to_string()).or_default().clone();
+        let turn = slot.asked.fetch_add(1, Ordering::SeqCst) + 1;
+        let latest = || slot.asked.load(Ordering::SeqCst) == turn;
+        if !now {
+            crate::rt::sleep(AUTOSAVE_AFTER).await;
+        }
+        if !latest() {
+            return Ok(None);
+        }
+        let _one = slot.sending.lock().await;
+        if !latest() {
+            return Ok(None);
+        }
+        me.still_here()?;
+        let saved = me.save_collection_tree(id, nodes).await?;
+        Ok(latest().then_some(saved))
+    }
+
+    pub async fn collection_shares(&self, id: &str) -> Result<Vec<CollectionShare>, ApiError> {
+        self.get_list(&format!("/api/v1/collections/{id}/shares")).await
+    }
+
+    pub async fn share_collection(&self, id: &str, username: &str, permission: &str) -> Result<CollectionShare, ApiError> {
+        let body = serde_json::json!({ "username": username, "permission": permission });
+        self.call("POST", &format!("/api/v1/collections/{id}/shares"), Some(body)).await
+    }
+
+    pub async fn unshare_collection(&self, id: &str, user_id: &str) -> Result<(), ApiError> {
+        self.call_ok("DELETE", &format!("/api/v1/collections/{id}/shares/{user_id}"), None).await
+    }
+}
+
+/// How long a tree waits for the next change before it is saved.
+const AUTOSAVE_AFTER: Duration = Duration::from_millis(600);
+
+/// Who a collection is shared with. `permission` is `read` or `write`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionShare {
+    pub user_id: String,
+    pub username: String,
+    pub permission: String,
+}
+
+/// The saves of one collection: see `Core::autosave_collection`.
+#[derive(Default)]
+pub(crate) struct SaveSlot {
+    asked: AtomicU64,
+    sending: tokio::sync::Mutex<()>,
 }
 
 #[cfg(test)]

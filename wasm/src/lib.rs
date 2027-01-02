@@ -8,6 +8,7 @@
 pub mod events;
 pub mod library;
 pub mod storage;
+pub mod tasks;
 
 use std::rc::Rc;
 use std::sync::Arc;
@@ -76,6 +77,7 @@ impl CacCore {
         let window = web_sys::window().ok_or_else(|| js_sys::Error::new("the core needs a window"))?;
         let mut config = Config::new(base_url);
         config.client = Some("web".into());
+        config.live_counts = true;
         let slot = CoreSlot::default();
         let core = Core::new(config, Arc::new(LocalStorage), Arc::new(Forward::new(on_event, Rc::clone(&slot)))).map_err(js_error)?;
         *slot.borrow_mut() = Some(core.clone());
@@ -226,18 +228,6 @@ impl CacCore {
     #[wasm_bindgen(js_name = setWatching)]
     pub async fn set_watching(&self, #[wasm_bindgen(js_name = taskId)] task_id: String, on: bool) -> Result<(), JsValue> {
         self.core.my_work().set_watching(&task_id, on).await.map_err(js_error)
-    }
-
-    #[wasm_bindgen(js_name = forgetTask)]
-    pub fn forget_task(&self, #[wasm_bindgen(js_name = taskId)] task_id: String) {
-        self.core.my_work().forget(&task_id);
-    }
-
-    /// Paints a new due date before the server answers; gives back the one
-    /// there was, to undo it.
-    #[wasm_bindgen(js_name = setDueLocal)]
-    pub fn set_due_local(&self, #[wasm_bindgen(js_name = taskId)] task_id: String, #[wasm_bindgen(js_name = dueAt)] due_at: Option<String>) -> Option<String> {
-        self.core.my_work().set_due_local(&task_id, due_at)
     }
 
     /// Today's brief comes in the state of my work.

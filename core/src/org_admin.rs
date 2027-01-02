@@ -389,7 +389,7 @@ pub struct ReportProject {
     pub reports_this_month: i64,
     /// La configuración de telemetría como JSON, que es lo que el puente a
     /// otros lenguajes sabe llevar; `telemetry_config()` la abre.
-    #[serde(default, rename = "telemetryConfig", deserialize_with = "crate::telemetry_config::raw_json")]
+    #[serde(default, rename = "telemetryConfig", with = "crate::telemetry_config::raw")]
     pub telemetry_config_json: String,
 }
 

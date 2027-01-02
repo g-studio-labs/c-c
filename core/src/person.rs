@@ -9,13 +9,13 @@
 //! So state of a person goes in [`Person`], never in `Inner`.
 //! Guard: `person::tests::nothing_of_a_person_lives_outside_person`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::session::Held;
-use crate::{chat, comms, counters, inbox, library, notes, notice, notice_prefs, org_skills, overview, requests, voice, wall};
+use crate::{activity, chat, collections, comms, counters, inbox, library, notes, notice, notice_prefs, open_list, org_skills, overview, requests, voice, wall};
 use crate::{ApiError, ConnectionState, Core, DocsState, Listener, MyWorkState, OrgsState, TaskState, TreeState};
 #[cfg(feature = "servers")]
 use crate::platform;
@@ -56,6 +56,17 @@ pub(crate) struct Person {
     pub(crate) org_skills_turn: AtomicU64,
     pub(crate) org_skills_detail_turn: AtomicU64,
     pub(crate) tree: Mutex<TreeState>,
+    /// How many recounts of the tree have been asked for: see
+    /// `Tree::recount_soon`.
+    pub(crate) tree_recounts: AtomicU64,
+    pub(crate) open_list: Mutex<open_list::OpenListState>,
+    /// Which reading of the open list is the current one: see
+    /// `OpenList::refresh`.
+    pub(crate) open_list_turn: AtomicU64,
+    pub(crate) collection_saves: Mutex<HashMap<String, Arc<collections::SaveSlot>>>,
+    pub(crate) activity: Mutex<Option<activity::ActivityState>>,
+    /// Keeps each change of the activity and its notice together.
+    pub(crate) activity_order: Mutex<()>,
     pub(crate) docs: Mutex<DocsState>,
     pub(crate) notes: Mutex<notes::NotesData>,
     pub(crate) library: Mutex<library::LibraryData>,
@@ -287,6 +298,8 @@ impl Core {
         self.tell(|to| to.connection_changed(self.stream().state()));
         self.tell(|to| to.orgs_changed(self.orgs().state()));
         self.tell(|to| to.tree_changed(self.tree().state()));
+        self.tell(|to| to.open_list_changed(self.open_list().state()));
+        self.tell(|to| to.activity_changed(self.activity().state()));
         self.tell(|to| to.my_work_changed(self.my_work().state()));
         self.tell(|to| to.task_changed(self.tasks().state()));
         self.tell(|to| to.docs_changed(self.docs().state()));

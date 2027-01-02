@@ -16,6 +16,7 @@ mod pty;
 pub mod icu_tz;
 mod relaunch;
 mod sse;
+mod tasks_bridge;
 mod video_frames;
 mod voice;
 mod webview_crash;
@@ -753,11 +754,10 @@ pub fn run() {
             core_bridge::mywork_load,
             core_bridge::mywork_ensure_loaded,
             core_bridge::mywork_set_watching,
-            core_bridge::mywork_forget,
-            core_bridge::mywork_set_due_local,
-            core_bridge::mywork_task_event,
             library_bridge::library_ask,
             library_bridge::library_state,
+            tasks_bridge::tasks_ask,
+            tasks_bridge::tasks_state,
             open_attachment,
             save_attachment,
             read_dropped_file,

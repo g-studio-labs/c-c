@@ -9,14 +9,15 @@
 use chrono::{DateTime, FixedOffset};
 use serde::{Deserialize, Serialize};
 
-use super::{Deployment, DeployStatus, Platform, PlatformSection};
 use crate::stream::ServerEvent;
+use crate::{ApiError, AskError, Core};
 
 /// Cuántas entradas se piden por página.
 pub const ACTIVITY_PAGE: usize = 50;
 
 /// Un intento de una ejecución de GitHub Actions (`domain.WorkflowRun`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WorkflowRun {
@@ -91,9 +92,68 @@ pub fn deploy_tone(status: DeployStatus) -> ActivityTone {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
+pub enum DeployStatus {
+    #[default]
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+    RolledBack,
+    #[serde(other)]
+    Unknown,
+}
+
+impl DeployStatus {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            DeployStatus::Queued => "common:deploy.status.queued",
+            DeployStatus::Running => "common:deploy.status.running",
+            DeployStatus::Succeeded => "common:deploy.status.succeeded",
+            DeployStatus::Failed => "common:deploy.status.failed",
+            DeployStatus::RolledBack | DeployStatus::Unknown => "common:deploy.status.rolled_back",
+        }
+    }
+
+    /// Ya no va a cambiar.
+    pub fn finished(self) -> bool {
+        matches!(self, DeployStatus::Succeeded | DeployStatus::Failed | DeployStatus::RolledBack)
+    }
+}
+
+/// Un despliegue. El log no viene en el historial: llega por el stream o al
+/// pedir uno.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
+pub struct Deployment {
+    pub id: String,
+    pub created_at: String,
+    pub deployable_id: String,
+    pub server_id: String,
+    pub image: String,
+    pub final_image: String,
+    pub previous_image: String,
+    /// `user`, `ci` o `github`.
+    pub requested_by: String,
+    pub requested_by_user_id: String,
+    /// Sólo en el historial: el evento no lo trae.
+    pub requested_by_name: Option<String>,
+    pub status: DeployStatus,
+    pub error: String,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    pub rollback_of_id: String,
+}
+
 /// Un despliegue como lo enseña la actividad: con el servicio al que
 /// pertenece.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct ActivityDeployment {
@@ -109,6 +169,7 @@ pub struct ActivityDeployment {
 /// Una línea del feed: o un run (con los despliegues que disparó) o un
 /// despliegue suelto. `at` es por lo que van ordenadas.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct ActivityEntry {
@@ -137,6 +198,7 @@ impl ActivityEntry {
 
 /// Qué parte de la actividad se pide. Vacío es toda la organización.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct ActivityFilter {
@@ -153,6 +215,7 @@ impl ActivityFilter {
 
 /// Lo que se pinta de Actividad.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ActivityState {
@@ -164,9 +227,50 @@ pub struct ActivityState {
     /// Si ya llegó la primera página: sin ella, «nada todavía» sería mentira.
     pub loaded: bool,
     pub error: Option<String>,
+    /// `error` whole: its code finds the phrase, its status says if it is the server.
+    pub failure: Option<AskError>,
+}
+
+/// The activity as a screen on the other side of a bridge paints it: with the
+/// attempts of a run already in one row.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct ActivityView {
+    pub org_id: String,
+    pub filter: ActivityFilter,
+    pub rows: Vec<ActivityRow>,
+    /// The name of the service of the filter, if a row says it.
+    pub deployable_name: String,
+    pub has_more: bool,
+    pub loading: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+    pub failure: Option<AskError>,
+}
+
+impl From<ActivityState> for ActivityView {
+    fn from(state: ActivityState) -> Self {
+        Self {
+            rows: group_attempts(&state.entries),
+            deployable_name: state.deployable_name(),
+            org_id: state.org_id,
+            filter: state.filter,
+            has_more: state.has_more,
+            loading: state.loading,
+            loaded: state.loaded,
+            error: state.error,
+            failure: state.failure,
+        }
+    }
 }
 
 impl ActivityState {
+    fn failed(&mut self, error: &ApiError) {
+        self.error = Some(error.to_string());
+        self.failure = Some(error.into());
+    }
+
     /// El nombre del servicio del filtro, para su chip: va en sus despliegues.
     pub fn deployable_name(&self) -> String {
         let id = &self.filter.deployable_id;
@@ -279,7 +383,8 @@ fn hang_on_run(entries: &mut [ActivityEntry], deployment: &ActivityDeployment) {
 }
 
 /// Una línea tal como se pinta: los intentos de un mismo run, juntos.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct ActivityRow {
     pub entry: ActivityEntry,
@@ -337,57 +442,71 @@ pub fn activity_path(org_id: &str, filter: &ActivityFilter, cursor: Option<&Acti
     format!("/api/v1/organizations/{org_id}/activity/?{}", query.join("&"))
 }
 
-impl Platform {
-    /// Pone en pantalla otra fila del panel. Usuarios no se abre a quien no
-    /// administra la plataforma, aunque se pida. Dejar los servidores cierra
-    /// el que estuviera abierto, como cambiar de ruta en Tauri.
-    pub fn show_section(&self, section: PlatformSection) -> bool {
-        if section == PlatformSection::Users && !self.superadmin() {
-            return false;
-        }
-        self.change(|data| {
-            if section != PlatformSection::Servers {
-                super::close(data);
+/// The activity of one organization, for whoever shows it.
+pub struct Activity {
+    core: Core,
+}
+
+impl Core {
+    pub fn activity(&self) -> Activity {
+        Activity { core: self.seated() }
+    }
+}
+
+impl Activity {
+    /// Nothing until someone opens it.
+    pub fn state(&self) -> Option<ActivityState> {
+        self.core.own().activity.lock().expect("activity lock").clone()
+    }
+
+    /// Each change and its notice go together and in a row, or two at once
+    /// could be told the other way round. Without an open activity there is
+    /// nothing to change.
+    fn change(&self, edit: impl FnOnce(&mut ActivityState)) {
+        self.replace(|state| {
+            if let Some(activity) = state.as_mut() {
+                edit(activity);
             }
-            data.section = section;
         });
-        true
     }
 
-    pub(crate) fn superadmin(&self) -> bool {
-        self.core.session().is_some_and(|session| session.superadmin)
+    fn replace(&self, edit: impl FnOnce(&mut Option<ActivityState>)) {
+        let _order = self.core.own().activity_order.lock().expect("activity order lock");
+        edit(&mut self.core.own().activity.lock().expect("activity lock"));
+        let state = self.state();
+        self.core.tell(|to| to.activity_changed(state));
+        #[cfg(feature = "servers")]
+        self.core.platform().activity_moved();
     }
 
-    /// Abre Actividad con ese filtro y pide su primera página.
-    pub async fn open_activity(&self, filter: ActivityFilter) {
-        if !self.show_section(PlatformSection::Activity) {
-            return;
-        }
-        self.change(|data| {
-            let activity = data.activity.get_or_insert_with(ActivityState::default);
-            activity.filter = filter;
+    /// Opens it for that organization with that filter, and asks for its first
+    /// page.
+    pub async fn open(&self, org_id: &str, filter: ActivityFilter) {
+        self.replace(|state| {
+            state.get_or_insert_with(ActivityState::default).filter = filter;
         });
-        self.load_activity().await;
+        self.load(org_id).await;
     }
 
-    /// La primera página, para la organización que se mira y el filtro que
-    /// haya. Lo que llega cuando ya se pidió otra cosa no se pinta.
-    pub async fn load_activity(&self) {
-        let Some(org_id) = self.core.orgs().state().current_org_id else { return };
+    /// La primera página, para esa organización y el filtro que haya. Lo que
+    /// llega cuando ya se pidió otra cosa no se pinta.
+    pub async fn load(&self, org_id: &str) {
         let mut filter = ActivityFilter::default();
-        self.change(|data| {
-            let activity = data.activity.get_or_insert_with(ActivityState::default);
+        self.replace(|state| {
+            let activity = state.get_or_insert_with(ActivityState::default);
             if activity.org_id != org_id {
-                *activity = ActivityState { filter: activity.filter.clone(), ..ActivityState::default() };
-                activity.org_id = org_id.clone();
+                *activity = ActivityState { org_id: org_id.to_string(), filter: activity.filter.clone(), ..ActivityState::default() };
             }
             activity.loading = true;
             activity.error = None;
+            activity.failure = None;
             filter = activity.filter.clone();
         });
-        let answer = self.core.get::<ActivityPage>(&activity_path(&org_id, &filter, None)).await;
-        self.change(|data| {
-            let Some(activity) = data.activity.as_mut().filter(|activity| activity.org_id == org_id && activity.filter == filter) else { return };
+        let answer = self.core.get::<ActivityPage>(&activity_path(org_id, &filter, None)).await;
+        self.change(|activity| {
+            if activity.org_id != org_id || activity.filter != filter {
+                return;
+            }
             activity.loading = false;
             match answer {
                 Ok(page) => {
@@ -395,26 +514,24 @@ impl Platform {
                     activity.has_more = page.has_more;
                     activity.loaded = true;
                 }
-                Err(error) => activity.error = Some(error.to_string()),
+                Err(error) => activity.failed(&error),
             }
         });
     }
 
     /// La página siguiente, por el cursor de la última entrada.
-    pub async fn load_more_activity(&self) {
-        let Some(state) = self.data().activity.clone() else { return };
+    pub async fn load_more(&self) {
+        let Some(state) = self.state() else { return };
         let Some(last) = state.entries.last().cloned() else { return };
         if !state.has_more || state.loading {
             return;
         }
-        self.change(|data| {
-            if let Some(activity) = data.activity.as_mut() {
-                activity.loading = true;
-            }
-        });
+        self.change(|activity| activity.loading = true);
         let answer = self.core.get::<ActivityPage>(&activity_path(&state.org_id, &state.filter, Some(&last))).await;
-        self.change(|data| {
-            let Some(activity) = data.activity.as_mut().filter(|activity| activity.org_id == state.org_id && activity.filter == state.filter) else { return };
+        self.change(|activity| {
+            if activity.org_id != state.org_id || activity.filter != state.filter {
+                return;
+            }
             activity.loading = false;
             match answer {
                 Ok(page) => {
@@ -423,21 +540,25 @@ impl Platform {
                     }
                     activity.has_more = page.has_more;
                 }
-                Err(error) => activity.error = Some(error.to_string()),
+                Err(error) => activity.failed(&error),
             }
         });
     }
 
+    /// Whoever had it open left, or looks at another organization.
+    pub fn close(&self) {
+        self.replace(|state| *state = None);
+    }
+
     /// Lo que cuenta el stream de los runs y los despliegues.
-    pub(crate) fn activity_event(&self, event: &ServerEvent) {
+    pub(crate) fn server_event(&self, event: &ServerEvent) {
         match event.event.as_str() {
             "ci:run" => {
                 let Ok(run) = serde_json::from_str::<WorkflowRun>(&event.data) else { return };
                 if run.id.is_empty() {
                     return;
                 }
-                self.change(|data| {
-                    let Some(activity) = data.activity.as_mut() else { return };
+                self.change(|activity| {
                     if activity.org_id.is_empty() || run.org_id != activity.org_id {
                         return;
                     }
@@ -453,8 +574,7 @@ impl Platform {
                 if deployment.deployment.id.is_empty() {
                     return;
                 }
-                self.change(|data| {
-                    let Some(activity) = data.activity.as_mut() else { return };
+                self.change(|activity| {
                     if activity.org_id.is_empty() {
                         return;
                     }

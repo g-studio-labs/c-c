@@ -62,6 +62,7 @@ pub struct DocInfo {
 /// él: en su marca del índice y en una de sus páginas. Espejo de
 /// `domain.DocChangesRequested`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DocChangesRequested {

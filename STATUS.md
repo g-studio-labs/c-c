@@ -19,6 +19,12 @@ una pantalla en blanco. Recorrida en Firefox y WebKit. **En Safari de verdad, do
 corridas y las dos en rojo**; lo que se cambió después no se ha corrido allí. Se
 lanza a mano con `web-browsers.yml`. Detalle y porqué, en `docs/web-browsers.md`.
 
+**2-ene, las tareas de la web son del core** (command-and-control-814, sobre
+714): el árbol, el tablero, la tarea abierta, los canales de un cliente, las
+colecciones y la Actividad se piden y se guardan en `cac-core`, en la web y en la
+app de Tauri, por una sola puerta (`TaskAsk`, `core/src/task_asks.rs`). Los
+stores de React son un espejo. Siguen en React los documentos y subir adjuntos.
+
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe
 para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin

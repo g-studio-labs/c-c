@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answerLibrary } from "@/test-library";
+import { answerTasks } from "@/test-tasks";
 
 /**
  * Cada org recuerda dónde estabas (pedido por jose, 29-sep).
@@ -24,6 +25,7 @@ const { useTasksStore } = await import("./tasks.store");
 const { useDMStore } = await import("./dm.store");
 const { useAuthStore } = await import("./auth.store");
 
+await (await import("@/lib/core-session")).startCoreSession();
 installOrgSwitch();
 installPlaces();
 
@@ -32,6 +34,7 @@ let orgDelDoc = "org-a";
 const hasta = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
+  answerTasks();
   api.get.mockResolvedValue({ success: true, data: [] });
   answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } } } : {}));
   useOrgsStore.setState({

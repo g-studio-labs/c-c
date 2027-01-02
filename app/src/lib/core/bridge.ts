@@ -5,6 +5,9 @@ import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
 import type { OpenTask } from "@/types/task";
 
+import type { ActivityView, OpenListState, TaskAsk, TaskState, TreeState } from "cac-web";
+
+import type { TasksView } from "./tasks";
 import { tauriBridge } from "./tauri";
 import { webBridge } from "./web";
 
@@ -45,10 +48,12 @@ export interface CoreBridge {
     setIncludeClosed(on: boolean): Promise<void>;
     setScope(scope: WorkState["scope"]): Promise<void>;
     setWatching(taskId: string, on: boolean): Promise<void>;
-    forget(taskId: string): Promise<void>;
-    setDueLocal(taskId: string, dueAt: string | null): Promise<void>;
-    /** Something happened to a task: the core decides whether to load again. */
-    taskEvent(taskId: string, isNew: boolean): Promise<void>;
+  };
+
+  /** The tasks module: one door for what is asked (`ask`, in `./tasks`). */
+  tasks: {
+    ask(question: TaskAsk): Promise<unknown>;
+    state(): Promise<TasksView>;
   };
 
   /** Documents and notes: `lib/core/library.ts` is who asks. */
@@ -114,6 +119,10 @@ export interface CoreStates {
   session: SessionView;
   myWork: WorkState;
   library: LibraryChange;
+  tree: TreeState;
+  openList: OpenListState;
+  task: TaskState;
+  activity: ActivityView | null;
   orgs: OrgsView;
   connection: ConnectionView;
   /** An event of the server, as it came. */

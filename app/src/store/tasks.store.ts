@@ -1,10 +1,12 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { ChannelRules, Filed, NodeKind, OpenListState, TaskAsk, TaskPatch, TaskState, TreeState } from "cac-web";
 import { api, apiUrl } from "@/lib/api";
+import { core } from "@/lib/core/bridge";
+import { ask, failureOf } from "@/lib/core/tasks";
 import { useAuthStore } from "@/store/auth.store";
 import { docActions, paintDocs } from "@/store/doc-slice";
 import { useOrgsStore } from "@/store/orgs.store";
-import { useMyWorkStore } from "@/store/mywork.store";
 import type { APIResponse } from "@/types/auth";
 
 /** Where a dragged node lands relative to the row it was dropped on. */
@@ -24,10 +26,8 @@ export interface TreeNodeRef {
   parentId: string | null;
 }
 import type {
-  TaskStatusKind,
   BoardResponse,
   SpaceTree,
-  TaskCard,
   TaskDetail,
   TaskTag,
   ItemVisibility,
@@ -43,10 +43,11 @@ import type {
   TaskStatus,
   DocSectionHit,
 } from "@/types/task";
-import type { CreateReportProjectResult, ReportProject } from "@/types/report";
+import type { CreateReportProjectResult, ReportProject, ReportStatus } from "@/types/report";
 
 export interface TasksState {
   tree: SpaceTree[];
+  /** Las etiquetas que se le pueden poner a la tarea abierta. */
   tags: TaskTag[];
   loadingTree: boolean;
   error: string | null;
@@ -66,18 +67,10 @@ export interface TasksState {
    * task»: un callejón que no se puede ni buscar ni reportar.
    */
   detailError: string | null;
+  /** Si el core dejó ese fallo anotado como tarjeta en cac. */
+  detailFiled: Filed;
 
   fetchTree: () => Promise<void>;
-  /**
-   * Los contadores del árbol han quedado viejos.
-   *
-   * El «12 abiertas» de cada lista no se recalculaba nunca con un evento: se
-   * movían cinco tarjetas a Hecho y el número seguía igual hasta recargar la
-   * ventana. Con retardo porque ordenar un tablero son varios eventos seguidos
-   * y todos llevan al mismo sitio.
-   */
-  marcarArbolViejo: () => void;
-  fetchTags: () => Promise<void>;
   /**
    * Ésta es la lista en la que estamos, sin pedir su tablero.
    *
@@ -95,19 +88,18 @@ export interface TasksState {
   selectList: (listId: string) => Promise<void>;
   refreshBoard: () => Promise<void>;
 
-  createSpace: (orgId: string, name: string) => Promise<void>;
+  createSpace: (name: string) => Promise<void>;
   /**
    * Abre —o encuentra— la sala general de la organización.
    *
    * Idempotente en el servidor: pedirla dos veces devuelve la misma, así que
    * dos admins pulsando a la vez no crean dos salas.
    */
-  abrirSalaGeneral: (orgId: string) => Promise<void>;
+  abrirSalaGeneral: () => Promise<void>;
   renameSpace: (id: string, name: string) => Promise<void>;
   /** Cambia la clave del espacio; la anterior se sigue aceptando (cac#203). */
-  setSpaceKey: (id: string, name: string, key: string) => Promise<void>;
-  /** El nombre va porque el servidor lo pide; el color es lo que cambia. */
-  setSpaceColor: (id: string, name: string, color: string) => Promise<void>;
+  setSpaceKey: (id: string, key: string) => Promise<void>;
+  setSpaceColor: (id: string, color: string) => Promise<void>;
   deleteSpace: (id: string) => Promise<void>;
   /** Returns the new folder's id, which is what lets `Tab` nest under it. */
   createFolder: (spaceId: string, name: string, parentFolderId?: string) => Promise<string | undefined>;
@@ -128,7 +120,7 @@ export interface TasksState {
    * after it renumbered.
    */
   dropNode: (dragged: TreeNodeRef, target: TreeNodeRef, where: DropWhere) => Promise<void>;
-  duplicateFolder: (id: string, name?: string) => Promise<void>;
+  duplicateFolder: (id: string) => Promise<void>;
   /**
    * Alphabetical order for one container's children.
    *
@@ -150,10 +142,6 @@ export interface TasksState {
    * asked for by list because that is what they belong to.
    */
   statusesOf: (listId: string) => Promise<TaskStatus[]>;
-  createStatus: (name: string, color: string, kind: TaskStatusKind) => Promise<void>;
-  updateStatus: (id: string, name: string, color: string, kind: TaskStatusKind) => Promise<void>;
-  moveStatus: (id: string, afterId: string, beforeId: string) => Promise<void>;
-  deleteStatus: (id: string, moveToId: string) => Promise<void>;
 
   createTask: (
     title: string,
@@ -180,6 +168,13 @@ export interface TasksState {
     visibility?: ItemVisibility;
   }) => Promise<void>;
   moveTask: (taskId: string, statusId: string, afterId: string, beforeId: string) => Promise<void>;
+  /**
+   * A una columna de «Mi trabajo», que es un estado y no un sitio: la columna
+   * de su lista la resuelve el core.
+   */
+  moveToStatus: (taskId: string, status: ReportStatus) => Promise<void>;
+  /** Ponerle ese día (`YYYY-MM-DD`), o quitárselo. Se ve ya en «Mi trabajo». */
+  setDueDay: (taskId: string, day: string | null) => Promise<void>;
   openTask: (id: string) => Promise<void>;
   /** Re-read the open task without unmounting the drawer. See the impl. */
   refreshOpenTask: () => Promise<void>;
@@ -207,8 +202,8 @@ export interface TasksState {
   // node belongs to, *configuring* changes how that channel behaves.
   bindNode: (kind: ChannelOwner, id: string, name: string, projectId: string) => Promise<void>;
   fetchChannel: (kind: ChannelOwner, id: string) => Promise<ReportProject | null>;
-  createChannel: (spaceId: string, req?: NewChannel) => Promise<CreateReportProjectResult | null>;
-  updateChannel: (kind: ChannelOwner, id: string, req: ChannelPatch) => Promise<void>;
+  createChannel: (spaceId: string) => Promise<CreateReportProjectResult | null>;
+  updateChannel: (kind: ChannelOwner, id: string, rules: ChannelRules) => Promise<void>;
   rotateChannelKey: (kind: ChannelOwner, id: string) => Promise<string>;
   /**
    * Every channel of the current organization, for the picker that binds a node
@@ -219,7 +214,6 @@ export interface TasksState {
    */
   channels: ReportProject[];
   fetchChannels: () => Promise<void>;
-  /** Stop accepting new reports without destroying anything already filed. */
   /**
    * Mover la bandeja: en qué lista aparecen los reportes que llegan por la key.
    *
@@ -229,8 +223,6 @@ export interface TasksState {
    * junto con su secreto.
    */
   setChannelInbox: (projectId: string, listId: string) => Promise<void>;
-  setChannelActive: (projectId: string, isActive: boolean) => Promise<void>;
-  deleteChannel: (projectId: string) => Promise<void>;
 
   // ── Docs: one markdown overview per space/folder/list ──
   /** Which nodes carry a document, keyed `kind:id` — drives the navigator mark. */
@@ -315,36 +307,111 @@ export interface TasksState {
 /** Which node owns the binding. Folders can't: the backend has no such column. */
 export type ChannelOwner = "space" | "list";
 
-const channelBase = (kind: ChannelOwner, id: string) =>
-  kind === "space" ? `/api/v1/task-spaces/${id}` : `/api/v1/task-lists/${id}`;
-
-/** What opening a channel needs. The space supplies the org and the name. */
-export interface NewChannel {
-  name?: string;
-  webhookUrl?: string;
-  webhookSecret?: string;
-}
-
-/**
- * A change to a channel's rules.
- *
- * `webhookSecret` is absent unless a new one was typed: the server only replaces
- * it when one arrives, and sending an empty string would clear a secret nobody
- * asked to remove.
- */
-export interface ChannelPatch {
-  name: string;
-  rateLimitPerHour?: number;
-  rateLimitPerReporterPerHour?: number;
-  webhookUrl?: string;
-  webhookSecret?: string;
-}
-
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-/** Lo mismo que en «My work», y por lo mismo: ordenar un tablero son ráfagas. */
-const ARBOL_COALESCE_MS = 800;
-let temporizadorArbol: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Las tareas viven en el core (`cac-core`), en el escritorio y en la web: el
+ * árbol, el tablero de la lista en pantalla y la tarea abierta. Las reglas
+ * —qué se recarga con un evento, mover antes de que conteste el servidor y
+ * deshacerlo si no lo acepta, qué respuesta llega tarde— están allí una sola
+ * vez. De eso, este store es el **espejo**: cada acción se le pide al core
+ * (`ask`) y lo que se pinta es lo que él cuenta.
+ *
+ * Aquí quedan los documentos, que todavía no han pasado, y lo que es de la
+ * pantalla: la lista y el documento donde estabas, y la vista.
+ *
+ * Qué lista y qué tarea se miran se apunta además aquí en el acto. Mientras el
+ * core no lo haya oído, lo que cuente es de antes y no se hace caso.
+ */
+let choosingList = 0;
+let choosingTask = 0;
+
+async function whileChoosing<T>(piece: "list" | "task", tell: () => Promise<T>): Promise<T> {
+  const count = (by: number) => (piece === "list" ? (choosingList += by) : (choosingTask += by));
+  count(1);
+  try {
+    return await tell();
+  } finally {
+    if (count(-1) === 0) {
+      const now = await core.tasks.state();
+      if (piece === "list") mirrorList(now.openList);
+      else mirrorTask(now.task);
+    }
+  }
+}
+
+/** Con la organización que tiene el core: sin ella, «ninguna lista» no dice nada. */
+let treeOrgId: string | null = null;
+
+function mirrorTree(state: TreeState) {
+  treeOrgId = state.orgId ?? null;
+  const error = failureOf(state);
+  useTasksStore.setState({
+    // La sala general, con los demás: de aquí salen los canales.
+    tree: [...(state.general ? [state.general] : []), ...state.spaces] as SpaceTree[],
+    loadingTree: state.loading,
+    ...(error || state.loading ? { error } : {}),
+  });
+}
+
+function mirrorList(state: OpenListState) {
+  const { activeListId } = useTasksStore.getState();
+  const same = (state.listId ?? null) === activeListId;
+  if (!same && choosingList > 0) return;
+  const error = failureOf(state);
+  useTasksStore.setState({
+    board: (state.board ?? null) as BoardResponse | null,
+    loadingBoard: state.loading,
+    // La lista ya no está en el árbol. Sin árbol —salió la persona— la que se
+    // estaba mirando se guarda, para volver a ella.
+    ...(same || !treeOrgId ? {} : { activeListId: state.listId ?? null }),
+    ...(error ? { error } : {}),
+  });
+}
+
+function mirrorTask(state: TaskState) {
+  const { openTaskId } = useTasksStore.getState();
+  if ((state.taskId ?? null) !== openTaskId && choosingTask > 0) return;
+  useTasksStore.setState({
+    openTaskId: state.taskId ?? null,
+    detail: (state.detail ?? null) as TaskDetail | null,
+    loadingDetail: state.loading,
+    detailError: failureOf(state),
+    detailFiled: state.crash,
+    tags: state.tags as TaskTag[],
+  });
+}
+
+/** Le dice al core qué lista se mira. Su tablero se pide aparte. */
+const pickList = (listId: string | null) => whileChoosing("list", () => ask({ ask: "selectList", listId }));
+
+/** Las lecturas: el fallo queda en el estado, que es donde lo mira la pantalla. */
+const read = (question: TaskAsk) => ask(question).catch(() => {});
+
+/**
+ * Engancha el store al core: escucha sus cambios y le dice la lista en la que
+ * se estaba. Lo llama el arranque, con el core ya en marcha.
+ */
+export async function connectTasksToCore(): Promise<void> {
+  const resume = async () => {
+    const { activeListId } = useTasksStore.getState();
+    if (activeListId) await pickList(activeListId);
+  };
+  await core.on("tree", mirrorTree);
+  await core.on("openList", mirrorList);
+  await core.on("task", mirrorTask);
+  // Quien entra después empieza sin lista en el core.
+  useAuthStore.subscribe((now, before) => {
+    if (now.session && now.session.id !== before.session?.id) void resume().catch(() => {});
+  });
+  await resume();
+}
+
+/** Lo que cambia de una tarea, como lo pide el core. */
+function patchOf({ dueAt, clearDueAt, ...patch }: UpdateTaskPayload): TaskPatch {
+  if (clearDueAt) return { ...patch, due: "clear" };
+  return dueAt ? { ...patch, due: { set: { day: dueAt.slice(0, 10) } } } : patch;
+}
 
 export const useTasksStore = create<TasksState>()(
   persist(
@@ -365,431 +432,107 @@ export const useTasksStore = create<TasksState>()(
       detail: null,
       loadingDetail: false,
       detailError: null,
-
-      marcarArbolViejo: () => {
-        // Sin árbol cargado no hay contadores que corregir: quien no ha abierto
-        // esa pantalla no paga nada por esto.
-        if (get().tree.length === 0) return;
-        if (temporizadorArbol) clearTimeout(temporizadorArbol);
-        temporizadorArbol = setTimeout(() => {
-          temporizadorArbol = null;
-          void get().fetchTree();
-        }, ARBOL_COALESCE_MS);
-      },
+      detailFiled: "No",
 
       fetchTree: async () => {
-        set({ loadingTree: true, error: null });
-        try {
-          // Scope to the org selected in the switcher. Without it the navigator
-          // showed every org's spaces at once (and every space on the platform
-          // for a superadmin), so switching org appeared to do nothing.
-          const orgId = useOrgsStore.getState().currentOrgId;
-          const res = await api.get<APIResponse<SpaceTree[]>>(
-            `/api/v1/task-spaces/${orgId ? `?orgId=${orgId}` : ""}`,
-          );
-          const tree = res.success && res.data ? res.data : [];
-          set({ tree });
-
-          // Keep the persisted selection only while it still exists.
-          const ids = new Set(
-            tree.flatMap((s) => [
-              ...s.lists.map((l) => l.id),
-              ...s.folders.flatMap((f) => f.lists.map((l) => l.id)),
-            ]),
-          );
-          const current = get().activeListId;
-          if (current && !ids.has(current)) {
-            // The persisted selection belongs to another org (or was deleted):
-            // drop the board. El cajón de tarea ya no se cierra aquí: lo hacía
-            // de rebote y sólo si la lista estaba abierta, y cerraba también el
-            // de una tarea de la org a la que se acaba de ir por un enlace. Lo
-            // decide su sello, en `store/org-switch.ts`.
-            set({ activeListId: null, board: null });
-          }
-        } catch (e) {
-          set({ error: msg(e) });
-        } finally {
-          set({ loadingTree: false });
-        }
-      },
-
-      fetchTags: async () => {
-        try {
-          const orgId = useOrgsStore.getState().currentOrgId;
-          const res = await api.get<APIResponse<TaskTag[]>>(
-            `/api/v1/task-tags/${orgId ? `?orgId=${orgId}` : ""}`,
-          );
-          set({ tags: res.success && res.data ? res.data : [] });
-        } catch {
-          /* tags are optional decoration; a failure shouldn't block the board */
-        }
+        const orgId = useOrgsStore.getState().currentOrgId;
+        // Sin organización no hay árbol que pedir.
+        if (orgId) await read({ ask: "loadTree", orgId });
+        else set({ tree: [] });
       },
 
       // Picking a list means "show me the board" — leave any open document.
-      focusList: (listId) =>
-        set({ activeListId: listId, board: null, activeDoc: null, doc: null }),
+      focusList: (listId) => {
+        set({ activeListId: listId, board: null, activeDoc: null, doc: null });
+        void pickList(listId).catch(() => {});
+      },
 
-      focusSpace: () => set({ activeListId: null, board: null, activeDoc: null, doc: null }),
+      focusSpace: () => {
+        set({ activeListId: null, board: null, activeDoc: null, doc: null });
+        void pickList(null).catch(() => {});
+      },
 
       selectList: async (listId) => {
         get().focusList(listId);
         await get().refreshBoard();
       },
 
-      refreshBoard: async () => {
-        const listId = get().activeListId;
-        if (!listId) return;
-        set({ loadingBoard: true, error: null });
-        try {
-          const res = await api.get<APIResponse<BoardResponse>>(
-            `/api/v1/task-lists/${listId}/board`,
-          );
-          // Ignore a late response for a list the user already navigated away from.
-          if (get().activeListId !== listId) return;
-          set({ board: res.success && res.data ? res.data : null });
-        } catch (e) {
-          set({ error: msg(e) });
-        } finally {
-          if (get().activeListId === listId) set({ loadingBoard: false });
-        }
-      },
+      refreshBoard: () => read({ ask: "refreshBoard" }),
 
       // ─── Tree mutations ─────────────────────────────────────────────────
 
-      abrirSalaGeneral: async (orgId) => {
-        await api.post<APIResponse<unknown>>("/api/v1/task-spaces/general", { orgId }, true);
-        await get().fetchTree();
-      },
-      createSpace: async (orgId, name) => {
-        await api.post<APIResponse<unknown>>("/api/v1/task-spaces/", { orgId, name }, true);
-        await get().fetchTree();
-      },
-      renameSpace: async (id, name) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/task-spaces/${id}`, { name }, true);
-        await get().fetchTree();
-      },
-      setSpaceKey: async (id, name, key) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/task-spaces/${id}`, { name, key }, true);
-        await get().fetchTree();
-      },
-      setSpaceColor: async (id, name, color) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/task-spaces/${id}`, { name, color }, true);
-        await get().fetchTree();
-      },
-      deleteSpace: async (id) => {
-        await api.delete<APIResponse<unknown>>(`/api/v1/task-spaces/${id}`);
-        await get().fetchTree();
-      },
-      createFolder: async (spaceId, name, parentFolderId) => {
-        const res = await api.post<APIResponse<{ id: string }>>(
-          `/api/v1/task-spaces/${spaceId}/folders`,
-          { name, parentFolderId: parentFolderId ?? null },
-          true,
-        );
-        await get().fetchTree();
-        return res.data?.id;
-      },
-      renameFolder: async (id, name) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/task-folders/${id}`, { name }, true);
-        await get().fetchTree();
-      },
-      deleteFolder: async (id) => {
-        await api.delete<APIResponse<unknown>>(`/api/v1/task-folders/${id}`);
-        await get().fetchTree();
-      },
+      abrirSalaGeneral: () => ask({ ask: "openGeneralRoom" }),
+      createSpace: (name) => ask({ ask: "createSpace", name }),
+      renameSpace: (id, name) => ask({ ask: "renameNode", kind: "space", id, name }),
+      setSpaceKey: (id, key) => ask({ ask: "setSpaceKey", id, key }),
+      setSpaceColor: (id, color) => ask({ ask: "setSpaceColor", id, color }),
+      deleteSpace: (id) => ask({ ask: "deleteNode", kind: "space", id }),
+      createFolder: (spaceId, name, parentFolderId) =>
+        ask<string>({ ask: "createNode", ...parentOf(spaceId, parentFolderId), kind: "folder", name }),
+      renameFolder: (id, name) => ask({ ask: "renameNode", kind: "folder", id, name }),
+      deleteFolder: (id) => ask({ ask: "deleteNode", kind: "folder", id }),
       createList: async (spaceId, name, folderId) => {
-        const res = await api.post<APIResponse<{ id: string }>>(
-          `/api/v1/task-spaces/${spaceId}/lists`,
-          { name, folderId: folderId ?? null },
-          true,
-        );
-        await get().fetchTree();
-        if (res.success && res.data?.id) await get().selectList(res.data.id);
+        const id = await ask<string>({ ask: "createNode", ...parentOf(spaceId, folderId), kind: "list", name });
+        await get().selectList(id);
       },
-      renameList: async (id, name) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/task-lists/${id}`, { name }, true);
-        await get().fetchTree();
-      },
-      deleteList: async (id) => {
-        await api.delete<APIResponse<unknown>>(`/api/v1/task-lists/${id}`);
-        if (get().activeListId === id) set({ activeListId: null, board: null });
-        await get().fetchTree();
-      },
+      renameList: (id, name) => ask({ ask: "renameNode", kind: "list", id, name }),
+      deleteList: (id) => ask({ ask: "deleteNode", kind: "list", id }),
+
+      moveSpace: (id, dir) => ask({ ask: "stepNode", kind: "space", id, up: dir === "up" }),
+      moveFolder: (id, dir) => ask({ ask: "stepNode", kind: "folder", id, up: dir === "up" }),
+      dropNode: (dragged, target, at) =>
+        ask({ ask: "dropNode", kind: dragged.kind, id: dragged.id, targetKind: target.kind, targetId: target.id, at }),
+      sortChildren: (kind, id) => ask({ ask: "sortChildren", kind, id }),
+      duplicateFolder: (id) => ask({ ask: "duplicateFolder", id }),
+      moveFolderToSpace: (id, spaceId) => ask({ ask: "moveToSpace", kind: "folder", id, spaceId }),
+      moveListToSpace: (id, spaceId) => ask({ ask: "moveToSpace", kind: "list", id, spaceId }),
 
       // ─── Tasks ──────────────────────────────────────────────────────────
 
-      // Reordering is expressed as a one-step nudge; the server resolves the
-      // neighbours and derives the rank, and ignores it at the edges.
-      moveSpace: async (id, dir) => {
-        await api.post<APIResponse<unknown>>(`/api/v1/task-spaces/${id}/move?dir=${dir}`, {}, true);
-        await get().fetchTree();
-      },
-      moveFolder: async (id, dir) => {
-        await api.post<APIResponse<unknown>>(`/api/v1/task-folders/${id}/move?dir=${dir}`, {}, true);
-        await get().fetchTree();
-      },
-
-      dropNode: async (dragged, target, where) => {
-        // "inside" means the target becomes the parent; before/after make them
-        // siblings, so the parent is the target's own.
-        const parent = where === "inside" ? target.id : target.parentId;
-        const body: Record<string, unknown> = { folderId: parent ?? null };
-        if (where === "before") body.beforeId = target.id;
-        if (where === "after") body.afterId = target.id;
-        const base = dragged.kind === "folder" ? "task-folders" : "task-lists";
-        await api.post<APIResponse<unknown>>(`/api/v1/${base}/${dragged.id}/move`, body, true);
-        await get().fetchTree();
-      },
-
-      sortChildren: async (kind, id) => {
-        const base = kind === "space" ? "task-spaces" : "task-folders";
-        await api.post<APIResponse<unknown>>(`/api/v1/${base}/${id}/sort`, {}, true);
-        await get().fetchTree();
-      },
-
-      duplicateFolder: async (id, name) => {
-        await api.post<APIResponse<unknown>>(`/api/v1/task-folders/${id}/duplicate`, { name: name ?? "" }, true);
-        await get().fetchTree();
-      },
-      moveFolderToSpace: async (id, spaceId) => {
-        await api.post<APIResponse<unknown>>(`/api/v1/task-folders/${id}/move-to-space`, { spaceId }, true);
-        await get().fetchTree();
-      },
-      moveListToSpace: async (id, spaceId) => {
-        await api.post<APIResponse<unknown>>(`/api/v1/task-lists/${id}/move-to-space`, { spaceId }, true);
-        await get().fetchTree();
-      },
-
       createSubtask: async (parentId, title) => {
-        const listId = get().activeListId;
-        if (!listId) return;
-        await api.post<APIResponse<unknown>>(
-          `/api/v1/task-lists/${listId}/tasks`,
-          { title, parentId },
-          true,
-        );
-        // Refresh both: the parent's progress counter lives on the board card.
-        if (get().openTaskId === parentId) await get().refreshOpenTask();
-        await get().refreshBoard();
+        // En la lista de su tarea: desde «Mi trabajo» no hay ninguna activa.
+        const { detail, activeListId } = get();
+        const listId = (detail?.task.id === parentId && detail.task.listId) || activeListId;
+        if (listId) await ask({ ask: "createTask", listId, task: { title, parentId } });
       },
 
-      // ─── Columns ────────────────────────────────────────────────────────
+      statusesOf: (listId) => ask<TaskStatus[]>({ ask: "columns", listId }),
 
-      statusesOf: async (listId) => {
-        const res = await api.get<APIResponse<TaskStatus[]>>(
-          `/api/v1/task-lists/${listId}/statuses`,
-          true,
-        );
-        return res.data ?? [];
-      },
-
-      createStatus: async (name, color, kind) => {
-        const listId = get().activeListId;
-        if (!listId) return;
-        await api.post<APIResponse<unknown>>(
-          `/api/v1/task-lists/${listId}/statuses`,
-          { name, color, kind },
-          true,
-        );
-        await get().refreshBoard();
-      },
-
-      updateStatus: async (id, name, color, kind) => {
-        await api.patch<APIResponse<unknown>>(
-          `/api/v1/task-statuses/${id}`,
-          { name, color, kind },
-          true,
-        );
-        await get().refreshBoard();
-      },
-
-      moveStatus: async (id, afterId, beforeId) => {
-        await api.post<APIResponse<unknown>>(
-          `/api/v1/task-statuses/${id}/move`,
-          { afterId, beforeId },
-          true,
-        );
-        await get().refreshBoard();
-      },
-
-      // The server refuses to strand tasks, so the caller must say which column
-      // absorbs them.
-      deleteStatus: async (id, moveToId) => {
-        await api.delete<APIResponse<unknown>>(
-          `/api/v1/task-statuses/${id}?moveTo=${encodeURIComponent(moveToId)}`,
-        );
-        await get().refreshBoard();
-      },
-
+      // `visibility` is sent only when a choice was made: omitting it lets the
+      // server apply its default, which is "the client sees it".
       createTask: async (title, statusId, visibility, description) => {
         const listId = get().activeListId;
-        if (!listId) return;
-        await api.post<APIResponse<unknown>>(
-          `/api/v1/task-lists/${listId}/tasks`,
-          // visibility is sent only when a choice was made. Omitting it lets the
-          // server apply its default, which is "the client sees it" — the rule
-          // this app must not quietly contradict.
-          {
-            title,
-            statusId: statusId ?? "",
-            ...(visibility ? { visibility } : {}),
-            ...(description ? { description } : {}),
-          },
-          true,
-        );
-        await get().refreshBoard();
-        await get().fetchTree(); // list counts
+        if (listId) await ask({ ask: "createTask", listId, task: { title, statusId, visibility, description } });
       },
 
-      createTaskIn: async ({ listId, title, priority, dueAt, assigneeIds, visibility }) => {
-        await api.post<APIResponse<unknown>>(
-          `/api/v1/task-lists/${listId}/tasks`,
-          {
-            title,
-            ...(priority ? { priority } : {}),
-            ...(dueAt ? { dueAt } : {}),
-            ...(assigneeIds?.length ? { assigneeIds } : {}),
-            // Same rule as createTask: sent only when a choice was made, so the
-            // server's default — the client sees it — is never contradicted by
-            // accident.
-            ...(visibility ? { visibility } : {}),
-          },
-          true,
-        );
-        await get().fetchTree(); // list counts
+      createTaskIn: async ({ listId, dueAt, ...task }) => {
+        await ask({ ask: "createTask", listId, task: { ...task, dueDay: dueAt?.slice(0, 10) } });
       },
 
-      // Optimistic: the card follows the pointer immediately, and the board is
-      // reconciled from the server afterwards.
-      moveTask: async (taskId, statusId, afterId, beforeId) => {
-        const board = get().board;
-        if (board) {
-          const tasks = [...board.tasks];
-          const idx = tasks.findIndex((t) => t.id === taskId);
-          if (idx >= 0) {
-            const moved: TaskCard = { ...tasks[idx], statusId };
-            tasks.splice(idx, 1);
-            const at = beforeId
-              ? tasks.findIndex((t) => t.id === beforeId)
-              : afterId
-                ? tasks.findIndex((t) => t.id === afterId) + 1
-                : tasks.length;
-            tasks.splice(at < 0 ? tasks.length : at, 0, moved);
-            set({ board: { ...board, tasks } });
-          }
-        }
-        try {
-          await api.post<APIResponse<unknown>>(
-            `/api/v1/tasks/${taskId}/move`,
-            { statusId, afterId, beforeId },
-            true,
-          );
-        } finally {
-          await get().refreshBoard();
-          // El detalle abierto se vuelve a leer aquí y no se espera al evento:
-          // el evento sólo lo refresca si el tablero en pantalla es el de esa
-          // lista, así que desde «Mi trabajo» o desde otra lista el estado se
-          // cambiaba en el servidor y la etiqueta seguía diciendo el de antes.
-          // Cualquier tarea abierta, no sólo la movida: marcar una subtarea
-          // cambia la lista del padre.
-          if (get().openTaskId) await get().refreshOpenTask();
-        }
-      },
+      moveTask: (taskId, statusId, afterId, beforeId) =>
+        ask({ ask: "moveTask", plan: { taskId, statusId, afterId: afterId || null, beforeId: beforeId || null } }),
+
+      moveToStatus: (taskId, status) => ask({ ask: "dropOnStatus", taskId, status }),
+      setDueDay: (taskId, day) => ask({ ask: "setDueDay", taskId, day }),
 
       openTask: async (id) => {
         set({ openTaskId: id, loadingDetail: true, detail: null, detailError: null });
-        try {
-          const res = await api.get<APIResponse<TaskDetail>>(`/api/v1/tasks/${id}`);
-          if (get().openTaskId !== id) return;
-          if (res.success && res.data) set({ detail: res.data });
-          // Un `success: false` sin excepción también es un fallo, y sin esto
-          // era el que se quedaba más mudo de los dos.
-          else set({ detailError: res.error ?? "the server answered without a task" });
-        } catch (e) {
-          if (get().openTaskId !== id) return;
-          set({ detailError: msg(e) });
-        } finally {
-          if (get().openTaskId === id) set({ loadingDetail: false });
-        }
+        await whileChoosing("task", () => read({ ask: "openTask", taskId: id }));
       },
 
-      /**
-       * Re-read the open task and swap it in place.
-       *
-       * Deliberately NOT openTask: that one blanks `detail` before fetching,
-       * which unmounts the drawer's whole body — and with it any description
-       * or comment being written. A subtask created mid-sentence used to take
-       * the sentence with it.
-       */
-      refreshOpenTask: async () => {
-        const id = get().openTaskId;
-        if (!id) return;
-        try {
-          const res = await api.get<APIResponse<TaskDetail>>(`/api/v1/tasks/${id}`);
-          if (get().openTaskId !== id) return;
-          if (res.success && res.data) set({ detail: res.data });
-        } catch (e) {
-          set({ error: msg(e) });
-        }
+      refreshOpenTask: () => read({ ask: "refreshTask" }),
+
+      closeTask: () => {
+        set({ openTaskId: null, detail: null });
+        void whileChoosing("task", () => ask({ ask: "closeTask" })).catch(() => {});
       },
 
-      closeTask: () => set({ openTaskId: null, detail: null }),
-
-      updateTask: async (id, patch) => {
-        const res = await api.patch<APIResponse<TaskDetail>>(`/api/v1/tasks/${id}`, patch, true);
-        if (res.success && res.data && get().openTaskId === id) set({ detail: res.data });
-        await get().refreshBoard();
-      },
-
-      deleteTask: async (id) => {
-        await api.delete<APIResponse<unknown>>(`/api/v1/tasks/${id}`);
-        if (get().openTaskId === id) set({ openTaskId: null, detail: null });
-        // «My work» sirve sus filas por su cuenta, así que `refreshBoard` no la
-        // toca: borrando desde ahí la tarjeta se quedaba en pantalla y sólo al
-        // abrirla se sabía que ya no estaba. Se quita aquí y no en la pantalla
-        // que borra, para que valga sea cual sea el sitio desde el que se borre.
-        useMyWorkStore.getState().olvidar(id);
-        await get().refreshBoard();
-        await get().fetchTree();
-      },
-
-      addComment: async (taskId, body, visibility, decision) => {
-        const res = await api.post<APIResponse<TaskDetail>>(
-          `/api/v1/tasks/${taskId}/comments`,
-          // Sent only when a choice was made, like createTask: the server's
-          // default is "the client reads it too", and inventing a value here
-          // would either hide a reply from them or publish a team note.
-          //
-          // La decisión viaja en la misma petición y no en una segunda: son un
-          // solo gesto, y partirlo deja el estado a medias cuando la segunda
-          // falla — en un registro del que no se puede borrar, eso es peor que
-          // no haberla escrito. El origen lo pone el servidor.
-          {
-            body,
-            ...(visibility ? { visibility } : {}),
-            ...(decision ? { decision: { ...decision, origin: "task" } } : {}),
-          },
-          true,
-        );
-        if (res.success && res.data && get().openTaskId === taskId) set({ detail: res.data });
-        await get().refreshBoard();
-      },
-
-      editComment: async (taskId, commentId, body) => {
-        await api.patch<APIResponse<unknown>>(
-          `/api/v1/tasks/${taskId}/comments/${commentId}`,
-          { body },
-        );
-        await get().refreshOpenTask();
-      },
-
-      deleteComment: async (taskId, commentId) => {
-        await api.delete<APIResponse<unknown>>(
-          `/api/v1/tasks/${taskId}/comments/${commentId}`,
-        );
-        await get().refreshOpenTask();
-        await get().refreshBoard(); // the card shows a comment count
-      },
+      updateTask: (taskId, patch) => ask({ ask: "updateTask", taskId, patch: patchOf(patch) }),
+      deleteTask: (taskId) => ask({ ask: "deleteTask", taskId }),
+      addComment: (taskId, body, visibility, decision) =>
+        ask({ ask: "addComment", taskId, body, visibility, decision }),
+      editComment: (_taskId, commentId, body) => ask({ ask: "editComment", commentId, body }),
+      deleteComment: (_taskId, commentId) => ask({ ask: "deleteComment", commentId }),
 
       // Uploads go through the backend (multipart), which proxies image-service
       // so its API key never reaches the app.
@@ -813,14 +556,7 @@ export const useTasksStore = create<TasksState>()(
         }
       },
 
-      deleteAttachment: async (taskId, attachmentId) => {
-        await api.delete<APIResponse<unknown>>(
-          `/api/v1/tasks/${taskId}/attachments/${attachmentId}`,
-        );
-        // The blob stays in storage on purpose (older revisions of the markdown
-        // may still reference it); this only drops the row and the listing.
-        await get().refreshOpenTask();
-      },
+      deleteAttachment: (_taskId, attachmentId) => ask({ ask: "deleteAttachment", attachmentId }),
 
       setBoardView: (v) => set({ boardView: v }),
 
@@ -848,109 +584,27 @@ export const useTasksStore = create<TasksState>()(
         }
       },
 
-      // The node keeps its name: this PATCH is the same one that renames, so
-      // leaving `name` out would blank it while binding a channel.
-      bindNode: async (kind, id, name, projectId) => {
-        await api.patch<APIResponse<unknown>>(`${channelBase(kind, id)}`, { name, projectId }, true);
-        await get().fetchTree();
-      },
-
-      fetchChannel: async (kind, id) => {
-        const res = await api.get<APIResponse<ReportProject | null>>(
-          `${channelBase(kind, id)}/channel`,
-        );
-        return res.data ?? null;
-      },
-
-      createChannel: async (spaceId, req) => {
-        const res = await api.post<APIResponse<CreateReportProjectResult>>(
-          `/api/v1/task-spaces/${spaceId}/channel`,
-          req,
-          true,
-        );
-        // Opening a channel binds the space, so the tree now draws it differently.
-        await get().fetchTree();
-        return res.data ?? null;
-      },
-
-      updateChannel: async (kind, id, req) => {
-        // An empty webhook secret is dropped here rather than by the caller.
-        // The server only replaces a secret when one arrives, so sending "" wipes
-        // the one that is set — and every webhook the client receives from then
-        // on fails its signature check, with nothing on their side pointing back
-        // at a form somebody saved without touching that field.
-        //
-        // In the store because this is the only place that talks to the API: as a
-        // caller's discipline it would hold until the second caller.
-        const { webhookSecret, ...rest } = req;
-        const body = webhookSecret?.trim() ? { ...rest, webhookSecret: webhookSecret.trim() } : rest;
-        await api.patch<APIResponse<unknown>>(`${channelBase(kind, id)}/channel`, body, true);
-      },
+      bindNode: (kind, id, name, projectId) => ask({ ask: "bindChannel", kind, id, name, projectId }),
+      fetchChannel: (kind, id) => ask<ReportProject | null>({ ask: "channel", kind, id }),
+      createChannel: (spaceId) => ask<CreateReportProjectResult | null>({ ask: "openChannel", spaceId }),
+      updateChannel: (kind, id, rules) => ask({ ask: "updateChannel", kind, id, rules }),
 
       channels: [],
 
       fetchChannels: async () => {
         const orgId = useOrgsStore.getState().currentOrgId;
-        const res = await api.get<APIResponse<ReportProject[]>>("/api/v1/report-projects/");
-        const all = res.data ?? [];
-        // Scoped to the org on screen: binding a node to another organization's
-        // channel is how work gets pushed at a client nobody here deals with.
-        set({ channels: orgId ? all.filter((p) => p.orgId === orgId) : all });
+        if (orgId) set({ channels: await ask<ReportProject[]>({ ask: "projects", orgId }) });
       },
 
-      setChannelInbox: async (projectId, listId) => {
-        await api.patch<APIResponse<unknown>>(
-          `/api/v1/report-projects/${projectId}`,
-          { listId },
-          true,
-        );
+      setChannelInbox: async (id, listId) => {
+        await ask({ ask: "updateProject", id, patch: { listId } });
         await get().fetchChannels();
       },
 
-      setChannelActive: async (projectId, isActive) => {
-        await api.patch<APIResponse<unknown>>(`/api/v1/report-projects/${projectId}`, { isActive });
-        await get().fetchChannels();
-      },
+      rotateChannelKey: (kind, id) => ask<string>({ ask: "rotateChannelKey", kind, id }),
 
-      deleteChannel: async (projectId) => {
-        await api.delete<APIResponse<unknown>>(`/api/v1/report-projects/${projectId}`);
-        await get().fetchChannels();
-        // The tree carries the binding, so it goes stale the moment a channel
-        // disappears from under a list.
-        await get().fetchTree();
-      },
-
-      rotateChannelKey: async (kind, id) => {
-        const res = await api.post<APIResponse<{ ingestKey: string }>>(
-          `${channelBase(kind, id)}/channel/rotate-key`,
-          {},
-          true,
-        );
-        return res.data?.ingestKey ?? "";
-      },
-
-      createTag: async (orgId, name, color) => {
-        const res = await api.post<APIResponse<TaskTag>>(
-          "/api/v1/task-tags/",
-          { orgId, name, color },
-          true,
-        );
-        if (!res.success || !res.data) return null;
-        set((s) => ({ tags: [...s.tags, res.data!] }));
-        return res.data;
-      },
-      setTagColor: async (id, color) => {
-        const res = await api.patch<APIResponse<TaskTag>>(`/api/v1/task-tags/${id}`, { color }, true);
-        if (!res.success || !res.data) return;
-        // La etiqueta va copiada dentro de cada tarjeta y del detalle abierto:
-        // se cambia en los tres sitios para no esperar a la próxima recarga.
-        const recolor = (tags: TaskTag[]) => tags.map((t) => (t.id === id ? { ...t, color } : t));
-        set((s) => ({
-          tags: recolor(s.tags),
-          board: s.board ? { ...s.board, tasks: s.board.tasks.map((c) => ({ ...c, tags: recolor(c.tags) })) } : s.board,
-          detail: s.detail ? { ...s.detail, tags: recolor(s.detail.tags) } : s.detail,
-        }));
-      },
+      createTag: (orgId, name, color) => ask<TaskTag>({ ask: "createTag", orgId, name, color }),
+      setTagColor: (id, color) => ask({ ask: "setTagColor", id, color }),
     }),
     {
       name: "cac-tasks",
@@ -969,6 +623,10 @@ export const useTasksStore = create<TasksState>()(
     },
   ),
 );
+
+/** De qué cuelga lo nuevo: de la carpeta, si se dio una. */
+const parentOf = (spaceId: string, folderId?: string): { parent: NodeKind; parentId: string } =>
+  folderId ? { parent: "folder", parentId: folderId } : { parent: "space", parentId: spaceId };
 
 /** image-service may return a relative path; make it loadable from the webview. */
 function absoluteUrl(url: string): string {
@@ -990,19 +648,4 @@ export function useActiveSpaceOrg(): string | null {
   return null;
 }
 
-// Clearing tasks state on logout keeps another user's board from flashing on the
-// next login.
 paintDocs(useTasksStore.setState, useTasksStore.getState);
-
-useAuthStore.subscribe((state, prev) => {
-  if (prev.accessToken && !state.accessToken) {
-    useTasksStore.setState({
-      tree: [],
-      tags: [],
-      board: null,
-      detail: null,
-      openTaskId: null,
-      error: null,
-    });
-  }
-});

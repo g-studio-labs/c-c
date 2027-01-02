@@ -1,6 +1,7 @@
 import type { LibraryAnswer, LibraryChange } from "cac-web";
 
 import type { CoreBridge, CoreStates, Reply, SessionView, WorkState } from "./bridge";
+import type { TasksView } from "./tasks";
 
 /** The commands of `app/src-tauri/src/core_bridge.rs`. */
 async function call<T = void>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -14,6 +15,10 @@ const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   session: "core://session",
   myWork: "core://mywork",
   library: "core://library",
+  tree: "core://tree",
+  openList: "core://open-list",
+  task: "core://task",
+  activity: "core://activity",
 };
 
 export const tauriBridge: CoreBridge = {
@@ -53,9 +58,12 @@ export const tauriBridge: CoreBridge = {
     setIncludeClosed: (on) => call("mywork_set_include_closed", { on }),
     setScope: (scope) => call("mywork_set_scope", { scope }),
     setWatching: (taskId, on) => call("mywork_set_watching", { taskId, on }),
-    forget: (taskId) => call("mywork_forget", { taskId }),
-    setDueLocal: (taskId, dueAt) => call("mywork_set_due_local", { taskId, dueAt }),
-    taskEvent: (taskId, isNew) => call("mywork_task_event", { taskId, new: isNew }),
+  },
+
+  // `app/src-tauri/src/tasks_bridge.rs`.
+  tasks: {
+    ask: (question) => call<unknown>("tasks_ask", { ask: question }),
+    state: () => call<TasksView>("tasks_state"),
   },
 
   library: {

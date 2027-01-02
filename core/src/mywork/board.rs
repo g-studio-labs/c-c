@@ -28,8 +28,9 @@ pub const COLUMN_MISSING: &str = "column-missing";
 ///
 /// La clase (`status_kind`) junta lo hecho y lo cerrado, y cerrada no es lo
 /// mismo que hecha: un reporte se puede cerrar sin arreglarlo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "snake_case")]
 pub enum BoardStatus {
     Open,
     InProgress,

@@ -92,7 +92,7 @@ describe("ZipPreview", () => {
     expect(saveAttachment).not.toHaveBeenCalled();
 
     // Switch to the interactive gallery and walk through screenshots.
-    fireEvent.click(screen.getByRole("button", { name: /Gallery \(90\)/i }));
+    fireEvent.click(screen.getByText(/Gallery \(90\)/i));
 
     expect(screen.getByTestId("zip-gallery-counter").textContent).toBe("1 / 90");
     let imgs = document.querySelectorAll("img");

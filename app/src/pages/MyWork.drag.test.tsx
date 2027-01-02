@@ -11,19 +11,19 @@ import type { OpenTask } from "@/types/task";
  * eso mover no puede ser «ponla en la columna Done» sino «busca la columna
  * equivalente de *su* lista».
  *
- * El arrastre en sí lo prueba `@dnd-kit`, no nosotros. Lo que se prueba aquí es
- * la decisión: **a qué id se mueve**. Es donde estaba el riesgo — componer
- * `<listId>/<estado>` a mano en el cliente habría sido copiar una regla del
- * servidor, y `kind` no vale para elegir porque «Done» y «Closed» son las dos
- * `done`.
+ * Cuál es esa columna lo resuelve el core, preguntándoselo al servidor
+ * (`core/src/mywork/board.rs`). El arrastre en sí lo prueba `@dnd-kit`. Lo que
+ * se prueba aquí es la decisión: qué estado se le pide, y cuáles se ofrecen.
  */
 
-const { estado, statusesOf, moveTask, load } = vi.hoisted(() => ({
+const { estado, moveToStatus, load } = vi.hoisted(() => ({
   estado: { current: { tasks: [] as OpenTask[], includeClosed: true, vista: "board" } },
-  statusesOf: vi.fn(),
-  moveTask: vi.fn(),
+  moveToStatus: vi.fn(),
   load: vi.fn(),
 }));
+
+const { toastError } = vi.hoisted(() => ({ toastError: vi.fn() }));
+vi.mock("sonner", () => ({ toast: { error: toastError, success: vi.fn() } }));
 
 vi.mock("@/store/mywork.store", () => ({
   useMyWorkStore: Object.assign(
@@ -65,7 +65,7 @@ vi.mock("@/store/orgs.store", () => ({
 }));
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) =>
-    sel({ tree: [], openTask: vi.fn().mockResolvedValue(undefined), statusesOf, moveTask }),
+    sel({ tree: [], openTask: vi.fn().mockResolvedValue(undefined), moveToStatus }),
 }));
 
 // El tablero se sustituye por un doble que sólo guarda su `onMove`: es lo que
@@ -99,13 +99,6 @@ const tarea = (id: string, status: string, listId: string): OpenTask =>
     statusKind: "open", listId, listName: "tasks", spaceId: "e-1", spaceName: "Space",
   }) as OpenTask;
 
-const columnasDe = (listId: string) => [
-  { id: `${listId}/pending`, listId, name: "Open", color: "", kind: "open", status: "pending" },
-  { id: `${listId}/in_progress`, listId, name: "In progress", color: "", kind: "active", status: "in_progress" },
-  { id: `${listId}/resolved`, listId, name: "Done", color: "", kind: "done", status: "resolved" },
-  { id: `${listId}/closed`, listId, name: "Closed", color: "", kind: "done", status: "closed" },
-];
-
 const montar = (tasks: OpenTask[]) => {
   estado.current = { tasks, includeClosed: true, vista: "board" };
   render(
@@ -122,8 +115,7 @@ const montar = (tasks: OpenTask[]) => {
 beforeEach(() => {
   onMove.fn = null;
   load.mockResolvedValue(undefined);
-  moveTask.mockResolvedValue(undefined);
-  statusesOf.mockImplementation((listId: string) => Promise.resolve(columnasDe(listId)));
+  moveToStatus.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
 
@@ -148,28 +140,25 @@ describe("arrastrar en Mi trabajo", () => {
   // Con «in_progress» y no «done» a propósito: desde «open», «done» ya no es un
   // destino que el tablero ofrezca, y una prueba que mueve donde la interfaz no
   // deja describe algo que no puede pasar.
-  it("mueve a la columna equivalente de la lista de esa tarea", async () => {
+  it("pide el estado de la columna donde se suelta", async () => {
     montar([tarea("t1", "pending", "lista-de-otro-espacio")]);
     await onMove.fn!({ itemId: "t1", toColumnId: "in_progress" });
-
-    // La lista se le pregunta al servidor y el id sale de su respuesta.
-    expect(statusesOf).toHaveBeenCalledWith("lista-de-otro-espacio");
-    expect(moveTask).toHaveBeenCalledWith("t1", "lista-de-otro-espacio/in_progress", "", "");
+    await onMove.fn!({ itemId: "t1", toColumnId: "closed" });
+    expect(moveToStatus.mock.calls).toEqual([["t1", "in_progress"], ["t1", "closed"]]);
   });
 
-  it("distingue «Done» de «Closed», que por clase son la misma", async () => {
+  it("si su lista no tiene esa columna, dice cuál y de qué lista", async () => {
+    moveToStatus.mockRejectedValue(Object.assign(new Error("x"), { code: "column-missing" }));
     montar([tarea("t1", "pending", "l-1")]);
-    await onMove.fn!({ itemId: "t1", toColumnId: "closed" });
-    // Las dos columnas son `kind: "done"`. Elegir por clase habría mandado la
-    // tarjeta a la primera de las dos.
-    expect(moveTask).toHaveBeenCalledWith("t1", "l-1/closed", "", "");
+    await onMove.fn!({ itemId: "t1", toColumnId: "in_progress" });
+    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/tasks/));
   });
 
   it("soltarla donde ya estaba no cuesta una petición", async () => {
     montar([tarea("t1", "resolved", "l-1")]);
     await onMove.fn!({ itemId: "t1", toColumnId: "done" });
     // «resolved» normaliza a «done»: es la misma columna, con otro nombre.
-    expect(moveTask).not.toHaveBeenCalled();
+    expect(moveToStatus).not.toHaveBeenCalled();
   });
 
   // Qué columnas se ofrecen. El tablero las pinta en rojo y rechaza soltar;

@@ -8,14 +8,15 @@ import { MemoryRouter } from "react-router-dom";
  * sesión web tiene cerrado). El despliegue se sigue viendo. Mutante: dejar
  * cualquiera de los dos enlaces.
  */
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { get } }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 vi.mock("@/lib/platform", () => ({ isTauri: false, isWeb: true, isWebBuild: true, openExternal: vi.fn() }));
 vi.mock("@/store/orgs.store", () => ({
   useOrgsStore: (sel: (s: unknown) => unknown) => sel({ currentOrgId: "org-1" }),
 }));
 
 const { default: Activity } = await import("@/pages/Activity");
+const { useActivityStore } = await import("@/store/activity.store");
 
 const dep = {
   id: "d-1", orgId: "org-1", createdAt: "2026-10-04T10:05:00Z", deployableId: "dp-1", serverId: "srv-1",
@@ -33,15 +34,12 @@ afterEach(cleanup);
 
 describe("la actividad en la web", () => {
   it("los despliegues se ven, sin enlace a los servidores", async () => {
-    get.mockResolvedValue({
-      success: true,
-      data: {
-        items: [
-          { kind: "run", at: run.occurredAt, run, deployments: [dep] },
-          { kind: "deployment", at: dep.createdAt, deployment: dep },
-        ],
-        hasMore: false,
-      },
+    ask.mockResolvedValue(null);
+    useActivityStore.setState({
+      rows: [
+        { entry: { kind: "run", at: run.occurredAt, run, deployments: [dep] }, earlier: [] },
+        { entry: { kind: "deployment", at: dep.createdAt, deployment: dep }, earlier: [] },
+      ] as never,
     });
     const { container } = render(
       <MemoryRouter initialEntries={["/activity"]}>

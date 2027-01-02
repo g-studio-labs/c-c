@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cac_core::{ConnectionState, Core, LibraryChange, Listener, MyWorkState, OrgsState, ServerEvent, Session};
+use cac_core::{ActivityState, ActivityView, ConnectionState, Core, LibraryChange, Listener, MyWorkState, OpenListState, OrgsState, ServerEvent, Session, TaskState, TreeState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -35,6 +35,10 @@ pub enum CoreEvent {
     Orgs(OrgsState),
     MyWork(MyWorkState),
     Library(LibraryChange),
+    Tree(TreeState),
+    OpenList(OpenListState),
+    Task(TaskState),
+    Activity(Option<ActivityView>),
     Connection(ConnectionState),
     /// An event of the server, as it came. What it changes in the core comes
     /// on its own.
@@ -87,6 +91,18 @@ impl Listener for Forward {
     }
     fn library_changed(&self, state: LibraryChange) {
         self.send(|_| Some(CoreEvent::Library(state)));
+    }
+    fn tree_changed(&self, state: TreeState) {
+        self.send(|_| Some(CoreEvent::Tree(state)));
+    }
+    fn open_list_changed(&self, state: OpenListState) {
+        self.send(|_| Some(CoreEvent::OpenList(state)));
+    }
+    fn task_changed(&self, state: TaskState) {
+        self.send(|_| Some(CoreEvent::Task(state)));
+    }
+    fn activity_changed(&self, state: Option<ActivityState>) {
+        self.send(|_| Some(CoreEvent::Activity(state.map(Into::into))));
     }
     fn connection_changed(&self, state: ConnectionState) {
         self.send(|_| Some(CoreEvent::Connection(state)));

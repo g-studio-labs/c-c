@@ -27,7 +27,7 @@ export function restoreTasksPlace(orgId: string | null) {
   // (command-and-control-582).
   if (orgId && t.activeDoc && opensHere(t.activeDoc, t.loadingDoc, orgId)) return;
   if (p.listId) void t.selectList(p.listId).catch(() => {});
-  else useTasksStore.setState({ activeListId: null });
+  else t.focusSpace();
   // Después de la lista: seleccionarla cierra el documento. Y no si hay una
   // tarea abierta: es la que te trajo aquí —un enlace a una tarea de esta org—,
   // y abrir un documento la cerraría.

@@ -17,7 +17,13 @@ export const noWork: MyWorkState = {
 } as never;
 export const noOrgs: OrgsState = { orgs: [], currentOrgId: null, loading: false, error: null };
 
-const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs, request: { status: 200, body: "" } };
+const defaults: Record<string, unknown> = { session: { session: null, accessToken: null }, myWork: noWork, orgs: noOrgs, request: { status: 200, body: "" },
+  tree: { spaces: [], general: null, orgId: null, loading: false, docMarks: {}, decided: {} },
+  openList: { listId: null, board: null, loading: false },
+  task: { taskId: null, detail: null, statuses: [], tags: [], team: [], agents: [], loading: false, crash: "No" },
+  activity: { rows: [], hasMore: false, loading: false },
+  askTasks: null,
+};
 
 export class CacCore {
   constructor(baseUrl: string, onEvent: (event: CoreEvent) => void) {

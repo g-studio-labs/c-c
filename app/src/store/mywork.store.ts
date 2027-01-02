@@ -95,42 +95,13 @@ interface MyWorkState {
    *
    * Volver a «Mi trabajo» —desde la documentación, desde el árbol— pedía la
    * lista entera cada vez, aunque no hubiera cambiado nada: lo que cambia ya
-   * llega por eventos (`refrescarSiEsNuestra`) y por la recarga al volver la
+   * llega por eventos y por la recarga al volver la
    * conexión. Sólo se pide de nuevo si cambió la org, la lente o el
    * interruptor, o si la última carga falló (jose, 18-oct-2026).
    */
   ensureLoaded: (orgId: string | null) => Promise<void>;
   /** Follow or unfollow, and drop the row when it leaves the lens you're in. */
   setWatching: (taskId: string, on: boolean) => Promise<void>;
-  /**
-   * Esa tarea ya no existe: quítala de aquí.
-   *
-   * Sin esto, borrar desde «My work» dejaba la tarjeta en pantalla —esta lista
-   * la sirve su propio endpoint, y refrescar el tablero no la toca— así que
-   * seguía pulsable y lo único que decía que había desaparecido era un «not
-   * found» al abrirla. Quien lo veía volvía a borrar, y en una lista de tareas
-   * parecidas el segundo intento se lleva la equivocada.
-   *
-   * Local y no una recarga: la fila ya no puede estar, y pedir la lista entera
-   * para quitar una que sabemos que se fue es más lento y puede fallar.
-   */
-  olvidar: (taskId: string) => void;
-  /**
-   * Cambia el vencimiento de una tarea aquí, antes de que conteste el
-   * servidor, y devuelve el que tenía para poder deshacerlo
-   * (command-and-control-338). Arrastrar a un día y esperar la vuelta para ver
-   * la tarjeta moverse se lee como que el arrastre no funcionó.
-   */
-  setDueLocal: (taskId: string, dueAt: string | null) => string | null | undefined;
-  /**
-   * Algo pasó con una tarea. Si es una de las que tenemos, se recarga.
-   *
-   * «My work» junta tareas de todas las listas, así que no tiene lista activa —
-   * y el manejador de eventos se cortaba justo por eso, dejándola con lo que
-   * hubiera cargado al abrirla. Mover una tarjeta desde otra sesión, o desde el
-   * MCP, no cambiaba nada aquí hasta recargar la ventana entera.
-   */
-  refrescarSiEsNuestra: (taskId: string, nueva?: boolean) => void;
 }
 
 /**
@@ -141,8 +112,8 @@ interface MyWorkState {
  * **espejo**: cada acción le dice al core lo que se quiere, y el estado que
  * pinta la pantalla es el que el core cuenta.
  *
- * Los cambios que tienen que verse al instante (la lente, quitar una fila,
- * mover un vencimiento) se aplican además aquí; el core contesta lo mismo.
+ * Lo que tiene que verse al instante (la lente, el interruptor) se aplica
+ * además aquí; el core contesta lo mismo.
  *
  * En cola, una detrás de otra: «cambia la lente» y «carga» salen seguidas, y
  * si la carga llegara antes preguntaría con la lente anterior.
@@ -205,7 +176,7 @@ export async function connectMyWorkToCore(): Promise<void> {
 
 export const useMyWorkStore = create<MyWorkState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       lens: "assigned",
       // Lista de salida, que es lo que había: «qué me toca» se lee de arriba
       // abajo. Quien prefiera otra cosa la elige una vez y se le respeta.
@@ -245,21 +216,6 @@ export const useMyWorkStore = create<MyWorkState>()(
         await tellCore((work) => work.ensureLoaded(orgId));
         mirror(await tellCore((work) => work.state()));
       },
-
-      olvidar: (taskId) => {
-        mention((work) => work.forget(taskId));
-        set((s) => ({ tasks: s.tasks.filter((t) => t.id !== taskId) }));
-      },
-
-      setDueLocal: (taskId, dueAt) => {
-        mention((work) => work.setDueLocal(taskId, dueAt));
-        const prev = get().tasks.find((t) => t.id === taskId)?.dueAt;
-        set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, dueAt } : t)) }));
-        return prev;
-      },
-
-      // Si es nuestra, y el respiro entre recargas, lo decide el core.
-      refrescarSiEsNuestra: (taskId, nueva = false) => mention((work) => work.taskEvent(taskId, nueva)),
 
       // El core quita la fila si deja de responder a la lente.
       setWatching: (taskId, on) => tellCore((work) => work.setWatching(taskId, on)),
