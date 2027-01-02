@@ -250,9 +250,9 @@ impl Core {
                 list.refresh().await;
             }
             TaskAsk::DeleteTask { task_id } => {
+                // It counts the tree again by itself.
                 tasks.delete_task(&task_id).await?;
                 list.refresh().await;
-                me.recount_now().await;
             }
             TaskAsk::AddComment { task_id, body, visibility, decision } => {
                 // Where it was decided is for the server's record to say, and

@@ -441,5 +441,11 @@
   "node-gone": "Eso ya no está en el árbol.",
   "folder-has-folders": "Esta carpeta tiene carpetas dentro. Borrarla las dejaría fuera del árbol, con sus listas y sus tareas: borra antes las de dentro.",
   "column-missing": "Esa lista no tiene una columna para ese estado.",
-  "invalid-due-day": "Esa fecha no es válida."
+  "invalid-due-day": "Esa fecha no es válida.",
+  "empty-comment": "Escribe algo en el comentario.",
+  "empty-title": "Escribe un título.",
+  "title-too-long": "Ese título es demasiado largo: 300 caracteres como máximo.",
+  "no-task-open": "Abre antes la tarea.",
+  "no-such-column": "Esa lista no tiene una columna para ese estado.",
+  "attachment-not-found": "Ese archivo ya no está en la tarea."
 }

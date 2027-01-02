@@ -2,9 +2,10 @@
 //! intentions, and the state that comes back. Against a fake server.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cac_core::{AskError, Config, Core, NoListener, NodeKind, OpenListState, ServerEvent, Storage, TaskAsk};
+use cac_core::{text, AskError, Config, Core, Listener, Locale, NodeKind, OpenListState, ServerEvent, Session, Storage, TaskAsk, TaskState};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -29,9 +30,21 @@ impl Storage for MemoryStorage {
     }
 }
 
+/// Whether the page of a task was painted without it at some point.
+#[derive(Default)]
+struct Blinks(AtomicBool);
+
+impl Listener for Blinks {
+    fn session_changed(&self, _session: Option<Session>) {}
+    fn task_changed(&self, state: TaskState) {
+        self.0.fetch_or(state.detail.is_none(), Ordering::SeqCst);
+    }
+}
+
 struct Rig {
     server: MockServer,
     core: Core,
+    blinks: Arc<Blinks>,
 }
 
 fn ok(data: Value) -> ResponseTemplate {
@@ -47,10 +60,11 @@ async fn rig_with(page: bool) -> Rig {
     let server = MockServer::start().await;
     let mut config = Config::new(front(&server.uri()));
     config.page = page;
-    let core = Core::new(config, Arc::new(MemoryStorage::default()), Arc::new(NoListener)).unwrap();
+    let blinks = Arc::new(Blinks::default());
+    let core = Core::new(config, Arc::new(MemoryStorage::default()), blinks.clone()).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana" })).unwrap();
     core.sign_in(ana, "access".into(), "refresh".into()).unwrap();
-    Rig { server, core }
+    Rig { server, core, blinks }
 }
 
 impl Rig {
@@ -70,6 +84,15 @@ impl Rig {
 
     async fn asked(&self, verb: &str, route: &str) -> Vec<Request> {
         self.server.received_requests().await.unwrap().into_iter().filter(|r| r.method.as_str() == verb && r.url.path() == route).collect()
+    }
+
+    /// How many times the board, the open task and the tree were asked for.
+    async fn readings(&self) -> [usize; 3] {
+        let mut readings = [0; 3];
+        for (count, route) in readings.iter_mut().zip(["/api/v1/task-lists/l1/board", "/api/v1/tasks/parent", TREE]) {
+            *count = self.asked("GET", route).await.len();
+        }
+        readings
     }
 
     fn list(&self) -> OpenListState {
@@ -332,6 +355,224 @@ async fn a_comment_takes_its_decision_along() {
     rig.ask(json!({ "ask": "addComment", "taskId": "a", "body": "Yes", "decision": { "title": "T", "body": "B", "tag": "api" } })).await.unwrap();
     let sent: Value = rig.asked("POST", "/api/v1/tasks/a/comments").await[0].body_json().unwrap();
     assert_eq!(sent, json!({ "body": "Yes", "decision": { "title": "T", "body": "B", "tag": "api", "origin": "task" } }));
+}
+
+/// Who reads what is written is said when someone chose it, and only then: with
+/// nothing said the server shows it to the client.
+///
+/// Breakages it catches: losing the choice on the way, which hands the client a
+/// note meant for the team; inventing one nobody made.
+#[tokio::test]
+async fn who_reads_it_reaches_the_server_only_when_someone_chose() {
+    let rig = rig_with(false).await;
+    rig.mount("POST", "/api/v1/tasks/a/comments", ok(detail("a", "l1", "A"))).await;
+    rig.mount("POST", "/api/v1/task-lists/l1/tasks", ok(detail("n", "l1", "T")["task"].clone())).await;
+    rig.mount("PATCH", "/api/v1/tasks/a", ok(detail("a", "l1", "A"))).await;
+    for choice in [json!("internal"), json!("public"), Value::Null] {
+        rig.ask(json!({ "ask": "addComment", "taskId": "a", "body": "Hi", "visibility": choice })).await.unwrap();
+        rig.ask(json!({ "ask": "createTask", "listId": "l1", "task": { "title": "T", "visibility": choice } })).await.unwrap();
+        rig.ask(json!({ "ask": "updateTask", "taskId": "a", "patch": { "title": "T", "visibility": choice } })).await.unwrap();
+    }
+    let mut wrong = Vec::new();
+    for (verb, route, said) in [
+        ("POST", "/api/v1/tasks/a/comments", json!({ "body": "Hi" })),
+        ("POST", "/api/v1/task-lists/l1/tasks", json!({ "title": "T" })),
+        ("PATCH", "/api/v1/tasks/a", json!({ "title": "T" })),
+    ] {
+        let chosen = |who: &str| {
+            let mut body = said.clone();
+            body["visibility"] = json!(who);
+            body
+        };
+        let sent: Vec<Value> = rig.asked(verb, route).await.iter().map(|r| r.body_json().unwrap()).collect();
+        if sent != [chosen("internal"), chosen("public"), said.clone()] {
+            wrong.push(format!("{verb} {route}: {sent:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// «My work» with the task `a`, the board of its list on screen and, open, the
+/// task `parent` it hangs from.
+async fn rig_looking_at_everything() -> Rig {
+    let rig = rig_with(false).await;
+    let mut row: Value = serde_json::from_str(include_str!("fixtures/open_task.json")).unwrap();
+    for (field, value) in [("id", "a"), ("listId", "l1"), ("status", "pending"), ("flow", "internal")] {
+        row[field] = json!(value);
+    }
+    (row["dueAt"], row["subtasksTotal"]) = (Value::Null, json!(1));
+    rig.mount("GET", "/api/v1/tasks/", ok(json!([row]))).await;
+    let mut parent = detail("parent", "l1", "Parent");
+    parent["comments"] = json!([{ "id": "c1", "body": "Hi", "createdAt": "2026-12-01T10:00:00Z" }]);
+    rig.mount("GET", "/api/v1/tasks/parent", ok(parent)).await;
+    rig.mount("GET", TREE, ok(tree(&["l1"]))).await;
+    rig.mount("GET", "/api/v1/task-lists/l1/board", ok(board("l1", &[("a", "todo")]))).await;
+    rig.mount("GET", "/api/v1/task-lists/l1/statuses", ok(board("l1", &[])["statuses"].clone())).await;
+    for list in ["l1", "l2"] {
+        rig.mount("POST", &format!("/api/v1/task-lists/{list}/tasks"), ok(detail("n", list, "T")["task"].clone())).await;
+    }
+    rig.mount("POST", "/api/v1/tasks/a/move", ok(json!({}))).await;
+    rig.mount("PATCH", "/api/v1/tasks/a", ok(detail("a", "l1", "A"))).await;
+    rig.mount("DELETE", "/api/v1/tasks/a", ok(json!({}))).await;
+    rig.mount("POST", "/api/v1/tasks/a/comments", ok(detail("a", "l1", "A"))).await;
+    rig.mount("DELETE", "/api/v1/tasks/parent/comments/c1", ok(json!({}))).await;
+    rig.ask(json!({ "ask": "loadTree", "orgId": "o1" })).await.unwrap();
+    rig.core.my_work().load(None).await;
+    rig.core.open_list().select(Some("l1"));
+    rig.core.open_list().refresh().await;
+    rig.core.tasks().open("parent").await;
+    rig
+}
+
+/// What an action leaves old on screen is read again before it answers: the
+/// board, the open task (ticking a subtask changes its parent) and the counts
+/// of the tree. Nobody waits for an event of the server for it.
+///
+/// Breakages it catches: the page of a task with the status it had before; a
+/// parent that does not see its subtask; a card without its new comment; counts
+/// of before; asking for what the action did not touch; and emptying the page
+/// meanwhile, which takes the description being written with it.
+#[tokio::test]
+async fn what_an_action_changes_is_read_again() {
+    // What each one reads again: the board, the open task and the tree.
+    let cases = [
+        (json!({ "ask": "moveTask", "plan": { "taskId": "a", "statusId": "done", "afterId": null, "beforeId": null } }), [1, 1, 0]),
+        (json!({ "ask": "dropOnStatus", "taskId": "a", "status": "done" }), [1, 1, 0]),
+        (json!({ "ask": "setDueDay", "taskId": "a", "day": "2026-12-24" }), [1, 0, 0]),
+        (json!({ "ask": "createTask", "listId": "l1", "task": { "title": "T", "parentId": "parent" } }), [1, 1, 1]),
+        (json!({ "ask": "createTask", "listId": "l1", "task": { "title": "T" } }), [1, 0, 1]),
+        (json!({ "ask": "createTask", "listId": "l2", "task": { "title": "T" } }), [0, 0, 1]),
+        (json!({ "ask": "updateTask", "taskId": "a", "patch": { "title": "T" } }), [1, 0, 0]),
+        (json!({ "ask": "deleteTask", "taskId": "a" }), [1, 0, 1]),
+        (json!({ "ask": "addComment", "taskId": "a", "body": "Hi" }), [1, 0, 0]),
+        (json!({ "ask": "deleteComment", "commentId": "c1" }), [1, 1, 0]),
+    ];
+    let mut wrong = Vec::new();
+    for (ask, expected) in cases {
+        let rig = rig_looking_at_everything().await;
+        let before = rig.readings().await;
+        rig.blinks.0.store(false, Ordering::SeqCst);
+        rig.ask(ask.clone()).await.unwrap();
+        let emptied = rig.blinks.0.load(Ordering::SeqCst);
+        let after = rig.readings().await;
+        let asked = [0, 1, 2].map(|of| after[of] - before[of]);
+        if emptied || asked != expected {
+            wrong.push(format!("{ask}: {asked:?} for {expected:?}, emptied: {emptied}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The stream that comes back reads again the board and the open task, once.
+///
+/// Breakages it catches: coming back without one of the two; twice; and
+/// emptying the page meanwhile.
+#[tokio::test]
+async fn coming_back_from_a_cut_reads_again_what_is_on_screen() {
+    let rig = rig_looking_at_everything().await;
+    let before = rig.readings().await;
+    rig.blinks.0.store(false, Ordering::SeqCst);
+    rig.core.stream().catch_up();
+    // The board is the last one asked for.
+    let board_read = async {
+        while rig.readings().await[0] == before[0] {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), board_read).await.expect("the board is read again");
+    let after = rig.readings().await;
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [1, 1]);
+    assert!(!rig.blinks.0.load(Ordering::SeqCst));
+}
+
+/// The open task is read again with no board of its list on screen: from «my
+/// work» there is none.
+///
+/// Breakages it catches: hanging that reading from the board; leaving the page
+/// with the status the task had before.
+#[tokio::test]
+async fn an_open_task_that_moves_shows_its_new_status_without_a_board() {
+    let rig = rig_with(false).await;
+    let mut done = detail("a", "l1", "A");
+    done["task"]["status"] = json!("resolved");
+    rig.once("GET", "/api/v1/tasks/a", ok(detail("a", "l1", "A"))).await;
+    rig.mount("GET", "/api/v1/tasks/a", ok(done)).await;
+    rig.mount("POST", "/api/v1/tasks/a/move", ok(json!({}))).await;
+    rig.core.tasks().open("a").await;
+    rig.ask(json!({ "ask": "moveTask", "plan": { "taskId": "a", "statusId": "done", "afterId": null, "beforeId": null } })).await.unwrap();
+    assert_eq!(rig.core.tasks().state().detail.unwrap().task.status, "resolved");
+    assert!(rig.asked("GET", "/api/v1/task-lists/l1/board").await.is_empty());
+}
+
+/// A task that did not open and is read at the next try no longer says why it
+/// did not.
+///
+/// Breakage it catches: clearing the text of the failure and leaving its code,
+/// which is what the web paints.
+#[tokio::test]
+async fn a_task_that_opens_at_last_forgets_why_it_did_not() {
+    let rig = rig_with(false).await;
+    rig.once("GET", "/api/v1/tasks/a", no(503, "down")).await;
+    rig.mount("GET", "/api/v1/tasks/a", ok(detail("a", "l1", "A"))).await;
+    rig.ask(json!({ "ask": "openTask", "taskId": "a" })).await.unwrap_err();
+    rig.ask(json!({ "ask": "refreshTask" })).await.unwrap();
+    let state = rig.core.tasks().state();
+    assert!(state.detail.is_some());
+    assert_eq!((state.error, state.failure), (None, None));
+}
+
+/// What the core refuses by itself is said in the language of who reads it: no
+/// server sent a phrase for it.
+///
+/// Breakage it catches: a code without its phrase, which the web shows with the
+/// English of the core.
+#[test]
+fn what_the_core_refuses_has_its_phrase_in_both_languages() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut codes = vec!["attachment-not-found".to_string(), "not-a-pull-url".to_string(), "column-missing".to_string()];
+    for file in ["task/mod.rs", "mywork/board.rs", "mywork/calendar.rs", "tree.rs"] {
+        let code = std::fs::read_to_string(src.join(file)).unwrap();
+        let code = code.split("#[cfg(test)]").next().unwrap();
+        for opening in ["refused(\"", "#[error(\""] {
+            codes.extend(code.split(opening).skip(1).filter_map(|rest| rest.split('"').next()).filter(|code| !code.contains('{')).map(str::to_string));
+        }
+    }
+    assert!(codes.iter().any(|code| code == "empty-comment") && codes.iter().any(|code| code == "node-gone"), "{codes:?}");
+    for code in codes {
+        let key = format!("errors:{code}");
+        let (en, es) = (text(Locale::En, &key), text(Locale::Es, &key));
+        assert!(en != key && es != key && en != es, "{code}: «{en}» / «{es}»");
+    }
+}
+
+/// The channel of a client is changed field by field: what is not said stays
+/// as it was.
+///
+/// Breakages it catches: tying a node without its name, which renames it to
+/// nothing; a blank secret, with which every webhook of the client fails its
+/// signature; moving the inbox or pausing a project with more than that.
+#[tokio::test]
+async fn a_channel_keeps_what_nobody_touched() {
+    let rig = rig_with(false).await;
+    rig.mount("GET", TREE, ok(tree(&["l1"]))).await;
+    for route in ["/api/v1/task-lists/l1", "/api/v1/task-lists/l1/channel", "/api/v1/report-projects/p1"] {
+        rig.mount("PATCH", route, ok(json!({}))).await;
+    }
+    rig.ask(json!({ "ask": "loadTree", "orgId": "o1" })).await.unwrap();
+    rig.ask(json!({ "ask": "bindChannel", "kind": "list", "id": "l1", "name": "Sprint", "projectId": "" })).await.unwrap();
+    rig.ask(json!({ "ask": "updateChannel", "kind": "list", "id": "l1", "rules": { "name": "Client", "webhookUrl": "https://example.test/hook", "webhookSecret": " " } })).await.unwrap();
+    rig.ask(json!({ "ask": "updateProject", "id": "p1", "patch": { "listId": "l9" } })).await.unwrap();
+    rig.ask(json!({ "ask": "updateProject", "id": "p1", "patch": { "isActive": false } })).await.unwrap();
+    let mut sent = Vec::new();
+    for route in ["/api/v1/task-lists/l1", "/api/v1/task-lists/l1/channel", "/api/v1/report-projects/p1"] {
+        sent.extend(rig.asked("PATCH", route).await.iter().map(|r| r.body_json::<Value>().unwrap()));
+    }
+    assert_eq!(sent, [
+        json!({ "name": "Sprint", "projectId": "" }),
+        json!({ "name": "Client", "webhookUrl": "https://example.test/hook" }),
+        json!({ "listId": "l9" }),
+        json!({ "isActive": false }),
+    ]);
 }
 
 /// A tag changes colour in every place that holds a copy of it.

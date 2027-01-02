@@ -441,5 +441,11 @@
   "node-gone": "That is no longer in the tree.",
   "folder-has-folders": "This folder has folders inside. Deleting it would leave them out of the tree, with their lists and tasks: delete the inner ones first.",
   "column-missing": "That list has no column for that status.",
-  "invalid-due-day": "That date is not valid."
+  "invalid-due-day": "That date is not valid.",
+  "empty-comment": "Write something in the comment.",
+  "empty-title": "Write a title.",
+  "title-too-long": "That title is too long: 300 characters at most.",
+  "no-task-open": "Open the task first.",
+  "no-such-column": "That list has no column for that status.",
+  "attachment-not-found": "That file is no longer in the task."
 }
