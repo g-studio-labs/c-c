@@ -1,5 +1,6 @@
 // First: it drops what a different person left stored, before any store reads it.
 import "./lib/core/seat";
+import "./lib/zod-config";
 import { registerServiceWorker } from "./lib/push";
 import { isTauri, isWebBuild } from "./lib/platform";
 import { startCore } from "./lib/core-session";

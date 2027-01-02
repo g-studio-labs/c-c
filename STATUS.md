@@ -13,6 +13,12 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**02-01, en qué navegadores corre la web** (command-and-control-714): mínimo
+Safari 17.4, Chrome y Edge 119 y Firefox 128, con un aviso por debajo en vez de
+una pantalla en blanco. Recorrida en Firefox y WebKit. **En Safari de verdad, dos
+corridas y las dos en rojo**; lo que se cambió después no se ha corrido allí. Se
+lanza a mano con `web-browsers.yml`. Detalle y porqué, en `docs/web-browsers.md`.
+
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe
 para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin

@@ -1,0 +1,91 @@
+name: web-browsers
+
+# The web app in the real Safari of a Mac. Only on purpose, never for a push to
+# a pull request or to main: the minutes of a Mac are the dearest ones.
+#
+#   by hand               Actions › web-browsers › Run workflow (once it is in main)
+#   before that           push a branch called `safari-run/<whatever>`
+#
+# No other workflow listens to those branches. Linux compiles and the Mac only
+# opens Safari, with what it already has installed. Firefox and Playwright's
+# WebKit are run on a laptop (`app/browsers/run-local.sh`), not here.
+# See docs/web-browsers.md.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["safari-run/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # The same image that is published: what Safari opens is what nginx has.
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the image of production
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./app/web/Dockerfile
+          push: false
+          load: true
+          tags: cac-web:browsers
+      - name: Take the web app out of it
+        run: |
+          box="$(docker create cac-web:browsers)"
+          docker cp "$box:/usr/share/nginx/html/app" app/dist-web
+          docker rm "$box"
+
+      # What the Mac gets is served without nginx: this is what says it is the same.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: The test server answers as nginx does
+        run: app/browsers/parity.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-web
+          path: app/dist-web
+          retention-days: 3
+
+  safari:
+    needs: build
+    # Not `macos-latest`: it is macOS 26 on arm64, and there Safari 27.2 opens
+    # the pages and does not draw them, so the screenshots come out blank
+    # (github.com/actions/runner-images/issues/15474). This one has the same
+    # Safari. The version is in the log.
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app/browsers
+            app/web
+            app/src/locales
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-web
+          path: app/dist-web
+      - name: The journey in Safari
+        working-directory: app
+        run: |
+          sudo safaridriver --enable
+          node browsers/journey.mjs --browser safari
+      - name: Screenshots and what the page complained about
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: safari-results
+          path: app/browser-results
+          retention-days: 14

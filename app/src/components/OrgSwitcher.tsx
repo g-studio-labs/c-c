@@ -109,14 +109,17 @@ export default function OrgSwitcher({ variant = "sidebar" }: { variant?: "sideba
                   que lleva el sidebar desde que esta fila absorbió la cabecera
                   que la repetía. */}
               <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <BrandMark className="h-4 w-auto" />
+                {/* `!`: el botón pone todos sus iconos a 16 px, y éste es un cuadro entero. */}
+                <BrandMark plain className="h-5! w-auto!" />
               </div>
-              <div className="flex flex-1 flex-col gap-0.5 overflow-hidden text-left leading-none">
-                <span className="truncate text-[12.5px] font-semibold">
+              <div className="flex flex-1 flex-col overflow-hidden text-left">
+                {/* `truncate` corta lo que sale de la línea: con una de alto
+                    justo perdía la cola de la «g». */}
+                <span className="truncate text-[12.5px] leading-normal font-semibold">
                   {current?.name ?? t("common:misc.noOrganization")}
                 </span>
                 {hint && (
-                  <span className="truncate text-[10.5px] capitalize text-muted-foreground">
+                  <span className="truncate text-[10.5px] leading-normal capitalize text-muted-foreground">
                     {hint}
                   </span>
                 )}

@@ -1814,7 +1814,11 @@
     "loading": "Cargando cac",
     "failedTitle": "cac no pudo cargar",
     "failedBody": "Una parte de la aplicación no se descargó. Revisa tu conexión y vuelve a intentarlo. No se pierde nada de lo que tenías.",
-    "retry": "Reintentar"
+    "retry": "Reintentar",
+    "noWasmBody": "Este navegador tiene WebAssembly apagado, y cac no puede arrancar sin él. Enciéndelo para este sitio o usa otro navegador. No se pierde nada de lo que tenías.",
+    "oldTitle": "Este navegador es demasiado antiguo para cac",
+    "oldBody": "cac necesita Safari 17.4, Chrome o Edge 119, Firefox 128 o cualquiera más nuevo. Actualiza tu navegador o abre cac en otro.",
+    "oldPhone": "En un iPhone o iPad, Safari se actualiza con el sistema: Ajustes › General › Actualización de software."
   },
   "pc": {
     "forgetAsk": "Solo se borra el acceso guardado en esta computadora. En cac, la computadora y sus teléfonos siguen vinculados: al volver a conectar esta PC los verás aquí y podrás quitarlos. Un teléfono también se cierra en «{{devices}}», en esta app o en la web. La computadora se desconecta si ahí cierras, desde otra sesión, la sesión con la que la conectaste.",

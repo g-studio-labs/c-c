@@ -54,6 +54,9 @@ export function currentMediaTicket(): string | null {
   return useTickets.getState().media?.ticket ?? null;
 }
 
+/** Calls back when there is another one. Returns how to stop. */
+export const onMediaTicket = (then: () => void) => useTickets.subscribe(then);
+
 /**
  * Mantiene el pase de adjuntos de la web: lo pide al entrar y lo renueva antes
  * de que caduque. Devuelve si ya se puede pintar; si pedirlo falla, también
