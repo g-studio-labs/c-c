@@ -3,15 +3,9 @@ import i18next from "i18next";
 import type * as Raw from "cac-web";
 import type { InvitationsState, OrgAsk, OrgSkillsState, UsersState } from "cac-web";
 
+import { failed, isAskError, type Whole } from "@/lib/core/answers";
 import { core, type OrgsView } from "@/lib/core/bridge";
-import { phraseFor } from "@/lib/server-errors";
 import { useConnectionStore } from "@/store/connection.store";
-
-/**
- * As the core answers it. Its types mark as optional what a server may leave
- * out; the core fills it before answering, so here it is always there.
- */
-type Whole<T> = T extends (infer Item)[] ? Whole<Item>[] : T extends object ? { [Key in keyof T]-?: Whole<T[Key]> } : T;
 
 export type GitHubRepo = Whole<Raw.GitHubRepo>;
 export type GitHubStatus = Whole<Raw.GitHubStatus>;
@@ -56,12 +50,6 @@ export function lookAtOrg(orgId: string) {
   });
 }
 
-interface Refusal {
-  code: string;
-  status: number;
-  message: string;
-}
-
 /**
  * Asks the core for something of the organizations or of the account, and
  * throws what the screens already know how to show: the phrase of the
@@ -71,29 +59,14 @@ interface Refusal {
  * these calls do not pass through there.
  */
 export async function askOrg<T = void>(question: OrgAsk): Promise<T> {
-  const { markOk, markFail } = useConnectionStore.getState();
   try {
     await chosen;
     const answer = await core.org.ask(question);
-    if (!SAYS_NOTHING.has(question.ask)) markOk();
+    if (!SAYS_NOTHING.has(question.ask)) useConnectionStore.getState().markOk();
     return answer as T;
   } catch (error) {
-    if (!isRefusal(error)) throw error;
-    if (error.code === "network-error") markFail("Can't reach the server");
-    else if (error.status >= 500) markFail(`Server error (${error.status})`);
-    else if (error.status > 0) markOk();
-    throw Object.assign(new Error(phraseOf(error)), { code: error.code });
+    if (!isAskError(error)) throw error;
+    // What the core refuses by itself names its phrase.
+    throw error.code.startsWith("org:") ? failed(error, i18next.t(error.code as never)) : failed(error);
   }
-}
-
-function isRefusal(error: unknown): error is Refusal {
-  return typeof (error as Refusal | null)?.code === "string" && typeof (error as Refusal).status === "number";
-}
-
-function phraseOf({ code, message }: Refusal): string {
-  // Told by who shows them, by their code.
-  if (code === "network-error" || code === "session-expired") return code;
-  // What the core refuses by itself names its phrase.
-  if (code.startsWith("org:")) return i18next.t(code as never);
-  return phraseFor(code, message);
 }

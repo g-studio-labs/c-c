@@ -1,23 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { CacCore, CallAsk, CallFailure, CallListsState, CoreEvent, VoiceState } from "cac-web";
+import type { CacCore, CallAsk, CallListsState, CoreEvent, VoiceState } from "cac-web";
 
+import { failed, isAskError, keepEqual, type Whole } from "@/lib/core/answers";
 import { core } from "@/lib/core/bridge";
 import { theCore } from "@/lib/core/web";
 import { isTauri } from "@/lib/platform";
-import { phraseFor } from "@/lib/server-errors";
 import { browserEngine } from "@/lib/voice-engine/browser";
 import { useAudioPrefs } from "@/store/audio-prefs.store";
 import { useConnectionStore } from "@/store/connection.store";
-
-/**
- * What the core tells carries every field: the optional ones of its types are
- * those it forgives when it reads. What is not there comes as `null`.
- */
-export type Whole<T> = T extends (infer One)[]
-  ? Whole<One>[]
-  : T extends object
-    ? { [K in keyof T]-?: Whole<T[K]> }
-    : T;
 
 /** What there is now, for whoever starts listening late. */
 interface CallsView {
@@ -122,28 +112,12 @@ export function mirror<K extends keyof Heard, S extends object>(
   const put = (state: Heard[K]) => {
     const now = store.getState();
     const next = read(state);
-    for (const key of Object.keys(next) as (keyof S)[]) next[key] = kept(now[key], next[key] as S[keyof S]);
+    for (const key of Object.keys(next) as (keyof S)[]) next[key] = keepEqual(now[key], next[key] as S[keyof S]);
     store.setState(next);
   };
   mirrors[piece].push(put);
   const known = last[piece];
   if (known) put(known);
-}
-
-/** `next`, with every part that is equal to the one before being the one before. */
-export function kept<T>(before: unknown, next: T): T {
-  if (Object.is(before, next)) return next;
-  if (!before || !next || typeof before !== "object" || typeof next !== "object") return next;
-  if (Array.isArray(before) !== Array.isArray(next)) return next;
-  const old = before as Record<string, unknown>;
-  const fresh = next as Record<string, unknown>;
-  const keys = Object.keys(fresh);
-  let same = keys.length === Object.keys(old).length;
-  for (const key of keys) {
-    fresh[key] = kept(old[key], fresh[key]);
-    if (!(key in old) || !Object.is(fresh[key], old[key])) same = false;
-  }
-  return same ? (before as T) : next;
 }
 
 async function readAgain() {
@@ -193,20 +167,10 @@ export async function askCall<T = void>(question: CallAsk): Promise<T> {
     if (!SAYS_NOTHING.has(question.ask)) useConnectionStore.getState().markOk();
     return answer as T;
   } catch (error) {
-    if (!isFailure(error)) throw error;
+    if (!isAskError(error)) throw error;
     await readAgain().catch(() => {});
-    const { markOk, markFail } = useConnectionStore.getState();
-    if (error.code === "network-error") markFail("Can't reach the server");
-    else if (error.status >= 500) markFail(`Server error (${error.status})`);
-    else if (error.status > 0) markOk();
-    const { code, message } = error;
-    const phrase = code === "network-error" || code === "session-expired" ? code : phraseFor(code, message);
-    throw Object.assign(new Error(phrase), { code });
+    throw failed(error);
   }
-}
-
-function isFailure(error: unknown): error is CallFailure {
-  return typeof (error as CallFailure | null)?.code === "string" && typeof (error as CallFailure).status === "number";
 }
 
 /** For what the state itself tells how it went: nobody waits for the answer. */

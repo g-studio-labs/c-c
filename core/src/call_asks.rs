@@ -13,8 +13,9 @@ use serde_json::Value;
 
 use crate::call_guest::GuestEntry;
 use crate::org_meetings::MeetingDraft;
+use crate::task_asks::AskError;
 use crate::voice::{IncomingRing, ScreenSource};
-use crate::{ApiError, Core};
+use crate::Core;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[cfg_attr(feature = "ts", derive(tsify::Tsify))]
@@ -93,35 +94,12 @@ pub enum CallAsk {
     ScreenOpened,
 }
 
-/// Why something asked was not done: the `code` a catalogue finds its phrase
-/// by, and the phrase of the server for a code nobody knows.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-pub struct CallFailure {
-    pub code: String,
-    pub status: u16,
-    pub message: String,
-}
-
-impl From<ApiError> for CallFailure {
-    fn from(error: ApiError) -> Self {
-        let message = error.to_string();
-        let (code, status) = match error {
-            ApiError::Network(_) => ("network-error".into(), 0),
-            ApiError::SessionExpired => ("session-expired".into(), 401),
-            ApiError::Server { code, status, .. } => (code, status),
-            ApiError::Storage(_) => ("storage".into(), 0),
-        };
-        Self { code, status, message }
-    }
-}
-
-fn answer(value: impl Serialize) -> Result<Value, CallFailure> {
-    serde_json::to_value(value).map_err(|error| CallFailure { code: "bad-answer".into(), status: 0, message: error.to_string() })
+fn answer(value: impl Serialize) -> Result<Value, AskError> {
+    serde_json::to_value(value).map_err(|error| AskError { code: "bad-answer".into(), status: 0, message: error.to_string() })
 }
 
 impl Core {
-    pub async fn ask_call(&self, ask: CallAsk) -> Result<Value, CallFailure> {
+    pub async fn ask_call(&self, ask: CallAsk) -> Result<Value, AskError> {
         let me = &self.seated();
         let (voice, lists) = (me.voice(), me.call_lists());
         match ask {

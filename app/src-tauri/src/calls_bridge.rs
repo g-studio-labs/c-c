@@ -2,7 +2,7 @@
 //! the core (`CallAsk`) as it comes, and the engine the core uses to be in a
 //! room, on top of `voice.rs`. Nothing is decided here.
 
-use cac_core::{CallAsk, CallFailure, CallListsState, Core, ScreenSource, ScreenSources, VideoSource, VoiceEngine, VoiceFuture, VoiceState};
+use cac_core::{AskError, CallAsk, CallListsState, Core, ScreenSource, ScreenSources, VideoSource, VoiceEngine, VoiceFuture, VoiceState};
 use serde::Serialize;
 use serde_json::Value;
 use tauri::State;
@@ -16,8 +16,8 @@ pub const LISTS_EVENT: &str = "core://calls";
 /// The error goes out whole and not as its text: the screen looks its phrase
 /// up by the code.
 #[tauri::command]
-pub async fn calls_ask(slot: State<'_, CoreSlot>, ask: CallAsk) -> Result<Value, CallFailure> {
-    let core = slot.get().map_err(|message| CallFailure { code: message.clone(), status: 0, message })?.clone();
+pub async fn calls_ask(slot: State<'_, CoreSlot>, ask: CallAsk) -> Result<Value, AskError> {
+    let core = slot.get().map_err(|message| AskError { code: message.clone(), status: 0, message })?.clone();
     core.ask_call(ask).await
 }
 

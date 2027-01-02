@@ -21,7 +21,6 @@ use crate::inbox::InboxState;
 use crate::notice::Announcement;
 use crate::notice_prefs::NotificationPrefs;
 use crate::requests::{AgentRequest, AnswerDraft, RequestScope, RequestsElsewhere, RequestsState};
-use crate::stream::ServerEvent;
 use crate::texts::Locale;
 use crate::wall::{NewPost, PostAudience, WallState};
 use crate::Core;
@@ -56,11 +55,9 @@ pub enum CommsAction {
     Paint,
     /// It is looking at that organization, or at none.
     FollowOrg { org_id: Option<String> },
-    /// The events stopped arriving for a while (`after_cut`), or the window
-    /// came back to the front.
-    CatchUp { after_cut: bool },
-    /// An event of the server that came by a stream that is not the core's.
-    Heard { event: String, data: String },
+    /// The window came back to the front. After a cut of the stream it is
+    /// `Stream::catch_up`.
+    CatchUp,
 
     Look { at: CommsPlace },
     OlderMessages,
@@ -258,8 +255,7 @@ impl Core {
         match action {
             Paint => answer(me.page_paint()),
             FollowOrg { org_id } => answer(me.page_org(org_id).await),
-            CatchUp { after_cut } => answer(me.stream().catch_up_comms(after_cut)),
-            Heard { event, data } => answer(me.stream().comms_event(&ServerEvent { event, data })),
+            CatchUp => answer(me.stream().catch_up_comms(false)),
 
             Look { at } => answer(me.page_look(at).await?),
             OlderMessages => {

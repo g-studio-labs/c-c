@@ -1,7 +1,8 @@
 import { create } from "zustand";
 
 import { api } from "@/lib/api";
-import { act, inDirect, lookAt, type ThreadState, type Whole } from "@/lib/core/comms";
+import { act, inDirect, lookAt, type ThreadState } from "@/lib/core/comms";
+import type { Whole } from "@/lib/core/answers";
 import type { Reaction } from "@/lib/reactions";
 import { useAuthStore } from "@/store/auth.store";
 import { paged, type MessageQuote } from "@/store/chat.store";

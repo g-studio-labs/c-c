@@ -243,7 +243,7 @@ export function useReportEvents() {
     /** Al recuperar el foco. De un corte del stream se pone al día el core. */
     const refresh = () => {
       refreshHere();
-      void act({ do: "catchUp", afterCut: false }).catch(() => {});
+      void act({ do: "catchUp" }).catch(() => {});
     };
 
     // Which message is worth interrupting for is the core's to decide, with

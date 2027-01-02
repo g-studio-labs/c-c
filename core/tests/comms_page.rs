@@ -330,11 +330,11 @@ async fn coming_back_to_the_window_is_not_a_cut() {
     let wall = rig.asked("GET", "/api/v1/posts").await.len();
     assert!(wall > 0);
     let unread = rig.asked("GET", "/api/v1/chat/unread").await.len();
-    rig.act(CommsAction::CatchUp { after_cut: false }).await.unwrap();
+    rig.act(CommsAction::CatchUp).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(rig.asked("GET", "/api/v1/chat/unread").await.len() > unread);
     assert_eq!(rig.asked("GET", "/api/v1/posts").await.len(), wall);
-    rig.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+    rig.core.stream().catch_up();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(rig.asked("GET", "/api/v1/posts").await.len() > wall);
 }
@@ -452,12 +452,12 @@ async fn what_was_asked_for_with_the_server_down_opens_when_it_is_back() {
         rig.answers.set(thread, json!([message("m1", 1)]));
         rig.answers.fail(list, 503, "down");
         assert_ne!(code(rig.look(here.clone(), "o1").await), "not-found");
-        rig.act(CommsAction::CatchUp { after_cut: false }).await.unwrap();
+        rig.act(CommsAction::CatchUp).await.unwrap();
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!rig.core.comms().state().on_screen);
 
         rig.answers.set(list, back);
-        rig.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+        rig.core.stream().catch_up();
         until("it opens", || {
             let thread = rig.core.chat().state();
             thread.conversation.as_ref() == Some(&here) && thread.messages.len() == 1
@@ -472,7 +472,7 @@ async fn what_was_asked_for_with_the_server_down_opens_when_it_is_back() {
     assert_ne!(code(gone.look(private("d2"), "o1").await), "not-found");
     gone.act(CommsAction::Look { at: CommsPlace::Elsewhere }).await.unwrap();
     gone.answers.set("GET /api/v1/dm/", json!([direct("d2", 0)]));
-    gone.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+    gone.core.stream().catch_up();
     until("the list is back", || gone.core.comms().view().conversations.is_some_and(|all| all[0].conversation_id == "d2")).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!gone.core.comms().state().on_screen);
@@ -491,7 +491,7 @@ async fn an_organization_followed_with_the_server_down_is_followed_when_it_is_ba
     assert_ne!(code(rig.look(channel("z"), "o2").await), "not-found");
     assert_eq!(rig.core.orgs().state().current_org_id, None);
     rig.answers.set("GET /api/v1/organizations/", orgs);
-    rig.act(CommsAction::CatchUp { after_cut: false }).await.unwrap();
+    rig.act(CommsAction::CatchUp).await.unwrap();
     until("it opens", || rig.core.comms().state().on_screen).await;
     assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o2"));
     until("its numbers are asked for", || rig.core.counters().state().org_id.as_deref() == Some("o2")).await;
@@ -657,7 +657,7 @@ async fn what_could_not_be_opened_does_not_bring_its_organization_back() {
     assert_ne!(code(rig.look(channel("z"), "o2").await), "not-found");
     rig.follow(Some("o1")).await;
     rig.answers.set(spaces, there);
-    rig.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+    rig.core.stream().catch_up();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o1"));
     assert!(!rig.core.comms().state().on_screen);

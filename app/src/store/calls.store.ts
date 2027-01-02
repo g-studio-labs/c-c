@@ -2,7 +2,8 @@ import { create } from "zustand";
 import type { CallInvite as CoreInvite, MovedInvite as CoreMoved, WaitingGuest as CoreWaiting } from "cac-web";
 
 import { api } from "@/lib/api";
-import { askCall, mirror, type Whole } from "@/lib/core/calls";
+import { askCall, mirror } from "@/lib/core/calls";
+import type { Whole } from "@/lib/core/answers";
 import type { APIResponse } from "@/types/auth";
 
 /**

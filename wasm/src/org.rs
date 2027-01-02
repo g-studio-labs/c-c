@@ -1,18 +1,10 @@
 //! Organizations and the account: every intention goes through one door
 //! (`OrgAsk`, in the core), and the state comes back as `CoreEvent`.
 
-use cac_core::{AskError, InvitationsState, OrgAsk, OrgSkillsState, UsersState};
-use js_sys::Reflect;
+use cac_core::{InvitationsState, OrgAsk, OrgSkillsState, UsersState};
 use wasm_bindgen::prelude::*;
 
-use crate::{from_js, to_js, CacCore};
-
-fn thrown(error: AskError) -> JsValue {
-    let said = js_sys::Error::new(&error.message);
-    let _ = Reflect::set(&said, &"code".into(), &error.code.into());
-    let _ = Reflect::set(&said, &"status".into(), &error.status.into());
-    said.into()
-}
+use crate::{from_js, thrown, to_js, CacCore};
 
 #[wasm_bindgen]
 impl CacCore {

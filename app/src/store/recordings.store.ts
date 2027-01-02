@@ -2,7 +2,8 @@ import { create } from "zustand";
 import type { Recording as CoreRecording } from "cac-web";
 
 import { apiUrl } from "@/lib/api";
-import { askCall, mirror, tellCall, type Whole } from "@/lib/core/calls";
+import { askCall, mirror, tellCall } from "@/lib/core/calls";
+import type { Whole } from "@/lib/core/answers";
 
 /**
  * Las grabaciones, como las lleva el core: las de cada canal

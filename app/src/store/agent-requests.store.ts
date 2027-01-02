@@ -2,7 +2,8 @@ import { create } from "zustand";
 
 import type { RequestsView } from "cac-web";
 
-import { act, onComms, type Whole } from "@/lib/core/comms";
+import { act, onComms } from "@/lib/core/comms";
+import type { Whole } from "@/lib/core/answers";
 import type { AgentRequest, AnswerDraft, RequestScope } from "@/lib/requests";
 
 /**

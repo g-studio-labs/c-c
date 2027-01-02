@@ -1,7 +1,8 @@
 import type { ChatLinkItem, ChatMediaItem } from "cac-web";
 import { create } from "zustand";
 
-import { act, inChannel, lookAt, type ThreadState, type Whole } from "@/lib/core/comms";
+import { act, inChannel, lookAt, type ThreadState } from "@/lib/core/comms";
+import type { Whole } from "@/lib/core/answers";
 import type { Reaction } from "@/lib/reactions";
 import { useAuthStore } from "@/store/auth.store";
 import { useOrgsStore } from "@/store/orgs.store";

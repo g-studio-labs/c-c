@@ -1,7 +1,7 @@
 import type { ActivityView, AskError, OpenListState, TaskAsk, TaskState, TreeState } from "cac-web";
 
 import { core } from "@/lib/core/bridge";
-import { phraseFor } from "@/lib/server-errors";
+import { failed, isAskError, phraseOf } from "@/lib/core/answers";
 import { useConnectionStore } from "@/store/connection.store";
 
 /** What there is now of each piece, for whoever starts listening late. */
@@ -42,24 +42,9 @@ export async function ask<T = void>(question: TaskAsk): Promise<T> {
     if (!SAYS_NOTHING.has(question.ask)) useConnectionStore.getState().markOk();
     return answer as T;
   } catch (error) {
-    if (!isAskError(error)) throw error;
-    const { markOk, markFail } = useConnectionStore.getState();
-    if (error.code === "network-error") markFail("Can't reach the server");
-    else if (error.status >= 500) markFail(`Server error (${error.status})`);
-    else if (error.status > 0) markOk();
-    throw Object.assign(new Error(phraseOf(error)), { code: error.code });
+    throw isAskError(error) ? failed(error) : error;
   }
 }
 
-function isAskError(error: unknown): error is AskError {
-  return typeof (error as AskError | null)?.code === "string" && typeof (error as AskError).status === "number";
-}
-
-/** How a failure reads: these two are told by who shows them, by their code. */
-export function phraseOf(failure: AskError): string {
-  const { code, message } = failure;
-  return code === "network-error" || code === "session-expired" ? code : phraseFor(code, message);
-}
-
-/** The same for what a piece of state keeps of its last reading. */
+/** How what a piece of state keeps of its last reading went wrong. */
 export const failureOf = (state: { failure?: AskError | null }) => (state.failure ? phraseOf(state.failure) : null);

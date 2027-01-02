@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { create } from "zustand";
 
-import { kept } from "./calls";
+import { keepEqual } from "./answers";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
@@ -10,16 +10,16 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 describe("keeping what did not change", () => {
   it("only the part that changed is another object", () => {
     const before = { people: [{ id: "a" }, { id: "b" }], muted: { a: true } };
-    const next = kept(before, { people: [{ id: "a" }, { id: "b" }], muted: { a: false } });
+    const next = keepEqual(before, { people: [{ id: "a" }, { id: "b" }], muted: { a: false } });
     expect(next).not.toBe(before);
     expect(next.people).toBe(before.people);
     expect(next.muted).toEqual({ a: false });
   });
 
   it("whoever left is noticed, in a list and in a map", () => {
-    expect(kept([1, 2], [1])).toEqual([1]);
-    expect(kept({ a: 1, b: 2 }, { a: 1 })).toEqual({ a: 1 });
-    expect(kept({ a: undefined }, { b: undefined })).toEqual({ b: undefined });
+    expect(keepEqual([1, 2], [1])).toEqual([1]);
+    expect(keepEqual({ a: 1, b: 2 }, { a: 1 })).toEqual({ a: 1 });
+    expect(keepEqual({ a: undefined }, { b: undefined })).toEqual({ b: undefined });
   });
 });
 

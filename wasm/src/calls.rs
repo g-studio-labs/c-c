@@ -12,13 +12,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 
-use cac_core::{CallAsk, CallFailure, CallListsState, Config, Core, ScreenSource, ScreenSources, Storage, VoiceEngine, VoiceEvent, VoiceFuture, VoiceState};
+use cac_core::{CallAsk, CallListsState, Config, Core, ScreenSource, ScreenSources, Storage, VoiceEngine, VoiceEvent, VoiceFuture, VoiceState};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use wasm_bindgen::prelude::*;
 
 use crate::events::Forward;
-use crate::{from_js, to_js, CacCore};
+use crate::{from_js, thrown, to_js, CacCore};
 
 #[wasm_bindgen(typescript_custom_section)]
 const CALL_ENGINE: &str = r#"
@@ -140,14 +140,6 @@ impl Storage for Forgetful {
 }
 
 /// As `js_error`, of something asked of a call.
-fn refused(failure: CallFailure) -> JsValue {
-    let error = js_sys::Error::new(&failure.message);
-    for (key, value) in [("code", JsValue::from(failure.code)), ("status", JsValue::from(failure.status))] {
-        let _ = js_sys::Reflect::set(&error, &key.into(), &value);
-    }
-    error.into()
-}
-
 #[wasm_bindgen]
 impl CacCore {
     /// A core for someone from outside: nobody's session, and nothing of this
@@ -179,7 +171,7 @@ impl CacCore {
 
     #[wasm_bindgen(js_name = askCall)]
     pub async fn ask_call(&self, #[wasm_bindgen(unchecked_param_type = "CallAsk")] ask: JsValue) -> Result<JsValue, JsValue> {
-        self.core.ask_call(from_js::<CallAsk>(ask)?).await.map(|answer| to_js(&answer)).map_err(refused)
+        self.core.ask_call(from_js::<CallAsk>(ask)?).await.map(|answer| to_js(&answer)).map_err(thrown)
     }
 
     #[wasm_bindgen(unchecked_return_type = "VoiceState")]

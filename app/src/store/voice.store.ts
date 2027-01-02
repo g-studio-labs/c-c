@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { IncomingRing, MovedCall, ScreenSource, VoicePeer as CorePeer, VoiceRecording, VoiceState } from "cac-web";
 
-import { askCall, mirror, tellCall, type Whole } from "@/lib/core/calls";
+import { askCall, mirror, tellCall } from "@/lib/core/calls";
+import type { Whole } from "@/lib/core/answers";
 import { phraseFor } from "@/lib/server-errors";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useTasksStore } from "@/store/tasks.store";

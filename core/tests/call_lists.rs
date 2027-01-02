@@ -49,7 +49,7 @@ impl Rig {
     }
 
     /// Asked the way the bridges do: as it comes out of the page.
-    async fn ask(&self, ask: Value) -> Result<Value, cac_core::CallFailure> {
+    async fn ask(&self, ask: Value) -> Result<Value, cac_core::AskError> {
         self.core.ask_call(serde_json::from_value::<CallAsk>(ask).unwrap()).await
     }
 }

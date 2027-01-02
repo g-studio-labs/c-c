@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { CallMessage as CoreMessage } from "cac-web";
 
-import { askCall, mirror, tellCall, type Whole } from "@/lib/core/calls";
+import { askCall, mirror, tellCall } from "@/lib/core/calls";
+import type { Whole } from "@/lib/core/answers";
 
 /**
  * El chat de la llamada en la que estás, como lo lleva el core

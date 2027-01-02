@@ -16,7 +16,7 @@ pub mod tasks;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cac_core::{ApiError, Config, ConnectionState, Core, MyWorkState, Session, WorkLens, WorkScope};
+use cac_core::{ApiError, AskError, Config, ConnectionState, Core, MyWorkState, Session, WorkLens, WorkScope};
 use js_sys::{Function, Reflect};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -45,17 +45,15 @@ pub(crate) fn from_js<T: DeserializeOwned>(value: JsValue) -> Result<T, JsValue>
 
 /// An `Error` with the `code` to tell cases apart and the `status`, besides
 /// the phrase to read.
+pub(crate) fn thrown(error: AskError) -> JsValue {
+    let said = js_sys::Error::new(&error.message);
+    let _ = Reflect::set(&said, &"code".into(), &error.code.into());
+    let _ = Reflect::set(&said, &"status".into(), &error.status.into());
+    said.into()
+}
+
 pub(crate) fn js_error(error: ApiError) -> JsValue {
-    let (code, status) = match &error {
-        ApiError::Network(_) => ("network-error", 0),
-        ApiError::SessionExpired => ("session-expired", 401),
-        ApiError::Server { code, status, .. } => (code.as_str(), *status),
-        ApiError::Storage(_) => ("storage", 0),
-    };
-    let thrown = js_sys::Error::new(&error.to_string());
-    let _ = Reflect::set(&thrown, &"code".into(), &code.into());
-    let _ = Reflect::set(&thrown, &"status".into(), &status.into());
-    thrown.into()
+    thrown(error.into())
 }
 
 /// The core of this tab. One per page.

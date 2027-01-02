@@ -1,6 +1,6 @@
 import type { AgentRequest as CoreRequest, AnswerDraft, RequestBody as CoreBody, RequestKind, RequestScope } from "cac-web";
 
-import type { Whole } from "@/lib/core/comms";
+import type { Whole } from "@/lib/core/answers";
 import type { MessageKey } from "@/lib/i18n";
 
 /** Los pedidos de los agentes («Por atender»). El contrato es el del core. */

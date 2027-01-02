@@ -13,6 +13,7 @@ import type {
 import { apiError } from "@/lib/api-error";
 import { useConnectionStore } from "@/store/connection.store";
 
+import type { Whole } from "./answers";
 import { core, isSessionExpired } from "./bridge";
 
 /**
@@ -21,12 +22,6 @@ import { core, isSessionExpired } from "./bridge";
  * state comes back whole when it changes. The stores are its mirror.
  */
 export type { AnnouncementView, CommsView, Conversation, InboxState, ThreadState, WallState };
-
-/**
- * The core writes every field of what it holds. The generated types call
- * optional whatever it can do without when it reads it from the server.
- */
-export type Whole<T> = T extends (infer U)[] ? Whole<U>[] : T extends object ? { [K in keyof T]-?: Whole<Exclude<T[K], undefined>> } : T;
 
 type Pieces = { [E in CommsEvent as E["piece"]]: Whole<E["state"]> };
 

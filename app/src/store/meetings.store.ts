@@ -1,7 +1,8 @@
 import { create } from "zustand";
 import type { Meeting as CoreMeeting, MeetingDraft as CoreDraft, MeetingOccurrence as CoreOccurrence, MeetingStart } from "cac-web";
 
-import { askCall, mirror, tellCall, type Whole } from "@/lib/core/calls";
+import { askCall, mirror, tellCall } from "@/lib/core/calls";
+import type { Whole } from "@/lib/core/answers";
 
 /**
  * Las reuniones periódicas de una organización, como las lleva el core.

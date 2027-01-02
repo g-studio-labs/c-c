@@ -321,7 +321,7 @@ pub use texts::{error_key, error_phrase, pick_locale, send_phrase, strip_tags, t
 pub use transport::Reply;
 pub use ring_tone::{render_ring, ring_cycle, RingTone};
 pub use call_chat::{chat_space, chat_tabs, has_chat, shown_tab, CallChat, CallChatTab, CallMessage};
-pub use call_asks::{CallAsk, CallFailure};
+pub use call_asks::CallAsk;
 pub use call_guest::GuestEntry;
 pub use call_lists::{CallLists, CallListsState};
 pub use call_meeting::{is_guest_identity, MovedInvite};
