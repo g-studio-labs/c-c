@@ -21,6 +21,7 @@ vi.mock("@/store/dm.store", () => {
     open,
     openWith: vi.fn(),
     close: vi.fn(),
+    show: () => {},
     fetchConversations: async () => {},
   });
   return {

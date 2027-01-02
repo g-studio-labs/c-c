@@ -73,6 +73,13 @@ describe("the thread", () => {
     expect(lookAt.mock.calls.map(([at]) => (at as { on: string }).on)).toEqual(["conversation", "elsewhere", "conversation"]);
   });
 
+  it("one that was left waiting stops loading if it cannot be shown", async () => {
+    useDMStore.setState({ conversationId: "d1", conversationOrgId: "o1", loading: true });
+    lookAt.mockRejectedValueOnce(new Error("no"));
+    useDMStore.getState().show(true);
+    await vi.waitFor(() => expect(useDMStore.getState().loading).toBe(false));
+  });
+
   it("one that cannot be opened stops loading and says why", async () => {
     lookAt.mockRejectedValueOnce(new Error("no"));
     await expect(useChatStore.getState().open("a")).rejects.toThrow("no");
