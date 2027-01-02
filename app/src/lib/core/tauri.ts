@@ -1,3 +1,5 @@
+import type { LibraryAnswer, LibraryChange } from "cac-web";
+
 import type { CoreBridge, CoreStates, Reply, SessionView, WorkState } from "./bridge";
 
 /** The commands of `app/src-tauri/src/core_bridge.rs`. */
@@ -11,6 +13,7 @@ let base = "";
 const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   session: "core://session",
   myWork: "core://mywork",
+  library: "core://library",
 };
 
 export const tauriBridge: CoreBridge = {
@@ -53,5 +56,13 @@ export const tauriBridge: CoreBridge = {
     forget: (taskId) => call("mywork_forget", { taskId }),
     setDueLocal: (taskId, dueAt) => call("mywork_set_due_local", { taskId, dueAt }),
     taskEvent: (taskId, isNew) => call("mywork_task_event", { taskId, new: isNew }),
+  },
+
+  library: {
+    ask: (ask) => call<LibraryAnswer>("library_ask", { ask }),
+    state: () => call<LibraryChange[]>("library_state"),
+    repoDocsChanged: async (spaceId, repoId) =>
+      void (await call<LibraryAnswer>("library_ask", { ask: { ask: "repoDocsChanged", spaceId, repoId } })),
+    adoptsNotes: true,
   },
 };

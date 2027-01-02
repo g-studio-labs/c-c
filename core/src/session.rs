@@ -448,6 +448,7 @@ impl Core {
         // salió: en otra pestaña pudo entrar otra persona.
         if self.seated().session().is_none_or(|session| session.id != held.session.id) {
             me.forget_saved_drafts(&held.session.id);
+            me.forget_library(&held.session.id);
         }
     }
 

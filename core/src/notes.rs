@@ -38,6 +38,7 @@ const OFFLINE_MATCHES: usize = 40;
 /// poco. Espejo de `domain.NoteTreeItem`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct NoteTreeItem {
     pub id: String,
@@ -479,7 +480,7 @@ impl NotesState {
 
 /// Cómo quedan las hermanas de `id` tras subirla o bajarla un puesto,
 /// numeradas de cero. `None` si ya está en el borde.
-fn swapped(tree: &[NoteTreeItem], id: &str, up: bool) -> Option<Vec<(String, Option<String>, i64)>> {
+pub(crate) fn swapped(tree: &[NoteTreeItem], id: &str, up: bool) -> Option<Vec<(String, Option<String>, i64)>> {
     let parent = tree.iter().find(|item| item.id == id)?.parent_id.clone();
     let mut order: Vec<String> = children_of(tree, parent.as_deref()).into_iter().map(|item| item.id.clone()).collect();
     let at = order.iter().position(|other| other == id)?;
@@ -586,7 +587,7 @@ pub fn sync_page_titles(markdown: &str, title_of: impl Fn(&str) -> Option<String
 /// renumera el destino, la madre vieja conserva un hueco que ordena igual.
 /// `None` si no vale: sobre sí misma, sobre algo suyo o sobre una nota que no
 /// está.
-fn dropped(tree: &[NoteTreeItem], id: &str, target: &str, at: crate::tree::DropWhere) -> Option<Vec<(String, Option<String>, i64)>> {
+pub(crate) fn dropped(tree: &[NoteTreeItem], id: &str, target: &str, at: crate::tree::DropWhere) -> Option<Vec<(String, Option<String>, i64)>> {
     use crate::tree::DropWhere;
     let target_item = tree.iter().find(|item| item.id == target)?;
     tree.iter().find(|item| item.id == id)?;
@@ -1389,7 +1390,7 @@ struct ConflictInfo {
 }
 
 /// Sin red, la búsqueda cae a los títulos que ya se tienen.
-fn titles_matching(tree: &[NoteTreeItem], query: &str) -> Vec<NoteLink> {
+pub(crate) fn titles_matching(tree: &[NoteTreeItem], query: &str) -> Vec<NoteLink> {
     let wanted = query.to_lowercase();
     tree.iter()
         .filter(|item| item.title.to_lowercase().contains(&wanted))

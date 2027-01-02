@@ -14,11 +14,8 @@ import type { SpaceTree } from "@/types/task";
  * la clave sin org; pedir las páginas al montar.
  */
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("@/lib/api", () => ({
-  api: { get, post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
-  apiUrl: (p: string) => p,
-}));
+import { answerLibrary, asksOf } from "@/test-library";
+
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
 const { MemoryRouter, Route, Routes, useLocation } = await import("react-router-dom");
@@ -100,18 +97,16 @@ const mount = (url = "/docs", filter?: string) => {
   return r;
 };
 
-const pagesCalls = (owner: string) => get.mock.calls.filter(([u]) => u === `/api/v1/docs/${owner}/pages`);
+const pagesCalls = (owner: string) => asksOf("peekPages").filter(({ owner: of }) => of && Object.values(of).join("/") === owner);
 const shows = (name: string) => screen.queryByRole("button", { name: new RegExp(`^${name}`) }) !== null;
 
 beforeEach(() => {
-  get.mockImplementation(async (url: string) =>
-    url === "/api/v1/docs/list/li-v/pages"
-      ? { data: [row("pv", "Rotación")] }
-      : url === "/api/v1/repo-docs?spaceId=sp-b"
-        ? { success: true, data: [WEB] }
-        : url.startsWith("/api/v1/repo-docs?")
-          ? { success: true, data: [] }
-          : { success: true, data: null },
+  answerLibrary((asked) =>
+    asked.ask === "peekPages"
+      ? { pages: { owner: { kind: "list", id: "li-1" }, pagesByOwner: { [`list:${asked.owner.id}`]: [row("pv", "Rotación")] } } }
+      : asked.ask === "loadRepoDocs"
+        ? { repo: { bySpace: { [asked.spaceId]: asked.spaceId === "sp-b" ? [WEB] : [] } } }
+        : {},
   );
   useRepoDocs.setState({ bySpace: {}, open: null });
   useOrgsStore.setState({ currentOrgId: "org-1" } as never);
@@ -260,7 +255,7 @@ describe("al cambiar el documento que lees", () => {
  * cerrar el documento (la pantalla seguiría enseñando el de antes).
  */
 describe("los .md del repo", () => {
-  const repoCalls = (space: string) => get.mock.calls.filter(([u]) => u === `/api/v1/repo-docs?spaceId=${space}`);
+  const repoCalls = (space: string) => asksOf("loadRepoDocs").filter(({ spaceId }) => spaceId === space);
 
   it("se piden al desplegar el espacio, no antes, y van por carpetas", async () => {
     mount();

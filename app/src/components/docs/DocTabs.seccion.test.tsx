@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 /**
  * Cambiar de pestaña no puede escribir una encima de otra.
@@ -84,8 +84,46 @@ describe("cambiar de sección con algo escrito", () => {
     // Con el texto, la sección **y el hash** de donde se escribió. Los tres se
     // fijan a la vez y por la misma razón: mandar el hash del runbook con el
     // texto del resumen haría que el servidor lo rechazara o, peor, lo aceptara.
-    expect(saveDoc).toHaveBeenCalledWith("el resumen, corregido", "overview", "hash-resumen");
+    expect(saveDoc).toHaveBeenCalledWith("el resumen, corregido", "overview", "hash-resumen", expect.objectContaining({ id: expect.any(String) }));
     // Y desde luego no en la que se acaba de abrir.
-    expect(saveDoc).not.toHaveBeenCalledWith(expect.anything(), "runbook", expect.anything());
+    expect(saveDoc).not.toHaveBeenCalledWith(expect.anything(), "runbook", expect.anything(), expect.anything());
+
+    // Y el hash que vuelve es del resumen: lo que se escriba ahora en el
+    // runbook no puede llevarlo, o chocaría consigo mismo.
+    saveDoc.mockClear();
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "el runbook, corregido" } });
+    cleanup();
+    await waitFor(() => expect(saveDoc).toHaveBeenCalled());
+    expect(saveDoc).toHaveBeenCalledWith("el runbook, corregido", "runbook", "hash-runbook", expect.anything());
+  });
+
+  // Roturas que atrapa: lo tecleado mientras viajaba un guardado se pierde al
+  // cambiar de sección, o sale con la versión de antes de ese guardado y choca.
+  it("lo escrito con un guardado en el aire sale detrás, sobre la versión que dejó", async () => {
+    cleanup();
+    saveDoc.mockClear();
+    let land: (hash: string) => void = () => {};
+    saveDoc.mockImplementationOnce(() => new Promise<string>((resolve) => (land = resolve)));
+    render(<DocTabs onView={() => {}} />);
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "uno" } });
+    await waitFor(() => expect(saveDoc).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "uno y dos" } });
+    fireEvent.click(screen.getByText("Runbook"));
+    land("hash-uno");
+    await waitFor(() => expect(saveDoc).toHaveBeenCalledTimes(2));
+    expect(saveDoc).toHaveBeenLastCalledWith("uno y dos", "overview", "hash-uno", expect.anything());
+  });
+
+  it("«Done» no cierra el editor encima de lo que no entró", async () => {
+    saveDoc.mockRejectedValueOnce(new Error("network-error"));
+    render(<DocTabs onView={() => {}} />);
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "sin red" } });
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("sin red");
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect(screen.queryByLabelText("editor")).toBeNull();
   });
 });

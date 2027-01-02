@@ -51,6 +51,9 @@ pub trait Listener: Send + Sync {
     /// abrió o se cerró la pantalla.
     fn notes_changed(&self, _state: NotesState) {}
 
+    /// One piece of the documents and notes that save by themselves changed.
+    fn library_changed(&self, _state: crate::LibraryChange) {}
+
     /// La tarea abierta cambió: se abrió, llegó, se editó o se cerró.
     fn task_changed(&self, _state: TaskState) {}
 

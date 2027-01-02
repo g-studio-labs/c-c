@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answerLibrary } from "@/test-library";
+
 /**
  * Cada org recuerda dónde estabas (pedido por jose, 29-sep).
  *
@@ -30,11 +32,8 @@ let orgDelDoc = "org-a";
 const hasta = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url: string) =>
-    url.startsWith("/api/v1/docs/")
-      ? { success: true, data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } }
-      : { success: true, data: [] },
-  );
+  api.get.mockResolvedValue({ success: true, data: [] });
+  answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } } } : {}));
   useOrgsStore.setState({
     orgs: [
       { id: "org-a", name: "A" },

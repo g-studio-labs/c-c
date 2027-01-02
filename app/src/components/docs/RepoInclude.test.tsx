@@ -18,8 +18,9 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
  * reclamar la URL en `openInternalRef`; el navegador sin navegar.
  */
 
-const { get, openExternal } = vi.hoisted(() => ({ get: vi.fn(), openExternal: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { get }, apiUrl: (p: string) => p }));
+import { answerLibrary, asksOf } from "@/test-library";
+
+const { openExternal } = vi.hoisted(() => ({ openExternal: vi.fn() }));
 vi.mock("@/lib/platform", async (orig) => ({ ...(await orig<object>()), openExternal }));
 
 const { MemoryRouter, useLocation } = await import("react-router-dom");
@@ -46,17 +47,16 @@ const DOC = {
 };
 
 beforeEach(() => {
-  get.mockReset();
   openExternal.mockReset().mockResolvedValue(undefined);
   useOrgsStore.setState({ currentOrgId: "org-1" } as never);
   useRepoDocs.setState({ bySpace: {}, open: null, byUrl: {}, pendingRoute: null });
-  get.mockImplementation(async (url: string) =>
-    url.startsWith("/api/v1/repo-docs/lookup?") && url.includes("path=docs%2Fdeploy.md")
-      ? { success: true, data: DOC }
-      : url.startsWith("/api/v1/repo-docs?")
-        ? { success: true, data: [] }
-        : Promise.reject(new Error("not-found")),
-  );
+  const byUrl: Record<string, object | null> = {};
+  answerLibrary((asked) => {
+    if (asked.ask !== "findRepoDoc") return {};
+    const doc = asked.url === URL_MD ? DOC : null;
+    byUrl[asked.url] = doc;
+    return { value: doc, repo: { byUrl: { ...byUrl } } };
+  });
 });
 afterEach(cleanup);
 
@@ -65,9 +65,7 @@ describe("el include de un .md del repo", () => {
     render(<Markdown includes>{`Antes.\n\n${URL_MD}\n\nDespués.`}</Markdown>);
     await waitFor(() => expect(screen.getByText("make deploy")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Desplegar" })).toBeTruthy();
-    const q = get.mock.calls.map(([u]) => u).find((u: string) => u.startsWith("/api/v1/repo-docs/lookup?"));
-    expect(q).toContain("orgId=org-1");
-    expect(q).toContain("repo=dwit%2Fweb");
+    expect(asksOf("findRepoDoc")).toEqual([{ orgId: "org-1", url: URL_MD }]);
   });
 
   it("en mitad de una frase es un enlace, y fuera de la documentación también", async () => {

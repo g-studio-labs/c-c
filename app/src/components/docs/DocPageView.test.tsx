@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { answerLibrary, asksOf, refusal } from "@/test-library";
+
 /**
  * Una página abierta: el mismo autoguardado que la portada, con las mismas dos
  * trampas, y lo que la hace página —de dónde cuelga y qué tiene dentro—.
@@ -11,13 +13,6 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
  *   pisaría lo que escribió otro —una persona, o un agente por MCP—.
  */
 
-const put = vi.fn();
-const get = vi.fn();
-vi.mock("@/lib/api", () => ({
-  api: { get: (p: string) => get(p), post: vi.fn(), put: (p: string, b: unknown) => put(p, b), delete: vi.fn() },
-  apiUrl: (p: string) => p,
-  codigoDe: (e: { code?: string } | null) => e?.code ?? "",
-}));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
     <textarea aria-label="editor" value={value} onChange={(e) => onChange(e.target.value)} />
@@ -26,11 +21,13 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({
 vi.mock("@/components/markdown/Markdown", () => ({
   default: ({ children }: { children: string }) => <div data-section-id="s9">{children}</div>,
 }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/components/docs/DocToc", () => ({ default: () => null }));
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) => sel({ uploadDocAttachment: vi.fn() }),
 }));
 
+const { toast } = await import("sonner");
 const { default: DocPageView } = await import("@/components/docs/DocPageView");
 const { useDocPages } = await import("@/store/doc-pages.store");
 const { ConfirmProvider } = await import("@/components/ConfirmDialog");
@@ -50,8 +47,8 @@ const pagina = (body: string, bodyHash: string) => ({
 
 beforeEach(() => {
   vi.useFakeTimers();
-  put.mockReset();
-  get.mockReset();
+  answerLibrary();
+  vi.mocked(toast.error).mockClear();
   useDocPages.setState({
     owner: { kind: "list", id: "l1" },
     activePageId: "p2",
@@ -87,30 +84,93 @@ const escribir = async (texto: string) => {
 describe("una página abierta", () => {
   it("el segundo guardado va con el hash que devolvió el primero", async () => {
     let n = 0;
-    put.mockImplementation(async (_p: string, b: { body: string }) => ({
-      data: pagina(b.body, `hash-${++n}`),
-    }));
+    answerLibrary(() => ({ value: `hash-${++n}` }));
     montar();
     fireEvent.click(screen.getByText("Edit"));
     await escribir("uno");
     await escribir("uno y dos");
-    expect(put.mock.calls.map((c) => c[1])).toEqual([
-      { body: "uno", baseHash: "hash-0" },
-      { body: "uno y dos", baseHash: "hash-1" },
+    const at = { owner: { kind: "list", id: "l1" }, pageId: "p2", title: null };
+    expect(asksOf("savePage")).toEqual([
+      { ...at, body: "uno", baseHash: "hash-0" },
+      { ...at, body: "uno y dos", baseHash: "hash-1" },
     ]);
-    expect(put.mock.calls[0][0]).toBe("/api/v1/docs/list/l1/pages/p2");
   });
 
   it("si alguien guardó antes, lo dice y deja de guardar", async () => {
-    put.mockRejectedValue(Object.assign(new Error("conflict"), { code: "doc-page-conflict" }));
+    answerLibrary(() => ({ error: refusal("doc-page-conflict"), reached: 409 }));
     montar();
     fireEvent.click(screen.getByText("Edit"));
     await escribir("lo mío");
     expect(screen.getByText(/someone else got there first/i)).toBeTruthy();
     await escribir("lo mío y más");
-    expect(put).toHaveBeenCalledTimes(1);
+    expect(asksOf("savePage")).toHaveLength(1);
     // El borrador se queda: lo escrito no se pierde por chocar.
     expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío y más");
+  });
+
+  // Rotura que atrapa: irse a otro documento con la frase a medias la manda al
+  // que se acaba de abrir, o no la manda.
+  it("lo escrito y sin guardar va a su página, también al irse a otra o salir", async () => {
+    const screenOf = (ownerId: string) => (
+      <ConfirmProvider>
+        <DocPageView kind="list" ownerId={ownerId} nodeName="Proteus" />
+      </ConfirmProvider>
+    );
+    const { rerender, unmount } = render(screenOf("l1"));
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "a medias" } });
+    const view = { page: { ...pagina("otra", "hash-9"), id: "p9" }, breadcrumb: [], children: [], orgId: "o1" };
+    await act(async () => {
+      useDocPages.setState({ owner: { kind: "list", id: "l2" }, activePageId: "p9", view });
+      rerender(screenOf("l2"));
+    });
+    const sent = { title: null, owner: { kind: "list", id: "l1" }, pageId: "p2", body: "a medias", baseHash: "hash-0" };
+    expect(asksOf("savePage")).toEqual([sent]);
+
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "también" } });
+    await act(async () => unmount());
+    expect(asksOf("savePage")[1]).toMatchObject({ owner: { id: "l2" }, pageId: "p9", body: "también", baseHash: "hash-9" });
+  });
+
+  // Rotura que atrapa: el choque de la página que se dejó se pinta en la que
+  // se acaba de abrir, que deja de guardarse; o no lo dice nadie.
+  it("si lo último de la página que se deja no entra, se dice, y la nueva se guarda", async () => {
+    answerLibrary((asked) => (asked.ask === "savePage" && asked.pageId === "p2" ? { error: refusal("doc-page-conflict"), reached: 409 } : { value: "hash-10" }));
+    montar();
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "a medias" } });
+    await act(async () => {
+      useDocPages.setState({ activePageId: "p9", view: { page: { ...pagina("otra", "hash-9"), id: "p9" }, breadcrumb: [], children: [], orgId: "o1" } });
+    });
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/someone else got there first/i)).toBeNull();
+    fireEvent.click(screen.getByText("Edit"));
+    await escribir("sigo aquí");
+    expect(asksOf("savePage")[1]).toMatchObject({ pageId: "p9", body: "sigo aquí", baseHash: "hash-9" });
+  });
+
+  // Rotura que atrapa: «Done» cierra el editor encima de lo que no entró.
+  it("sin red, «Done» no cierra el editor; con ella, sí", async () => {
+    answerLibrary(() => ({ error: refusal("network-error", 0), reached: 0 }));
+    montar();
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "lo mío" } });
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío");
+    answerLibrary(() => ({ value: "hash-1" }));
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect(screen.queryByLabelText("editor")).toBeNull();
+  });
+
+  it("si «Done» choca, el borrador y el aviso se quedan", async () => {
+    answerLibrary(() => ({ error: refusal("doc-page-conflict"), reached: 409 }));
+    montar();
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "lo mío" } });
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío");
+    expect(screen.getByText(/someone else got there first/i)).toBeTruthy();
   });
 
   it("dice de dónde cuelga, y la portada cierra la página", () => {
@@ -121,11 +181,10 @@ describe("una página abierta", () => {
   });
 
   it("enseña lo que tiene dentro, y lo abre", () => {
-    get.mockResolvedValue({ data: null });
     montar();
     fireEvent.click(screen.getByText("Despliegue"));
     expect(useDocPages.getState().activePageId).toBe("p3");
-    expect(get).toHaveBeenCalledWith("/api/v1/docs/list/l1/pages/p3");
+    expect(asksOf("openPage")).toEqual([{ owner: { kind: "list", id: "l1" }, pageId: "p3" }]);
   });
 });
 
@@ -134,12 +193,15 @@ describe("una página vacía", () => {
     useDocPages.setState({
       view: { page: pagina("", "hash-0"), breadcrumb: [], children: [], orgId: "o1" },
     });
-    put.mockImplementation(async (_p: string, b: { body: string }) => ({ data: pagina(b.body, "hash-1") }));
+    answerLibrary(({ ask, ...sent }) => {
+      const body = (sent as { body: string }).body;
+      return ask === "savePage" ? { value: "hash-1", pages: { owner: { kind: "list", id: "l1" }, activePageId: "p2", view: { page: pagina(body, "hash-1"), breadcrumb: [], children: [], orgId: "o1" } } } : {};
+    });
     montar();
     await act(async () => {
       fireEvent.click(screen.getByText("Procedure"));
     });
-    const enviado = put.mock.calls[0][1] as { body: string; baseHash: string };
+    const enviado = asksOf("savePage")[0] as { body: string; baseHash: string };
     expect(enviado.body).toContain("## Steps");
     expect(enviado.baseHash).toBe("hash-0");
     expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toContain("## Steps");

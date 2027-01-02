@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
+import { answerLibrary, asksOf } from "@/test-library";
+
 const { state } = vi.hoisted(() => ({
   state: { current: {} as Record<string, unknown> },
 }));
 
-const apiGet = vi.fn();
 const openPage = vi.fn(async () => {});
 const openDoc = vi.fn(async () => {});
 const closePage = vi.fn();
@@ -13,7 +14,7 @@ const requestTab = vi.fn();
 const closeTask = vi.fn();
 
 vi.mock("@/lib/api", () => ({
-  api: { get: (path: string) => apiGet(path), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
+  api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   apiUrl: (p: string) => p,
 }));
 vi.mock("@/lib/media", () => ({
@@ -164,7 +165,7 @@ function mountTask(taskOverrides: Record<string, unknown> = {}, detailOverrides:
 
 beforeEach(() => {
   cleanup();
-  apiGet.mockReset();
+  answerLibrary();
   openPage.mockClear();
   openDoc.mockClear();
   closeTask.mockClear();
@@ -195,8 +196,8 @@ describe("TaskDetailDrawer doc page links", () => {
   });
 
   it("queries org-scoped doc pages when typing [[ in description and comment editors", async () => {
-    apiGet.mockResolvedValue({
-      data: [
+    answerLibrary(() => ({
+      value: [
         {
           id: PAGE_ID,
           title: "Live Renamed Runbook",
@@ -205,7 +206,7 @@ describe("TaskDetailDrawer doc page links", () => {
           url: `/tasks?doc=space:sp-1&page=${PAGE_ID}`,
         },
       ],
-    });
+    }));
     mountTask();
 
     // Comment editor has docLinks enabled on internal tasks.
@@ -213,7 +214,7 @@ describe("TaskDetailDrawer doc page links", () => {
     expect(commentEditor.getAttribute("data-has-doc-links")).toBe("true");
     fireEvent.change(screen.getByLabelText("comment-input"), { target: { value: "[[Live" } });
     await vi.waitFor(() => {
-      expect(apiGet).toHaveBeenCalledWith("/api/v1/docs/pages?orgId=o-1&q=Live");
+      expect(asksOf("findDocPages")).toContainEqual({ orgId: "o-1", query: "Live" });
     });
 
     // Description editor also has docLinks enabled on internal tasks.

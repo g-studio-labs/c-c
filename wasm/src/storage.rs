@@ -34,6 +34,14 @@ const WEB_ACCESS_TOKEN: &str = "access_token";
 /// `cac-core` (`orgs.rs`).
 const ORGS_KEY: &str = "orgs";
 const WEB_ORGS: &str = "cac-orgs";
+/// The notes at hand and what is waiting to be sent, also where the web app has
+/// always kept them: whatever an earlier version left waiting is sent by this
+/// one, and the other way round. There is one for the page, which is of one
+/// person; the record says whose it is.
+const NOTES_KEY: &str = "library-";
+const WEB_NOTES: &str = "cac-notes";
+/// From this version on the open note it kept carries its version.
+const WEB_NOTES_VERSION: u64 = 2;
 const SESSION_FIELDS: [&str; 4] = ["session", "accessToken", "refreshToken", "entry"];
 
 /// Whether what changed in the storage may be who is in. `None` is the whole
@@ -89,11 +97,29 @@ fn remove_session(storage: &web_sys::Storage) {
     let _ = put(storage, WEB_SESSION, &whole.to_string());
 }
 
+fn notes(storage: &web_sys::Storage) -> Option<String> {
+    let mut whole = record(storage, WEB_NOTES)?;
+    let old = whole["version"].as_u64().unwrap_or_default() < WEB_NOTES_VERSION;
+    let state = whole.get_mut("state")?.as_object_mut()?;
+    if old {
+        state.remove("detail");
+    }
+    Some(whole["state"].to_string())
+}
+
+fn set_notes(storage: &web_sys::Storage, value: &str) -> Result<(), String> {
+    let state: Value = serde_json::from_str(value).map_err(|error| error.to_string())?;
+    put(storage, WEB_NOTES, &json!({ "state": state, "version": WEB_NOTES_VERSION }).to_string())
+}
+
 impl Storage for LocalStorage {
     fn get(&self, key: &str) -> Option<String> {
         let storage = local()?;
         if key == ORGS_KEY {
             return Some(record(&storage, WEB_ORGS)?.get("state")?.to_string());
+        }
+        if key.starts_with(NOTES_KEY) {
+            return notes(&storage);
         }
         if key != SESSION_KEY {
             return storage.get_item(&full_key(key)).ok()?;
@@ -110,6 +136,7 @@ impl Storage for LocalStorage {
         match key {
             SESSION_KEY => set_session(&storage, value),
             ORGS_KEY => set_orgs(&storage, value),
+            _ if key.starts_with(NOTES_KEY) => set_notes(&storage, value),
             _ => put(&storage, &full_key(key), value),
         }
     }
@@ -119,6 +146,7 @@ impl Storage for LocalStorage {
         match key {
             SESSION_KEY => remove_session(&storage),
             ORGS_KEY => drop(storage.remove_item(WEB_ORGS)),
+            _ if key.starts_with(NOTES_KEY) => drop(storage.remove_item(WEB_NOTES)),
             _ => drop(storage.remove_item(&full_key(key))),
         }
     }

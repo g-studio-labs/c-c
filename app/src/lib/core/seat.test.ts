@@ -176,6 +176,7 @@ describe("every store is covered", () => {
     "src/pages/JoinCall.tsx",
     // Under `cac-`.
     "src/lib/core-session.ts",
+    "src/lib/core/library.ts",
     "src/lib/core/seat.ts",
     "src/lib/op-env.ts",
     "src/lib/push.ts",

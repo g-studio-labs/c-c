@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api, apiUrl } from "@/lib/api";
 import { useAuthStore } from "@/store/auth.store";
+import { docActions, paintDocs } from "@/store/doc-slice";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useMyWorkStore } from "@/store/mywork.store";
 import type { APIResponse } from "@/types/auth";
@@ -30,7 +31,6 @@ import type {
   TaskDetail,
   TaskTag,
   ItemVisibility,
-  Doc,
   DocMark,
   DocTabKey,
   TaskView,
@@ -45,7 +45,7 @@ import type {
 } from "@/types/task";
 import type { CreateReportProjectResult, ReportProject } from "@/types/report";
 
-interface TasksState {
+export interface TasksState {
   tree: SpaceTree[];
   tags: TaskTag[];
   loadingTree: boolean;
@@ -308,7 +308,7 @@ interface TasksState {
   closeDoc: () => void;
   /** Guarda una sección; por omisión la primera, que es la que ya existía. */
   /** Devuelve el hash de la versión que acaba de quedar, para el siguiente guardado. */
-  saveDoc: (body: string, tab?: DocTabKey, baseHash?: string) => Promise<string | undefined>;
+  saveDoc: (body: string, tab?: DocTabKey, baseHash?: string, owner?: { kind: DocOwnerKind; id: string }) => Promise<string | undefined>;
   uploadDocAttachment: (file: File) => Promise<{ url: string; fileName: string } | null>;
 }
 
@@ -824,176 +824,7 @@ export const useTasksStore = create<TasksState>()(
 
       setBoardView: (v) => set({ boardView: v }),
 
-      fetchDocIndex: async () => {
-        const orgId = useOrgsStore.getState().currentOrgId;
-        if (!orgId) return;
-        try {
-          const res = await api.get<APIResponse<Record<string, DocMark>>>(
-            `/api/v1/docs/?orgId=${orgId}`,
-          );
-          set({ docIndex: res.success && res.data ? res.data : {} });
-        } catch {
-          // The mark is decoration; a failure here shouldn't break the navigator.
-        }
-      },
-
-      openDoc: async (kind, id, name) => {
-        // Showing a document replaces the board, so the open task drawer goes too.
-        // La org de quien lo abre, de entrada: se abre desde el árbol, que es el
-        // de la org en pantalla. Si el servidor dice otra —un enlace a un doc
-        // de otra org—, manda la suya.
-        const orgId = useOrgsStore.getState().currentOrgId ?? "";
-        set({ activeDoc: { kind, id, name, orgId }, doc: null, loadingDoc: true, openTaskId: null, detail: null });
-        try {
-          const res = await api.get<APIResponse<DocResponse>>(`/api/v1/docs/${kind}/${id}`);
-          if (get().activeDoc?.id !== id) return; // switched away mid-flight
-          const data = res.success && res.data ? res.data : null;
-          set({
-            doc: data,
-            ...(data?.orgId ? { activeDoc: { kind, id, name, orgId: data.orgId } } : {}),
-          });
-        } catch (e) {
-          set({ error: msg(e) });
-        } finally {
-          if (get().activeDoc?.id === id) set({ loadingDoc: false });
-        }
-      },
-
-      closeDoc: () => set({ activeDoc: null, doc: null }),
-
-      patchDoc: async (fields) => {
-        const target = get().activeDoc;
-        if (!target) return;
-        const res = await api.patch<APIResponse<Doc>>(
-          `/api/v1/docs/${target.kind}/${target.id}`,
-          fields,
-        );
-        // Se funde en vez de recargar: el cuerpo de las pestañas no cambia y
-        // volver a pedirlo haría parpadear el texto que se está leyendo.
-        if (res.success && res.data) {
-          const doc = get().doc;
-          set({
-            doc: doc
-              ? { ...doc, doc: res.data }
-              : { doc: res.data, tabs: [], decisions: [], attachments: [] },
-          });
-        }
-        // El navegador pinta la línea fijada y el aviso de frescura.
-        await get().fetchDocIndex();
-      },
-
-      saveDoc: async (body, tab = "overview", baseHash) => {
-        const target = get().activeDoc;
-        if (!target) return;
-        const res = await api.put<APIResponse<DocResponse>>(
-          `/api/v1/docs/${target.kind}/${target.id}/tabs/${tab}`,
-          // El hash de la versión que se estaba editando. Sin él, el servidor lo
-          // trata como una copia anterior a la primera versión hasheada — que es
-          // exactamente lo que es— y rechaza. Ver `DocSaveConflicts`.
-          { body, ...(baseHash ? { baseHash } : {}) },
-        );
-        // Se adopta la respuesta en vez de volver a pedir el documento.
-        //
-        // Con autoguardado esto ocurre cada par de segundos mientras alguien
-        // escribe: una petición de más cada vez, y un `doc` nuevo que reinicia
-        // el índice lateral y el resto de la pantalla en mitad de una frase.
-        // El PUT ya devuelve el documento entero.
-        if (res.success && res.data && get().activeDoc?.id === target.id) {
-          set({ doc: res.data });
-        }
-        await get().fetchDocIndex(); // the node may have just gained (or lost) its mark
-        // El hash de lo que acaba de quedar.
-        //
-        // Se devuelve en vez de dejar que quien edita lo relea del estado porque
-        // mientras se escribe **no** relee nada: adoptar el documento del
-        // servidor encima de un borrador es justo lo que no puede pasar. Sin
-        // esto, el segundo autoguardado mandaría el hash de antes del primero y
-        // chocaría contra su propia escritura.
-        return res.data?.tabs?.find((x) => x.key === tab)?.bodyHash;
-      },
-
-      appendToDoc: async (kind, id, tab, text) => {
-        await api.post<APIResponse<DocResponse>>(
-          `/api/v1/docs/${kind}/${id}/tabs/${tab}/append`,
-          { body: text },
-        );
-        // Puede que el nodo acabe de estrenar documentación, y el navegador lo
-        // marca.
-        await get().fetchDocIndex();
-        // Y si resulta que es el documento que se tiene delante, hay que verlo.
-        const abierto = get().activeDoc;
-        if (abierto && abierto.kind === kind && abierto.id === id) {
-          await get().openDoc(kind, id, abierto.name);
-        }
-      },
-
-      addDecisionTo: async (kind, id, d) => {
-        await api.post<APIResponse<DocResponse>>(`/api/v1/docs/${kind}/${id}/decisions`, d);
-        await get().fetchDocIndex();
-        const abierto = get().activeDoc;
-        if (abierto && abierto.kind === kind && abierto.id === id) {
-          await get().openDoc(kind, id, abierto.name);
-        }
-      },
-
-      addDecision: async (d) => {
-        const target = get().activeDoc;
-        if (!target) return;
-        const res = await api.post<APIResponse<DocResponse>>(
-          `/api/v1/docs/${target.kind}/${target.id}/decisions`,
-          // El origen lo pone quien llama, nunca el formulario: escrita desde el
-          // documento, la procedencia es «se decidió aquí».
-          { ...d, origin: "doc" },
-        );
-        if (res.success && res.data && get().activeDoc?.id === target.id) {
-          set({ doc: res.data });
-        }
-        await get().fetchDocIndex();
-      },
-
-      linkDecision: async (decisionId, links) => {
-        await api.post(`/api/v1/docs/decisions/${decisionId}/links`, {
-          taskIds: links.taskIds ?? [],
-          sectionIds: links.sectionIds ?? [],
-        });
-        const abierto = get().activeDoc;
-        if (abierto) await get().openDoc(abierto.kind, abierto.id, abierto.name);
-      },
-
-      unlinkDecision: async (decisionId, linkId) => {
-        await api.delete(`/api/v1/docs/decisions/${decisionId}/links/${linkId}`);
-        const abierto = get().activeDoc;
-        if (abierto) await get().openDoc(abierto.kind, abierto.id, abierto.name);
-      },
-
-      searchDocSections: async (orgId, q) => {
-        const res = await api.get<APIResponse<DocSectionHit[]>>(
-          `/api/v1/docs/sections?orgId=${encodeURIComponent(orgId)}&q=${encodeURIComponent(q)}`,
-        );
-        return res.success && res.data ? res.data : [];
-      },
-
-      docVersions: async (tab) => {
-        const target = get().activeDoc;
-        if (!target) return [];
-        const res = await api.get<APIResponse<DocVersion[]>>(
-          `/api/v1/docs/${target.kind}/${target.id}/versions?tab=${tab}`,
-        );
-        return res.success && res.data ? res.data : [];
-      },
-
-      restoreDoc: async (versionId) => {
-        const target = get().activeDoc;
-        if (!target) return;
-        const res = await api.post<APIResponse<DocResponse>>(
-          `/api/v1/docs/${target.kind}/${target.id}/versions/${versionId}/restore`,
-          {},
-        );
-        if (res.success && res.data && get().activeDoc?.id === target.id) {
-          set({ doc: res.data });
-        }
-        await get().fetchDocIndex();
-      },
+      ...docActions(set, get),
 
       uploadDocAttachment: async (file) => {
         const doc = get().doc?.doc;
@@ -1161,6 +992,8 @@ export function useActiveSpaceOrg(): string | null {
 
 // Clearing tasks state on logout keeps another user's board from flashing on the
 // next login.
+paintDocs(useTasksStore.setState, useTasksStore.getState);
+
 useAuthStore.subscribe((state, prev) => {
   if (prev.accessToken && !state.accessToken) {
     useTasksStore.setState({

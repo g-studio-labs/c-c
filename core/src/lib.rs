@@ -61,6 +61,7 @@ pub mod mywork;
 pub mod nav;
 pub mod notes;
 pub mod notes_export;
+pub mod library;
 pub mod node_channel;
 pub mod alerts;
 pub mod notice;
@@ -161,6 +162,7 @@ pub use doc_edit::{close_window_question, doc_editor_side_by_side, DocAsk, DocCo
 pub use doc_header::{changes_note_is_said, DocChangesRequested, DocHeader, DocInfo};
 pub use node_channel::{channel_inherited_from, delivering_into, free_projects, ChannelRules, OpenedChannel};
 pub use notes_export::{export_files, export_stem, fresh_export_dir, notes_export_folder, ExportFile, NotesExport, NOTES_EXPORT_ATTACHMENTS};
+pub use library::{Library, LibraryAnswer, LibraryAsk, LibraryChange, LibraryDrop, LibraryError, LibraryMove, LibraryOwner, LibraryOwnerKind};
 pub use notes::{note_link_target, note_rows, sync_page_titles, Note, NoteAsk, NoteAttachment, NoteConflict, NoteDetail, NoteEdit, NoteLeave, NoteLink, NoteProblem, NoteRow, NoteSearch, NoteTrash, NoteTrashItem, NoteTreeItem, Notes, NotesState};
 pub use doc_points::{parse_points, point_chip, point_hash, DocPoint, PointWarning};
 pub use doc_responses::{

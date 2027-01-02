@@ -6,6 +6,7 @@ mod op_env;
 mod paste_guard;
 mod api_client;
 mod core_bridge;
+mod library_bridge;
 mod download;
 mod http_client;
 mod notify;
@@ -755,6 +756,8 @@ pub fn run() {
             core_bridge::mywork_forget,
             core_bridge::mywork_set_due_local,
             core_bridge::mywork_task_event,
+            library_bridge::library_ask,
+            library_bridge::library_state,
             open_attachment,
             save_attachment,
             read_dropped_file,

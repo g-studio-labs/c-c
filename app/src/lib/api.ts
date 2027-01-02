@@ -23,7 +23,7 @@ export interface ErrorDeApi extends Error {
   code?: string;
 }
 
-function errorDeApi(codigo: string, mensaje: string): ErrorDeApi {
+export function serverError(codigo: string, mensaje: string): ErrorDeApi {
   const e: ErrorDeApi = new Error(phraseFor(codigo, mensaje));
   e.code = codigo;
   return e;
@@ -121,7 +121,7 @@ function settle<T>(reply: Reply, parseBody: (reply: Reply) => T, auth: boolean):
     // que hacer aquí. Sin sesión de por medio es un error como otro.
     if (detalle === "expired-token" && auth) throw new Error("session-expired");
 
-    throw errorDeApi(detalle, errorMsg);
+    throw serverError(detalle, errorMsg);
   }
 
   return parseBody(reply);
@@ -193,7 +193,7 @@ async function sendForm<T>(
       if (newToken) return sendForm<T>(method, path, form, false);
       throw new Error("session-expired");
     }
-    throw errorDeApi(detalle, errorMsg);
+    throw serverError(detalle, errorMsg);
   }
   return json as T;
 }

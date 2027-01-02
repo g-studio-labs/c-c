@@ -34,6 +34,7 @@ fn is_zero(count: &u32) -> bool {
 /// Una fila del árbol, sin cuerpo. Espejo de `domain.DocPageTreeItem`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct DocPageItem {
     pub id: String,
