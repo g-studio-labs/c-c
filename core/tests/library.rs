@@ -19,11 +19,16 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 #[derive(Default)]
-struct MemoryStorage(Mutex<HashMap<String, String>>, AtomicBool);
+/// What it holds, whether it is full, and whether reading it takes a while.
+struct MemoryStorage(Mutex<HashMap<String, String>>, AtomicBool, AtomicBool);
 
 impl Storage for MemoryStorage {
     fn get(&self, key: &str) -> Option<String> {
-        self.0.lock().unwrap().get(key).cloned()
+        let found = self.0.lock().unwrap().get(key).cloned();
+        if self.2.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        found
     }
     fn set(&self, key: &str, value: &str) -> Result<(), String> {
         if self.1.load(Ordering::SeqCst) {
@@ -597,7 +602,7 @@ async fn two_tabs_share_what_is_waiting_and_signing_out_forgets_it() {
     // While this one sends the first, the other sends the second, and newer.
     rig.world().offline = true;
     rig.ask(save_note("a", "tab one again", None, 2)).await;
-    rig.ask(save_note("c", "old", None, 2)).await;
+    rig.ask(save_note("c", "old", Some("tab two"), 2)).await;
     rig.world().offline = false;
     let gate = rig.hold("GET", "/api/v1/notes/a");
     let draining = rig.start(LibraryAsk::DrainNotes);
@@ -690,6 +695,114 @@ async fn two_tabs_writing_one_note_offline_lose_neither() {
     assert!(rig.copies().contains(&"mine".to_string()));
 }
 
+/// Breakage it catches: what is written over what another device left, already
+/// on screen, sent to the copy that keeps what lost, and wiping it out.
+#[tokio::test]
+async fn what_is_written_over_what_won_goes_to_the_note() {
+    let rig = rig();
+    rig.ask(open_note("a", 1)).await;
+    rig.world().offline = true;
+    rig.ask(save_note("a", "mine offline", Some("one"), 1)).await;
+    let again = rig.other_tab();
+    again.library().ask(open_note("a", 2)).await;
+    rig.world().offline = false;
+    rig.someone_writes("a", "remote");
+    again.library().ask(LibraryAsk::DrainNotes).await;
+    assert_eq!(piece(&again, "notes")["detail"]["note"]["body"], "remote");
+    for (body, turn) in [("remote and more", 5), ("remote and much more", 6)] {
+        again.library().ask(save_note("a", body, Some("remote"), turn)).await;
+        assert_eq!((rig.body_of("a").as_str(), rig.copies()), (body, vec!["mine offline".to_string()]));
+    }
+
+    // What is on screen may be what another tab has just left there.
+    again.library().ask(open_note("b", 3)).await;
+    rig.someone_writes("b", "remote");
+    again.library().ask(save_note("b", "lost", Some("two"), 7)).await;
+    rig.ask(open_note("b", 2)).await;
+    rig.world().offline = true;
+    rig.ask(save_note("b", "remote, longer", Some("remote"), 7)).await;
+    rig.world().offline = false;
+    again.library().ask(LibraryAsk::DrainNotes).await;
+    assert_eq!(piece(&again, "notes")["detail"]["note"]["body"], "remote, longer");
+    again.library().ask(save_note("b", "remote, longer still", Some("remote, longer"), 8)).await;
+    assert_eq!((rig.body_of("b").as_str(), rig.copies()), ("remote, longer still", vec!["mine offline".to_string(), "lost".to_string()]));
+
+    // Whoever had gone on writing what lost goes on in the copy, also from
+    // the version before the last one it saved.
+    rig.ask(open_note("c", 3)).await;
+    rig.ask(save_note("c", "x", Some("three"), 7)).await;
+    rig.someone_writes("c", "remote");
+    rig.ask(save_note("c", "xy", Some("three"), 8)).await;
+    rig.ask(save_note("c", "xyz", Some("three"), 9)).await;
+    assert_eq!((rig.body_of("c").as_str(), rig.copies()), ("remote", vec!["mine offline".to_string(), "lost".to_string(), "xyz".to_string()]));
+
+    // The other device went back to what this one started from: it is on
+    // screen all the same.
+    rig.ask(open_note("a", 4)).await;
+    rig.ask(save_note("a", "x", Some("remote and much more"), 10)).await;
+    rig.someone_writes("a", "remote and much more");
+    rig.ask(save_note("a", "xy", Some("x"), 11)).await;
+    rig.ask(save_note("a", "back, again", Some("remote and much more"), 12)).await;
+    assert_eq!(rig.body_of("a"), "back, again");
+    assert!(rig.copies().contains(&"xy".to_string()));
+}
+
+/// Breakage it catches: of two texts waiting for one note, the one on screen
+/// given up when the other lands, and lost with the next save.
+#[tokio::test]
+async fn of_two_texts_waiting_neither_is_lost_by_going_on() {
+    for (fails, offline_after) in [(false, false), (true, false), (true, true)] {
+        let rig = rig();
+        let other = rig.other_tab();
+        rig.ask(open_note("a", 1)).await;
+        other.library().ask(open_note("a", 1)).await;
+        rig.world().offline = true;
+        rig.ask(save_note("a", "mine", Some("one"), 1)).await;
+        other.library().ask(save_note("a", "theirs", Some("one"), 1)).await;
+        rig.world().offline = false;
+
+        let again = rig.other_tab();
+        again.library().ask(open_note("a", 2)).await;
+        assert_eq!(piece(&again, "notes")["detail"]["note"]["body"], "theirs", "the last one written");
+        let gate = rig.hold("PATCH", "/api/v1/notes/a");
+        let library = again.library();
+        let draining = tokio::spawn(async move { library.ask(LibraryAsk::DrainNotes).await });
+        gate.holds(1).await;
+        if fails {
+            rig.trouble("GET", "/api/v1/notes/a", Trouble::Refused(503, "down"));
+        }
+        gate.open();
+        draining.await.unwrap();
+        let shown = if fails { "theirs" } else { "mine" };
+        assert_eq!(piece(&again, "notes")["detail"]["note"]["body"], shown);
+
+        // Whatever is saved next, it came out of the one that landed.
+        rig.world().offline = offline_after;
+        again.library().ask(save_note("a", "mine and more", Some("mine"), 5)).await;
+        rig.world().offline = false;
+        again.library().ask(LibraryAsk::DrainNotes).await;
+        let mut texts = [rig.copies(), vec![rig.body_of("a")]].concat();
+        texts.sort();
+        assert_eq!(texts, ["mine and more", "theirs"]);
+    }
+}
+
+/// Breakage it catches: several saves at once reading and writing what this
+/// machine keeps, and one wiping out what another has just left waiting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_queued_at_once_is_all_kept() {
+    let rig = rig();
+    rig.ask(LibraryAsk::LoadNotes).await;
+    rig.world().offline = true;
+    rig.storage.2.store(true, Ordering::SeqCst);
+    let saves: Vec<_> = (1..=20).map(|turn| rig.start(save_note(&format!("n{turn}"), "text", None, turn))).collect();
+    for save in saves {
+        save.await.unwrap();
+    }
+    assert_eq!(piece(&rig.core, "notes")["pendingWrites"].as_object().unwrap().len(), 20);
+    assert_eq!(piece(&rig.other_tab(), "notes")["pendingWrites"].as_object().unwrap().len(), 20);
+}
+
 /// Breakage it catches: a tab that goes on from what the other one has waiting
 /// leaving both texts to be sent, or the first tab wiping out the longer one.
 #[tokio::test]
@@ -775,6 +888,16 @@ async fn what_an_earlier_version_kept_is_taken_up_once() {
     }
     let notes = piece(&rig.core, "notes");
     assert_eq!((notes["pendingWrites"].as_object().unwrap().len(), notes["tree"].as_array().unwrap().len()), (2, 3));
+    // The tree and the note that are there stay, either of them alone too.
+    let old = || LibraryAsk::AdoptNotes { record: json!({ "tree": [{ "id": "a", "title": "Old" }], "activeId": "a", "detail": { "note": { "id": "a", "body": "old" } }, "pendingWrites": {} }) };
+    rig.ask(old()).await;
+    let notes = piece(&rig.core, "notes");
+    assert_eq!((notes["tree"].as_array().unwrap().len(), &notes["activeId"]), (3, &Value::Null));
+    let opened = self::rig();
+    opened.ask(open_note("c", 1)).await;
+    opened.ask(old()).await;
+    assert_eq!(piece(&opened.core, "notes")["activeId"], "c");
+
     let again = rig.other_tab();
     again.library().ask(LibraryAsk::DrainNotes).await;
     let mut texts = rig.copies();
@@ -872,6 +995,10 @@ async fn a_lost_answer_is_not_a_conflict_with_oneself() {
     rig.world().tabs.insert("l1/overview".into(), "by an agent".into());
     assert_eq!(failed(&rig.ask(save_tab("fifth", "third")).await), Some("doc-conflict"));
     assert_eq!(rig.world().tabs["l1/overview"], "by an agent");
+
+    // It was somebody else's: what was lost says nothing from then on.
+    rig.world().tabs.insert("l1/overview".into(), "fourth".into());
+    assert_eq!(failed(&rig.ask(save_tab("fifth", "third")).await), Some("doc-conflict"));
 }
 
 /// Breakage it catches: the reading that would tell whether a save arrived
