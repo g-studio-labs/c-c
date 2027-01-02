@@ -13,6 +13,7 @@ class Inbox:
         self.items = [
             notice(1, "chat:mention", "Luis Ortega in #Product", "@Ana Ruiz can you check this before the demo?", "/chat?space=s1", 3, **room),
             notice(2, "chat:message", "Bea Santos in #Product", "A very long address, to see it wrap on a phone screen without pushing anything out.", "/chat?space=s1", 9, **room),
+            notice(10, "dm:message", "Luis Ortega wrote to you", "", "/dm?c=g1", 20, groupKey="dm:g1", groupLabel="Lanzamiento de otoño"),
             notice(3, "task:assigned", "Ana, a task is yours", "Write the empty state for the task list", "/tasks?task=t14", 40),
             notice(4, "agent:notice", "Release bot needs you", "Which empty state for the list", "/requests?open=req-3", 90, via="mcp"),
             notice(5, "backup:failed", "A backup failed", "staging-db did not finish last night.", "/servers/demo", 600),

@@ -13,6 +13,7 @@ What the control endpoint adds here:
 Ids are uuids, as the real ones; `t12` above is short for `fake_id(12)`.
     curl -X POST localhost:8787/control -d '{"tasks": "failing"}' # 500 on the detail; "ok" undoes it
     curl -X POST localhost:8787/control -d '{"writes": "failing"}' # 500 on every change
+    curl -X POST localhost:8787/control -d '{"people": "failing"}' # 500 on who is in the organization; "empty": nobody else
 """
 
 import json
@@ -21,8 +22,9 @@ import struct
 import time
 import zlib
 from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs
 
-STATE = {"tasks": "ok", "writes": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
+STATE = {"tasks": "ok", "writes": "ok", "people": "ok", "changed": {}, "deleted": set(), "files": {}, "minted": 0}
 
 def fake_id(seq):
     return f"00000000-0000-4000-8000-{int(seq):012d}"
@@ -36,9 +38,20 @@ def full(written):
 PEOPLE = [
     {"id": "u1", "username": "ana", "name": "Ana Ruiz"},
     {"id": "u4", "username": "lucia", "name": "Lucía Ortega"},
-    {"id": "u5", "username": "marco", "name": "Marco Díaz"},
-    {"id": "u6", "username": "jorge"},
+    # The same ids as in `fake_comms.py`, which makes groups with whoever is picked here.
+    {"id": "7d1f4c2a-1111-4222-8333-000000000004", "username": "luis", "name": "Luis Ortega"},
+    {"id": "u5", "username": "bea", "name": "Bea Santos"},
+    {"id": "u6", "username": "marco", "name": "Marco Díaz"},
+    {"id": "u10", "username": "jorge"},
 ]
+# `o2`: Ana and Bea are in both organizations, the others only in this one.
+HARBOR_PEOPLE = [PEOPLE[0], PEOPLE[3], {"id": "u11", "username": "nora", "name": "Nora Vidal"}, {"id": "u12", "username": "hugo", "name": "Hugo Prieto"}]
+
+
+def people_of(org):
+    return HARBOR_PEOPLE if org == "o2" else PEOPLE
+
+
 TAGS = [
     {"id": "g1", "orgId": "o1", "name": "mobile", "color": "#8B5CF6"},
     {"id": "g2", "orgId": "o1", "name": "onboarding", "color": "#20D9E8"},
@@ -202,7 +215,7 @@ def create(handler):
 
 def control(body, push):
     if body.get("reset"):
-        STATE.update(tasks="ok", writes="ok", minted=0)
+        STATE.update(tasks="ok", writes="ok", people="ok", minted=0)
         for kept in ("changed", "deleted", "files"):
             STATE[kept].clear()
     body = {key: full(value) if key in ("comment", "delete", "rewrite", "retitle") else value for key, value in body.items()}
@@ -212,12 +225,12 @@ def control(body, push):
     if body.get("rewrite") in STATE["changed"]:
         STATE["changed"][body["rewrite"]]["task"]["description"] = "Someone else rewrote this while you were writing."
         push("task:update", body["rewrite"])
-    for key in ("tasks", "writes"):
+    for key in ("tasks", "writes", "people"):
         if key in body:
             STATE[key] = body[key]
     if body.get("comment") in STATE["changed"]:
         STATE["minted"] += 1
-        STATE["changed"][body["comment"]]["comments"].append(comment(f"live{STATE['minted']}", "u5", "I just saw this from another phone.", 0))
+        STATE["changed"][body["comment"]]["comments"].append(comment(f"live{STATE['minted']}", "u6", "I just saw this from another phone.", 0))
         push("task:update", body["comment"])
     if body.get("delete"):
         STATE["deleted"].add(body["delete"])
@@ -238,7 +251,10 @@ def serve(handler, method, url, user, rows):
     """True if the request was one of these."""
     path = url.path
     if method == "GET" and path == "/api/v1/users/search":
-        handler.ok(PEOPLE)
+        if STATE["people"] == "failing":
+            handler.refuse(500, "internal", "The fake is failing")
+        else:
+            handler.ok([] if STATE["people"] == "empty" else people_of(parse_qs(url.query).get("orgId", ["o1"])[0]))
         return True
     if method == "GET" and path == "/api/v1/task-tags/":
         handler.ok(TAGS)

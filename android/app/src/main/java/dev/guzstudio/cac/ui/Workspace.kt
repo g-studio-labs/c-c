@@ -67,6 +67,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     val texts = LocalTexts.current
     var more by rememberSaveable { mutableStateOf(false) }
     val disconnected by repository.disconnected.collectAsStateWithLifecycle()
+    val org = (stage as? Stage.Ready)?.orgs?.currentOrgId
     val reopen: () -> Unit = { scope.launch { repository.core().openWorkspace() } }
     val navigator = rememberNavigator()
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -81,6 +82,15 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
     // Nobody is reading a task any more: the core stops keeping it up to date.
     LaunchedEffect(navigator.stack.none { it is Route.Task }) {
         if (navigator.stack.none { it is Route.Task }) repository.core().closeTask()
+    }
+
+    // Here and not in the conversation, which may have been left or drawn again meanwhile.
+    val groups by repository.groups.work.collectAsStateWithLifecycle()
+    LaunchedEffect(groups) {
+        for (id in groups.of(stage.visit).left) {
+            navigator.close(Route.Conversation("dm", id))
+            repository.groups.closed(id)
+        }
     }
 
     val call = rememberCall(repository)
@@ -104,6 +114,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = null)
+                        org?.let { GroupNotice(repository, stage.visit, it, reading = null) }
                         Loaded(stage, reopen) { if (tab == 0) MyWorkScreen(repository, it) else CommsScreen(repository, it) }
                     }
                 }
@@ -114,6 +125,7 @@ fun WorkspaceScreen(repository: CoreRepository, stage: Stage.Inside) {
                     Column(Modifier.padding(padding).consumeWindowInsets(padding).imePadding()) {
                         if (disconnected) DisconnectedNotice(reopen)
                         UnsentNotice(repository, reading = route)
+                        org?.let { GroupNotice(repository, stage.visit, it, reading = route) }
                         Loaded(stage, reopen) { ready ->
                             when (route) {
                                 is Route.Conversation -> ThreadScreen(repository, ready, route)

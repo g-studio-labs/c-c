@@ -55,7 +55,7 @@ PREFS = {"dms": True, "mentions": True, "comments": True, "reports": True, "mess
 STATE = {"client_list": "", "client_space": "", "mode": "ok", "delay": 3, "long": False, "brief": "ok", "minted": 0, "access": {}, "refresh": {}, "streams": []}
 ORGS = [
     {"id": "o1", "name": "Demo Org", "slug": "demo", "role": "admin", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z", "timezone": "America/Mexico_City"},
-    {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 1, "createdAt": "2026-06-09T12:00:00Z"},
+    {"id": "o2", "name": "Harbor Studio", "slug": "harbor", "role": "member", "memberCount": 5, "createdAt": "2026-06-09T12:00:00Z"},
 ]
 BOBS = [{"id": "o3", "name": "Bob Workshop", "slug": "bob", "role": "admin", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z"}]
 SPACES = {

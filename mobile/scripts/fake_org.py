@@ -2,6 +2,8 @@
 
 import threading
 
+from fake_tasks import PEOPLE
+
 LOCK = threading.Lock()
 MEMBERS = [
     {"userId": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test", "role": "admin"},
@@ -14,8 +16,8 @@ SENT = [
 ]
 RECEIVED = [{"id": "i9", "role": "member", "orgName": "North Lab", "invitedBy": "bob", "expiresAt": "2030-01-01T00:00:00Z"}]
 # Who may be added without being asked; everyone else has to accept. The search itself is `fake_tasks.PEOPLE`.
-OWN = {"u6"}
-NAMES = {"u4": "lucia", "u5": "marco", "u6": "jorge"}
+OWN = {"u10"}
+NAMES = {person["id"]: person["username"] for person in PEOPLE}
 
 
 PROJECTS = [
@@ -28,6 +30,9 @@ PROJECTS = [
 HARBOR = [
     {"userId": "u1", "username": "ana", "name": "Ana Ruiz", "email": "ana@example.test", "role": "member"},
     {"userId": "u3", "username": "bob", "name": "Bob Lane", "email": "bob@example.test", "role": "admin"},
+    {"userId": "u5", "username": "bea", "name": "Bea Santos", "email": "bea@example.test", "role": "member"},
+    {"userId": "u11", "username": "nora", "name": "Nora Vidal", "email": "nora@example.test", "role": "member"},
+    {"userId": "u12", "username": "hugo", "name": "Hugo Prieto", "email": "hugo@example.test", "role": "member"},
 ]
 
 

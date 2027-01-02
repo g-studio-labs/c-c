@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 
 use cac_core::{
-    around_label, message_body, quote_text, thread_lines, thread_pictures, ChatDraft, CommsPanel, Conversation, ConversationTitle, Locale, MentionEdit, MentionPerson, MessageBody, Person, Picture, SeatedAgent, ThreadLine, ThreadLink,
+    around_label, message_body, quote_text, thread_lines, thread_pictures, ChatDraft, CommsPanel, Conversation, ConversationTitle, GroupSheet, Locale, MentionEdit, MentionPerson, MessageBody, Person, Picture, SeatedAgent, ThreadLine, ThreadLink,
     ThreadMessage, ThreadPicture, REACTION_EMOJIS,
 };
 
@@ -82,6 +82,13 @@ pub struct ThreadView {
     pub sending: bool,
     pub draft: ChatDraft,
     pub replying: Option<ReplyTarget>,
+    /// It is a private group: [`CacCore::group_sheet`] has who is in it.
+    pub group: bool,
+    /// The group that was open and the person is no longer in, already said:
+    /// go back to the list and show it. Then there is no conversation, and
+    /// choosing another or [`CacCore::leave_conversation`] clears it. `None`
+    /// after [`CacCore::leave_group`]: whoever left knows.
+    pub closed: Option<String>,
 }
 
 /// Where a link of a message led.
@@ -118,6 +125,12 @@ fn millis(iso: &str) -> Option<i64> {
 #[uniffi::export]
 pub fn reaction_emojis() -> Vec<String> {
     REACTION_EMOJIS.iter().map(|emoji| emoji.to_string()).collect()
+}
+
+/// How many characters fit in the name of a group.
+#[uniffi::export]
+pub fn group_name_limit() -> u32 {
+    cac_core::GROUP_NAME_MAX_CHARS
 }
 
 #[uniffi::export]
@@ -160,7 +173,14 @@ impl CacCore {
                 let rows = lines
                     .into_iter()
                     .zip(&state.messages)
-                    .map(|(line, message): (ThreadLine, &ThreadMessage)| ThreadRow { line, sent_at: millis(&message.created_at), body: message_body(&message.body, core.base_url()), source: message.body.clone() })
+                    .map(|(line, message): (ThreadLine, &ThreadMessage)| {
+                        // What cac says in a group comes without a body.
+                        let (body, source) = match &line.event_text {
+                            Some(said) => (MessageBody { text: said.clone(), ..MessageBody::default() }, said.clone()),
+                            None => (message_body(&message.body, core.base_url()), message.body.clone()),
+                        };
+                        ThreadRow { line, sent_at: millis(&message.created_at), body, source }
+                    })
                     .collect();
                 ThreadView {
                     visit: 0,
@@ -181,6 +201,8 @@ impl CacCore {
                     sending: state.sending,
                     draft,
                     replying,
+                    group: state.group,
+                    closed: comms.closed_group.as_ref().and_then(|closed| closed.phrase(locale)),
                 }
             })
         });
@@ -345,7 +367,11 @@ impl CacCore {
     }
 
     /// Before offering who to write to. Then [`Self::people`].
-    pub async fn load_people(&self) {
+    ///
+    /// `false` if they could not be read. With [`Self::people`] empty, that is
+    /// «it did not load», with a way to try again; `true` is «there is nobody
+    /// else». What was read before stays, so with people to show, show them.
+    pub async fn load_people(&self) -> bool {
         self.run(|core| async move { core.comms().load_people().await }).await
     }
 
@@ -356,6 +382,60 @@ impl CacCore {
     /// The conversation with that person, new or the one there was.
     pub async fn open_conversation_with(&self, user_id: String) -> Result<Conversation, CacError> {
         self.run(|core| async move { Ok(Conversation::Direct { conversation_id: core.comms().open_with(&user_id).await? }) }).await
+    }
+
+    // ── Private groups ──────────────────────────────────────────────────
+    //
+    // A group is a `Conversation::Direct`: everything above works in it.
+
+    /// Creates a group and puts it in front. Offer it only with
+    /// `CommsPanel::offers_new_group`; who to choose from is [`Self::people`].
+    pub async fn create_group(&self, name: String, user_ids: Vec<String>) -> Result<Conversation, CacError> {
+        self.run(|core| async move { Ok(Conversation::Direct { conversation_id: core.comms().create_group(&name, user_ids).await? }) }).await
+    }
+
+    /// Before showing who is in a group. Then [`Self::group_sheet`], which is
+    /// kept up to date: read it again on `Changed::Comms`.
+    pub async fn load_group(&self, conversation_id: String) -> Result<(), CacError> {
+        self.run(|core| async move { Ok(core.comms().load_group(&conversation_id).await?) }).await
+    }
+
+    pub fn group_sheet(&self, conversation_id: String, locale: Locale) -> Option<GroupSheet> {
+        self.within(|core| core.comms().group_sheet(&conversation_id, locale))
+    }
+
+    /// Who can be added: needs [`Self::load_people`] and [`Self::load_group`].
+    pub fn group_candidates(&self, conversation_id: String, query: String) -> Vec<Person> {
+        self.within(|core| core.comms().group_candidates(&conversation_id, &query))
+    }
+
+    pub async fn rename_group(&self, conversation_id: String, name: String) -> Result<(), CacError> {
+        self.run(|core| async move { Ok(core.comms().rename_group(&conversation_id, &name).await?) }).await
+    }
+
+    pub async fn add_to_group(&self, conversation_id: String, user_ids: Vec<String>) -> Result<(), CacError> {
+        self.run(|core| async move { Ok(core.comms().add_to_group(&conversation_id, user_ids).await?) }).await
+    }
+
+    /// What to ask before [`Self::remove_from_group`].
+    pub fn remove_from_group_question(&self, conversation_id: String, user_id: String, locale: Locale) -> Question {
+        self.within(|core| core.comms().remove_from_group_question(&conversation_id, &user_id, locale))
+    }
+
+    /// Only where `GroupMemberRow::can_remove`.
+    pub async fn remove_from_group(&self, conversation_id: String, user_id: String) -> Result<(), CacError> {
+        self.run(|core| async move { Ok(core.comms().remove_from_group(&conversation_id, &user_id).await?) }).await
+    }
+
+    /// What to ask before [`Self::leave_group`].
+    pub fn leave_group_question(&self, conversation_id: String, locale: Locale) -> Question {
+        self.within(|core| core.comms().leave_group_question(&conversation_id, locale))
+    }
+
+    /// If it was in front there is no conversation when it returns: go back to
+    /// the list.
+    pub async fn leave_group(&self, conversation_id: String) -> Result<(), CacError> {
+        self.run(|core| async move { Ok(core.comms().leave_group(&conversation_id).await?) }).await
     }
 }
 

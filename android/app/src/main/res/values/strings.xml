@@ -29,4 +29,11 @@
     <string name="call_nobody_to_ring">There is nobody else to call.</string>
     <string name="section_open">Unfolded</string>
     <string name="section_folded">Folded</string>
+    <string name="group_chosen">Chosen: %s</string>
+    <string name="group_confirm_title">Create “%s”?</string>
+    <string name="group_confirm_who">Only you and these people will see it: %s. Nobody else in the organization.</string>
+    <string name="group_confirm_later">Anyone inside can add more people; whoever comes later does not see what was written before.</string>
+    <string name="group_icon">Group</string>
+    <string name="group_empty">Nothing here yet. Only the people of the group read this.</string>
+    <string name="group_back_to_list">Back to the list</string>
 </resources>

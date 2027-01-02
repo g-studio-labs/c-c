@@ -27,4 +27,11 @@
     <string name="call_nobody_to_ring">No hay nadie más a quien llamar.</string>
     <string name="section_open">Abierto</string>
     <string name="section_folded">Plegado</string>
+    <string name="group_chosen">Elegidos: %s</string>
+    <string name="group_confirm_title">¿Crear «%s»?</string>
+    <string name="group_confirm_who">Solo lo verán tú y estas personas: %s. Nadie más en la organización.</string>
+    <string name="group_confirm_later">Quien esté dentro puede agregar a más personas; quien entre después no ve lo anterior.</string>
+    <string name="group_icon">Grupo</string>
+    <string name="group_empty">Todavía no hay nada. Esto solo lo leen las personas del grupo.</string>
+    <string name="group_back_to_list">Volver a la lista</string>
 </resources>

@@ -34,6 +34,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -94,6 +95,8 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
     var directs by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var writingTo by rememberSaveable { mutableStateOf(false) }
+    // The organization the new group is being written for.
+    var creatingIn by rememberSaveable { mutableStateOf<String?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val hasPc = rememberHasPc(repository)
 
@@ -101,6 +104,21 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
         view = withContext(Dispatchers.Default) { repository.core().commsView(query, texts.locale) }
     }
     LaunchedEffect(stage.orgs.currentOrgId) { repository.core().reloadComms() }
+
+    val groups by repository.groups.work.collectAsStateWithLifecycle()
+    val org = stage.orgs.currentOrgId
+    // Its people are of that organization: the form does not follow to another.
+    if (creatingIn != org) creatingIn = null
+    val made = groups.of(stage.visit).creating[org]?.made
+    LaunchedEffect(made) {
+        if (made == null || org == null) return@LaunchedEffect
+        repository.groups.forgetNew(org)
+        // With the form closed the group is only one more in the list.
+        if (creatingIn == org) {
+            creatingIn = null
+            navigator.open(routeTo(made))
+        }
+    }
 
     // One of another visit, or of the organization left behind, is not painted.
     val panel = view?.takeIf { it.visit == stage.visit && it.orgId == stage.orgs.currentOrgId }?.panel
@@ -157,16 +175,10 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
                         directs && rows.isEmpty() && query.isBlank() -> message(texts["nav:comms.nothingToRead"])
                     }
                     if (directs && panel.offersNewConversation) {
-                        item(key = "new") {
-                            Row(
-                                Modifier.fillMaxWidth().clickable(role = Role.Button) { writingTo = true }.heightIn(min = 56.dp).padding(horizontal = 16.dp),
-                                Arrangement.spacedBy(12.dp),
-                                Alignment.CenterVertically,
-                            ) {
-                                Icon(painterResource(R.drawable.ic_user_plus), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(texts["nav:comms.newConversation"], style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                        item(key = "new") { NewRow(R.drawable.ic_user_plus, texts["nav:comms.newConversation"]) { writingTo = true } }
+                    }
+                    if (directs && panel.offersNewGroup) {
+                        item(key = "new-group") { NewRow(R.drawable.ic_users, texts["chat:groupNew"]) { creatingIn = org } }
                     }
                 }
             }
@@ -178,6 +190,19 @@ fun CommsScreen(repository: CoreRepository, stage: Stage.Ready) {
             writingTo = false
             navigator.open(routeTo(conversation))
         }
+    }
+    creatingIn?.let { of -> key(of) { NewGroupSheet(repository, stage.visit, of) { creatingIn = null } } }
+}
+
+@Composable
+private fun NewRow(icon: Int, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        Arrangement.spacedBy(12.dp),
+        Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -241,8 +266,10 @@ internal fun PresenceDot(present: Boolean, said: String) {
 /** The web lets a long preview push the time and the badge out of the screen; here they keep their place. */
 @Composable
 private fun CommsRowItem(row: CommsRow, sentAt: Long?, onClick: () -> Unit) {
+    val texts = LocalTexts.current
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     val unread = row.badge != null
+    val members = row.members?.let { texts.count("common:count.members", it.toInt()) }
     Row(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         Arrangement.spacedBy(12.dp),
@@ -251,6 +278,7 @@ private fun CommsRowItem(row: CommsRow, sentAt: Long?, onClick: () -> Unit) {
         Box(Modifier.size(20.dp), Alignment.Center) {
             val present = row.present
             if (present != null) PresenceDot(present, row.seenTitle)
+            else if (members != null) Icon(painterResource(R.drawable.ic_users), texts.resource(R.string.group_icon), Modifier.size(20.dp), MaterialTheme.colorScheme.primary)
             else Icon(painterResource(if (row.general) R.drawable.ic_megaphone else R.drawable.ic_hash), null, Modifier.size(18.dp), quiet)
         }
         Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
@@ -259,10 +287,12 @@ private fun CommsRowItem(row: CommsRow, sentAt: Long?, onClick: () -> Unit) {
                 // The core writes an hour for today's and a day for older ones.
                 row.time?.let { said -> if (sentAt != null && ':' in said) phoneTime(sentAt) else said }?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = if (unread) MaterialTheme.colorScheme.primary else quiet) }
             }
-            if (row.preview != null || unread) {
+            // A group says how many are in it, before what was last written.
+            val preview = listOfNotNull(members, row.preview).joinToString(" · ").ifEmpty { null }
+            if (preview != null || unread) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     row.ticks?.let { Ticks(it) }
-                    Text(row.preview.orEmpty(), Modifier.weight(1f), if (unread) MaterialTheme.colorScheme.onSurface else quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(preview.orEmpty(), Modifier.weight(1f), if (unread) MaterialTheme.colorScheme.onSurface else quiet, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     row.badge?.let { Badge(it) }
                 }
             }
@@ -291,8 +321,9 @@ private fun PeopleSheet(repository: CoreRepository, onDismiss: () -> Unit, onOpe
     var query by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
     var opening by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { repository.act { it.loadPeople() } }
-    val people = remember(query, changes) { repository.coreNow().people(query) }
+    val load = rememberPeopleLoad(repository)
+    val people = remember(query, changes, load.loaded) { repository.coreNow().people(query) }
+    val anybody = remember(changes, load.loaded) { repository.coreNow().people("").isNotEmpty() }
 
     Sheet(onDismiss) {
         Column(Modifier.fillMaxHeight(0.8f)) {
@@ -320,6 +351,7 @@ private fun PeopleSheet(repository: CoreRepository, onDismiss: () -> Unit, onOpe
                         Text("@${person.username}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+                noPeople(texts, noPeople(people.isNotEmpty(), load.loaded, anybody), texts["common:misc.nobodyElse"], load.retry)
             }
         }
     }

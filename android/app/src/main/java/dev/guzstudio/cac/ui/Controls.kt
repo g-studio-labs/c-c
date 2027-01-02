@@ -33,13 +33,18 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 
 /** `--radius` of `app/src/index.css`, and its `xl` for cards. */
 internal val ControlShape = RoundedCornerShape(10.dp)
 internal val CardShape = RoundedCornerShape(14.dp)
+
+/** A text with the cursor after it, to go on writing it. */
+internal fun atEnd(text: String) = TextFieldValue(text, TextRange(text.length))
 
 /** A field like the web's, with its label above; without one, [placeholder] says what goes in it. */
 @Composable
@@ -55,6 +60,56 @@ internal fun Field(
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     actions: KeyboardActions = KeyboardActions.Default,
     trailing: (@Composable () -> Unit)? = null,
+) = Framed(value.isEmpty(), label, placeholder, icon, trailing) { focus, source, decoration ->
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = fieldText(enabled),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = keyboard,
+        keyboardActions = actions,
+        visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
+        interactionSource = source,
+        modifier = modifier.fillMaxWidth().then(focus),
+        decorationBox = decoration,
+    )
+}
+
+/** The same, for whoever decides where the cursor is. */
+@Composable
+internal fun Field(
+    value: TextFieldValue,
+    onChange: (TextFieldValue) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    enabled: Boolean = true,
+) = Framed(value.text.isEmpty(), null, placeholder, null, null) { focus, source, decoration ->
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = fieldText(enabled),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        interactionSource = source,
+        modifier = modifier.fillMaxWidth().then(focus),
+        decorationBox = decoration,
+    )
+}
+
+@Composable
+private fun fieldText(enabled: Boolean) = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.5f))
+
+@Composable
+private fun Framed(
+    empty: Boolean,
+    label: String?,
+    placeholder: String?,
+    icon: Int?,
+    trailing: (@Composable () -> Unit)?,
+    input: @Composable (Modifier, MutableInteractionSource, @Composable (@Composable () -> Unit) -> Unit) -> Unit,
 ) {
     val colours = MaterialTheme.colorScheme
     val source = remember { MutableInteractionSource() }
@@ -65,19 +120,7 @@ internal fun Field(
             // Tapping it goes to the field, as on the web; the field already says it aloud.
             Text(it, Modifier.pointerInput(Unit) { detectTapGestures { focus.requestFocus() } }.clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge)
         }
-        BasicTextField(
-            value = value,
-            onValueChange = onChange,
-            enabled = enabled,
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = colours.onSurface.copy(alpha = if (enabled) 1f else 0.5f)),
-            cursorBrush = SolidColor(colours.primary),
-            keyboardOptions = keyboard,
-            keyboardActions = actions,
-            visualTransformation = if (hidden) PasswordVisualTransformation() else VisualTransformation.None,
-            interactionSource = source,
-            modifier = modifier.fillMaxWidth().focusRequester(focus).semantics { (label ?: placeholder)?.let { contentDescription = it } },
-        ) { field ->
+        input(Modifier.focusRequester(focus).semantics { (label ?: placeholder)?.let { contentDescription = it } }, source) { field ->
             Row(
                 Modifier.heightIn(min = 48.dp).border(if (focused) 2.dp else 1.dp, if (focused) colours.primary else colours.outline, ControlShape)
                     .padding(start = 12.dp, end = if (trailing == null) 12.dp else 0.dp),
@@ -86,7 +129,7 @@ internal fun Field(
             ) {
                 icon?.let { Icon(painterResource(it), null, Modifier.size(18.dp), colours.onSurfaceVariant) }
                 Box(Modifier.weight(1f), Alignment.CenterStart) {
-                    if (value.isEmpty() && placeholder != null) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant, maxLines = 1)
+                    if (empty && placeholder != null) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colours.onSurfaceVariant, maxLines = 1)
                     field()
                 }
                 trailing?.invoke()

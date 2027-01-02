@@ -199,7 +199,7 @@ internal fun AskDialog(question: Question, onAnswer: (Boolean) -> Unit) {
         dismissButton = { TextButton({ onAnswer(false) }) { Text(question.cancel) } },
         title = { Text(question.title, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Text(question.body, style = MaterialTheme.typography.bodyMedium)
                 question.warning?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
             }

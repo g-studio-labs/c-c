@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -61,6 +62,7 @@ import androidx.compose.ui.window.DialogProperties
 import dev.guzstudio.cac.R
 import dev.guzstudio.cac.core.CacException
 import dev.guzstudio.cac.core.ThreadRow
+import dev.guzstudio.cac.core.errorPhrase
 import dev.guzstudio.cac.data.CoreRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,6 +87,11 @@ internal fun Message(repository: CoreRepository, row: ThreadRow, pictures: Mutab
     val colours = MaterialTheme.colorScheme
     val quiet = colours.onSurfaceVariant
     val line = row.line
+    line.eventText?.let { said ->
+        // What cac says of a group: nobody's message, nothing to hold.
+        Text(said, Modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 8.dp), quiet, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        return
+    }
     val side = if (line.mine) Alignment.End else Alignment.Start
     val tombstone = line.tombstone
     val held = if (tombstone != null || line.system) Modifier else Modifier.combinedClickable(
@@ -202,18 +209,25 @@ private fun decode(bytes: ByteArray): ImageBitmap? {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
 }
 
+/** What to say instead of a file the server will not give to this person. */
+internal fun isUnavailable(error: CacException?) = error is CacException.Server && error.code == "attachment-unavailable"
+
+private fun unavailablePhrase(texts: Texts, error: CacException?) = error?.takeIf(::isUnavailable)?.let { errorPhrase(texts.locale, it, null) }
+
 /** The picture at [path], fetched once for this conversation. `null` while it comes; [failed] if it will not. */
 @Composable
-private fun picture(repository: CoreRepository, path: String, cache: MutableMap<String, ImageBitmap>, failed: () -> Unit): ImageBitmap? {
+private fun picture(repository: CoreRepository, path: String, cache: MutableMap<String, ImageBitmap>, failed: (CacException?) -> Unit): ImageBitmap? {
     LaunchedEffect(path) {
         if (path !in cache) {
+            var refused: CacException? = null
             val got = try {
                 val bytes = repository.core().messagePicture(path).bytes
                 withContext(Dispatchers.Default) { decode(bytes) }
-            } catch (_: CacException) {
+            } catch (error: CacException) {
+                refused = error
                 null
             }
-            if (got == null) failed() else cache[path] = got
+            if (got == null) failed(refused) else cache[path] = got
         }
     }
     return cache[path]
@@ -223,8 +237,21 @@ private fun picture(repository: CoreRepository, path: String, cache: MutableMap<
 @Composable
 private fun Thumbnail(repository: CoreRepository, file: BodyFile, cache: MutableMap<String, ImageBitmap>, onHold: () -> Unit, onClick: () -> Unit) {
     var failed by remember(file.path) { mutableStateOf(false) }
-    val image = picture(repository, file.path, cache) { failed = true }
+    var unavailable by remember(file.path) { mutableStateOf<String?>(null) }
+    val texts = LocalTexts.current
+    val image = picture(repository, file.path, cache) {
+        unavailable = unavailablePhrase(texts, it)
+        failed = true
+    }
+    val said = unavailable
     when {
+        said != null -> Row(Modifier.padding(vertical = 4.dp).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_doc_image_off), null, Modifier.size(20.dp), MaterialTheme.colorScheme.onSurfaceVariant)
+            Column {
+                Text(said, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(file.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+        }
         failed -> FileCard(file, onHold, onClick)
         image == null -> Box(Modifier.size(200.dp, 140.dp).background(MaterialTheme.colorScheme.surfaceVariant, ControlShape), Alignment.Center) {
             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -277,7 +304,12 @@ private fun Zoomable(repository: CoreRepository, picture: ThreadPicture, cache: 
     var scale by remember { mutableFloatStateOf(1f) }
     var moved by remember { mutableStateOf(Offset.Zero) }
     var failed by remember { mutableStateOf(false) }
-    val image = picture(repository, picture.path, cache) { failed = true }
+    var unavailable by remember { mutableStateOf<String?>(null) }
+    val texts = LocalTexts.current
+    val image = picture(repository, picture.path, cache) {
+        unavailable = unavailablePhrase(texts, it)
+        failed = true
+    }
     fun zoom(to: Float, by: Offset) {
         scale = to.coerceIn(1f, 6f)
         moved = if (scale == 1f) Offset.Zero else moved + by
@@ -291,6 +323,7 @@ private fun Zoomable(repository: CoreRepository, picture: ThreadPicture, cache: 
         Alignment.Center,
     ) {
         when {
+            unavailable != null -> Text(unavailable.orEmpty(), Modifier.padding(24.dp), Color.White, textAlign = TextAlign.Center)
             failed -> Icon(painterResource(R.drawable.ic_image), picture.name, Modifier.size(48.dp), Color.White.copy(alpha = 0.6f))
             image == null -> CircularProgressIndicator(color = Color.White)
             else -> Image(image, picture.name, Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = moved.x, translationY = moved.y), contentScale = ContentScale.Fit)
