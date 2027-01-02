@@ -37,7 +37,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { desde } from "@/lib/desde";
 import { codigoDe } from "@/lib/api";
-import { copyText } from "@/lib/clipboard";
+import { offerAccountLink } from "@/lib/account-link-toast";
 import { phraseFor } from "@/lib/server-errors";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useAuthStore } from "@/store/auth.store";
@@ -65,11 +65,12 @@ const PESTANAS = [
 
 type Pestana = (typeof PESTANAS)[number]["key"];
 
-/** The people of one organization, and whose they are. */
+/** The people of one organization, and whose they are. What is missing has not
+ *  been read: the invitations may be, after inviting, without the members. */
 interface Roster {
   orgId: string;
-  members: OrgMember[];
-  invites: Invitation[];
+  members?: OrgMember[];
+  invites?: Invitation[];
 }
 
 const NO_MEMBERS: OrgMember[] = [];
@@ -97,12 +98,7 @@ export default function OrganizationSettings() {
       if (out.emailSent) {
         toast.success(t("common:account.resent"));
       } else if (out.link) {
-        const link = out.link;
-        toast.info(t("common:account.linkTitle"), {
-          description: t("common:account.linkLead", { name: m.name || m.email || "" }),
-          duration: 30000,
-          action: { label: t("common:account.copyLink"), onClick: () => void copyText(link) },
-        });
+        offerAccountLink(t, out.link, m.name || m.email || "");
       }
     } catch (e) {
       toast.error(phraseFor(codigoDe(e), t("errors:account-failed")));
@@ -119,14 +115,17 @@ export default function OrganizationSettings() {
   const roster = lastRoster?.orgId === orgId ? lastRoster : null;
   const members = roster?.members ?? NO_MEMBERS;
   const invites = roster?.invites ?? NO_INVITES;
-  const loading = !roster && failedOrg !== orgId;
-  /** Only while they are still the ones in sight. */
-  const changeRoster = (change: (now: Roster) => Partial<Roster>) =>
-    setLastRoster((now) => (now && now.orgId === orgId ? { ...now, ...change(now) } : now));
+  const loading = !roster?.members && failedOrg !== orgId;
   const setMembers = (change: (prev: OrgMember[]) => OrgMember[]) =>
-    changeRoster((now) => ({ members: change(now.members) }));
-  const setInvites = (change: (prev: Invitation[]) => Invitation[]) =>
-    changeRoster((now) => ({ invites: change(now.invites) }));
+    setLastRoster((now) => (now?.members && now.orgId === orgId ? { ...now, members: change(now.members) } : now));
+  const setInvites = (change: (prev: Invitation[]) => Invitation[]) => {
+    // Read for the organization of before, and arrived late.
+    if (!orgId || useOrgsStore.getState().currentOrgId !== orgId) return;
+    setLastRoster((now) => {
+      const mine = now?.orgId === orgId ? now : { orgId };
+      return { ...mine, invites: change(mine.invites ?? NO_INVITES) };
+    });
+  };
   // Counts on the tabs, so the shape of the place is readable without opening
   // each one. Absent where there is nothing to count: a "0" beside a tab that
   // is a form rather than a list is just noise.
@@ -142,15 +141,15 @@ export default function OrganizationSettings() {
   );
 
   const cuentas: Partial<Record<Pestana, number>> = {
-    members: roster?.members.length,
-    invites: roster?.invites.length,
+    members: roster?.members?.length,
+    invites: roster?.invites?.length,
     spaces: espacios,
   };
 
   const rights = useOrgsStore((s) => (current ? s.rights[current.id] : undefined));
   const canManage = !!rights?.manage;
   const myId = useAuthStore((s) => s.session?.id);
-  const iAmOut = !!roster && !members.some((m) => m.userId === myId);
+  const iAmOut = !!roster?.members && !members.some((m) => m.userId === myId);
 
   /** Put myself in this organization, as an admin. */
   const joinSelf = async () => {

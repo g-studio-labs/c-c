@@ -277,7 +277,7 @@ impl Core {
                     skills.close();
                 }
                 skills.list(&org_id).await?;
-                skills.close_if_changed();
+                skills.close_if_changed(&org_id);
                 let state = skills.state();
                 let selected = state.selected_slug.filter(|_| state.org_id.as_deref() == Some(&org_id));
                 return answer(selected.map(|slug| json!({ "slug": slug, "version": state.selected_version })));
@@ -290,11 +290,15 @@ impl Core {
             }
             OrgAsk::CreateSkill { org_id, input } => {
                 validate_skill_input(&input, true).map_err(AskError::refused)?;
-                return answer(skills.create(&org_id, &input).await?);
+                let created = skills.create(&org_id, &input).await?;
+                skills.read_again_if_changed(&org_id).await;
+                return answer(created);
             }
             OrgAsk::UpdateSkill { org_id, id, input } => {
                 validate_skill_input(&input, false).map_err(AskError::refused)?;
-                return answer(skills.update_skill(&org_id, &id, &input).await?);
+                let saved = skills.update_skill(&org_id, &id, &input).await?;
+                skills.read_again_if_changed(&org_id).await;
+                return answer(saved);
             }
             OrgAsk::EnableSkill { org_id, id, on } => return answer(skills.set_enabled(&org_id, &id, on).await?),
             OrgAsk::DeleteSkill { org_id, id } => skills.delete(&org_id, &id).await?,

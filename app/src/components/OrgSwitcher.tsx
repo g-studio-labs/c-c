@@ -56,7 +56,7 @@ export default function OrgSwitcher({ variant = "sidebar" }: { variant?: "sideba
   const createOrg = useOrgsStore((s) => s.createOrg);
   const current = orgs.find((o) => o.id === currentOrgId) ?? null;
   const { t } = useT();
-  const espacios = useTasksStore((s) => s.tree.length);
+  const espacios = useTasksStore((s) => s.tree.filter((space) => space.orgId === currentOrgId).length);
   // Rol, gente y espacios en una línea. Vivía en un bloque propio encima de
   // esta fila, que repetía el nombre de la organización dos veces seguidas; es
   // información de la misma cosa, así que va con ella.
