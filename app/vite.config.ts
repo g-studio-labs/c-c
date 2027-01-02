@@ -2,13 +2,14 @@ import path from "path";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { browserCheckPlugin } from "./web/browser-check.plugin";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(async ({ mode }) => ({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), mode === "web" && browserCheckPlugin()],
 
   // La versión web vive en cac.guz-studio.dev/app (mismo origen que la API).
   // La de escritorio se sirve desde la raíz del webview, como siempre.

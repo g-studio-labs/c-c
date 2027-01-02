@@ -1755,6 +1755,10 @@
     "loading": "Loading cac",
     "failedTitle": "cac couldn't load",
     "failedBody": "Part of the app didn't download. Check your connection and try again. Nothing you had is lost.",
-    "retry": "Try again"
+    "retry": "Try again",
+    "noWasmBody": "This browser has WebAssembly turned off, and cac can't start without it. Turn it on for this site, or use another browser. Nothing you had is lost.",
+    "oldTitle": "This browser is too old for cac",
+    "oldBody": "cac needs Safari 17.4, Chrome or Edge 119, Firefox 128, or anything newer. Update your browser, or open cac in another one.",
+    "oldPhone": "On an iPhone or iPad, Safari is updated with the system: Settings › General › Software Update."
   }
 }
