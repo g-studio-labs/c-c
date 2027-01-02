@@ -44,5 +44,7 @@ wasm-bindgen --target web --out-dir pkg --out-name cac_web "$input"
 wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
   --enable-reference-types --enable-multivalue -o pkg/cac_web_bg.opt.wasm pkg/cac_web_bg.wasm
 mv pkg/cac_web_bg.opt.wasm pkg/cac_web_bg.wasm
-if [[ -d "$types" ]]; then cp pkg/cac_web.d.ts "$types/"; fi
+# Without the hash of each crate in the names of the glue: it changes with the
+# compiler, so the copy of whoever builds with another one never matched the CI's.
+if [[ -d "$types" ]]; then sed -E 's/_[0-9a-f]{10,16}_/_/g' pkg/cac_web.d.ts >"$types/cac_web.d.ts"; fi
 wc -c pkg/cac_web_bg.wasm
