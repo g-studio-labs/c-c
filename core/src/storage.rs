@@ -4,9 +4,12 @@
 //! en Android, el llavero en iOS— y el core no elige: pide por este trait y
 //! quien lo usa lo implementa.
 
+use std::any::Any;
 use std::fs;
+use std::future::Future;
 use std::io::Write;
 use std::path::PathBuf;
+use std::pin::Pin;
 
 /// Un almacén pequeño de clave y valor.
 ///
@@ -16,6 +19,33 @@ pub trait Storage: Send + Sync {
     fn get(&self, key: &str) -> Option<String>;
     fn set(&self, key: &str, value: &str) -> Result<(), String>;
     fn remove(&self, key: &str);
+
+    /// Whether other cores write to this same storage: two tabs are two cores
+    /// over one `localStorage`. With `None` this process is the only one, and
+    /// what it holds is always the latest.
+    fn shared(&self) -> Option<&dyn SharedStorage> {
+        None
+    }
+}
+
+/// The turn to renew the session, among every core on the same storage.
+/// Dropping it gives it back.
+#[cfg(not(target_arch = "wasm32"))]
+pub type RefreshTurn = Box<dyn Any + Send>;
+#[cfg(target_arch = "wasm32")]
+pub type RefreshTurn = Box<dyn Any>;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub type RefreshTurnFuture = Pin<Box<dyn Future<Output = RefreshTurn> + Send>>;
+#[cfg(target_arch = "wasm32")]
+pub type RefreshTurnFuture = Pin<Box<dyn Future<Output = RefreshTurn>>>;
+
+/// What a storage several cores write to has to offer, so that a refresh is
+/// spent once: see `Core::refresh`.
+pub trait SharedStorage {
+    /// Waits for the turn. It has to come back by itself if whoever holds it
+    /// dies (a closed tab), or nobody else would ever renew.
+    fn refresh_turn(&self) -> RefreshTurnFuture;
 }
 
 /// El del escritorio: un fichero por clave, sólo legible por su dueño.

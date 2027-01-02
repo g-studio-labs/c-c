@@ -54,6 +54,11 @@ pub fn canonical_status(status: &str) -> &str {
     }
 }
 
+/// Done or closed, whatever name it comes with.
+pub fn is_finished(status: &str) -> bool {
+    matches!(canonical_status(status), "resolved" | "closed")
+}
+
 const STATUSES: [&str; 4] = ["pending", "in_progress", "resolved", "closed"];
 
 /// ¿Se puede pasar de `from` a `to` en esa máquina? Quedarse donde se está

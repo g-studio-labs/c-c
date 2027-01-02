@@ -17,6 +17,7 @@ use crate::tree::SpaceTree;
 /// Una instalación de la GitHub App atada a esta organización.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubInstallation {
     pub id: String,
@@ -36,12 +37,14 @@ impl GitHubInstallation {
 /// la ve un superadmin en persona.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubUnbound {
     pub installation_id: i64,
     #[serde(default)]
     pub account_login: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub repos: Vec<String>,
 }
 
@@ -55,6 +58,7 @@ impl GitHubUnbound {
 /// nada.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubRepo {
     pub id: String,
@@ -76,21 +80,27 @@ pub struct GitHubRepo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct GitHubStatus {
     /// Si el servidor tiene la App puesta. Sin ella no hay nada que conectar.
     #[serde(default)]
     pub configured: bool,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub installations: Vec<GitHubInstallation>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub repos: Vec<GitHubRepo>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub unbound: Vec<GitHubUnbound>,
 }
 
 /// Lo que cambia en un repo; lo que no se nombra se queda como estaba.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase", default)]
 pub struct RepoChange {
     pub space_id: Option<String>,
     pub bare_refs: Option<bool>,

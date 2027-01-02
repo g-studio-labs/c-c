@@ -2,6 +2,9 @@
 //! ruta se pide al desplegar un espacio y al leer un fichero, y qué queda a
 //! la vista. Cada prueba dice la rotura que atrapa.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -27,7 +30,7 @@ impl Storage for MemoryStorage {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 async fn rig() -> (MockServer, Core) {

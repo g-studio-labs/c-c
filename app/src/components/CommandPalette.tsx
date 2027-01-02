@@ -1,4 +1,5 @@
-import { useT, type MessageKey } from "@/lib/i18n";
+import type { SearchKind, SearchSection } from "cac-web";
+import { useT } from "@/lib/i18n";
 import { goInOrg } from "@/lib/ir-en-org";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -7,11 +8,10 @@ import {
   Plus, Boxes, CornerDownLeft, FileText,
 } from "lucide-react";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
-import { api } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
+import { useLocaleStore } from "@/store/locale.store";
 import { useOrgsStore } from "@/store/orgs.store";
-import type { APIResponse } from "@/types/auth";
 import { cn } from "@/lib/utils";
-import { highlightSnippet } from "@/lib/snippet";
 
 /**
  * ⌘K: one box for everything.
@@ -26,31 +26,6 @@ import { highlightSnippet } from "@/lib/snippet";
  * No message bodies beyond a one-line snippet: this is for finding a thing, not
  * for reading it somewhere it wasn't meant to be read.
  */
-
-interface Hit {
-  kind: string;
-  id: string;
-  title: string;
-  where?: string;
-  link: string;
-  /** La org de lo encontrado; vacío en una nota, que no es de ninguna. */
-  orgId?: string;
-  /** Sólo en documentación: dónde aparece lo buscado, con `**` en lo encontrado. */
-  snippet?: string;
-  /** Sólo en un acierto de la portada: en qué pestaña. */
-  tab?: string;
-}
-
-interface Results {
-  tasks: Hit[];
-  docs: Hit[];
-  notes: Hit[];
-  people: Hit[];
-  messages: Hit[];
-  dms: Hit[];
-}
-
-const VACIO: Results = { tasks: [], docs: [], notes: [], people: [], messages: [], dms: [] };
 
 /**
  * What you can do from here, as opposed to what you can find.
@@ -73,24 +48,13 @@ const ACCIONES = [
   // is two clicks away and knows the answer.
 ] as const;
 
-const GRUPOS: { key: keyof Results; labelKey: MessageKey; icon: typeof Search }[] = [
-  { key: "tasks", labelKey: "common:palette.tasks", icon: KanbanSquare },
-  // Justo detrás de las tareas: quien busca «cómo se despliega esto» está
-  // buscando documentación, y tenerla al final de cinco grupos es tenerla
-  // escondida.
-  { key: "docs", labelKey: "common:palette.docs", icon: FileText },
-  { key: "messages", labelKey: "common:palette.channels", icon: Hash },
-  { key: "dms", labelKey: "common:palette.dms", icon: MessageSquare },
-  { key: "notes", labelKey: "common:palette.notes", icon: NotebookPen },
-  { key: "people", labelKey: "common:palette.people", icon: User },
-];
-
-/** El nombre de cada pestaña de la portada, que el servidor manda por su clave. */
-const PESTANAS: Record<string, MessageKey> = {
-  overview: "work:docs.overview",
-  runbook: "work:docs.runbook",
-  decisions: "work:docs.decisions",
-  links: "work:docs.links",
+const ICONS: Record<SearchKind, typeof Search> = {
+  tasks: KanbanSquare,
+  docs: FileText,
+  channels: Hash,
+  dms: MessageSquare,
+  notes: NotebookPen,
+  people: User,
 };
 
 export default function CommandPalette({
@@ -102,23 +66,24 @@ export default function CommandPalette({
 }) {
   const { t } = useT();
   const [q, setQ] = useState("");
-  const [res, setRes] = useState<Results>(VACIO);
+  const [res, setRes] = useState<SearchSection[]>([]);
   const [loading, setLoading] = useState(false);
   const orgId = useOrgsStore((s) => s.currentOrgId);
+  const locale = useLocaleStore((s) => s.resolved);
   const navigate = useNavigate();
   const pedido = useRef(0);
 
   useEffect(() => {
     if (!open) {
       setQ("");
-      setRes(VACIO);
+      setRes([]);
       return;
     }
   }, [open]);
 
   useEffect(() => {
     if (!open || q.trim().length < 2) {
-      setRes(VACIO);
+      setRes([]);
       return;
     }
     // Debounced, and every answer carries the number of the request that asked
@@ -128,29 +93,16 @@ export default function CommandPalette({
     const t = setTimeout(async () => {
       setLoading(true);
       try {
-        const org = orgId ? `orgId=${orgId}&` : "";
-        const r = await api.get<APIResponse<Results>>(
-          `/api/v1/search/?${org}q=${encodeURIComponent(q)}`,
-          true,
-        );
-        // Sobre `VACIO`, no en su lugar.
-        //
-        // La app se instala por su cuenta y el backend despliega por la suya, así
-        // que hay ratos en que una versión nueva habla con un servidor viejo que
-        // todavía no manda alguna de estas listas. Sin esto, un campo que falta
-        // deja un `undefined` donde se espera un array y tumba la paleta entera
-        // — no la categoría nueva: **toda** la búsqueda.
-        if (mio === pedido.current) setRes({ ...VACIO, ...(r.data ?? {}) });
+        const found = await askOrg<SearchSection[]>({ ask: "search", query: q, locale, groups: false });
+        if (mio === pedido.current) setRes(found);
       } catch {
-        if (mio === pedido.current) setRes(VACIO);
+        if (mio === pedido.current) setRes([]);
       } finally {
         if (mio === pedido.current) setLoading(false);
       }
     }, 180);
     return () => clearTimeout(t);
-  }, [q, open, orgId]);
-
-  const total = GRUPOS.reduce((n, g) => n + res[g.key].length, 0);
+  }, [q, open, orgId, locale]);
 
   // En la org de lo encontrado: un directo de otra org se abre en la suya.
   const ir = (link: string, org?: string) => {
@@ -195,48 +147,57 @@ export default function CommandPalette({
                 {t("common:palette.typeTwoLetters")}
               </p>
             </>
-          ) : total === 0 && !loading ? (
+          ) : res.length === 0 && !loading ? (
             <p className="px-3 py-6 text-center text-xs text-muted-foreground">{t("common:palette.nothingFound")}</p>
           ) : (
-            GRUPOS.map((g) =>
-              res[g.key].length === 0 ? null : (
-                <section key={g.key} className="mb-1">
+            res.map((section) => {
+              const Icon = ICONS[section.kind];
+              return (
+                <section key={section.kind} className="mb-1">
                   <p className="px-3 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
-                    {t(g.labelKey)}
+                    {section.label}
                   </p>
-                  {res[g.key].map((h) => (
+                  {section.rows.map((row) => (
                     <button
-                      // Por el enlace y no por el id: dos pestañas del mismo
-                      // documento comparten id y son dos aciertos distintos, y
-                      // con la clave repetida React puede cruzar sus filas.
-                      key={`${g.key}-${h.link}`}
-                      onClick={() => ir(h.link, h.orgId)}
+                      key={row.key}
+                      onClick={() => ir(row.link, row.orgId ?? undefined)}
                       className={cn(
                         "flex w-full items-start gap-2 rounded px-3 py-1.5 text-left text-sm",
                         "hover:bg-accent",
                       )}
                     >
-                      <g.icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                      <Icon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
                       <span className="min-w-0 flex-1">
                         <span className="flex items-center gap-2">
-                          <span className="min-w-0 flex-1 truncate">{h.title}</span>
-                          {h.where && (
+                          <span className="min-w-0 flex-1 truncate">{row.title}</span>
+                          {row.place && (
                             <span className="max-w-[45%] shrink-0 truncate text-xs text-muted-foreground">
-                              {h.tab && h.tab in PESTANAS ? t(PESTANAS[h.tab]) : h.where}
+                              {row.place}
                             </span>
                           )}
                         </span>
-                        {h.snippet && (
+                        {row.snippet.length > 0 && (
                           <span className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">
-                            {highlightSnippet(h.snippet)}
+                            {row.snippet.map((part, i) =>
+                              part.found ? (
+                                <mark
+                                  key={i}
+                                  className="rounded-sm bg-yellow-200/70 px-0.5 text-foreground dark:bg-yellow-500/30"
+                                >
+                                  {part.text}
+                                </mark>
+                              ) : (
+                                part.text
+                              ),
+                            )}
                           </span>
                         )}
                       </span>
                     </button>
                   ))}
                 </section>
-              ),
-            )
+              );
+            })
           )}
         </div>
       </DialogContent>

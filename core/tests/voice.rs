@@ -1,13 +1,16 @@
 //! La voz contra un servidor de mentira y un motor de mentira. Cada prueba
 //! dice la rotura que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cac_core::{voice_tiles, Config, Core, Locale, Publishing, ScreenSource, ScreenSources, ServerEvent, Session, Storage, VideoSource, VoiceEngine, VoiceEvent, VoiceFocus, VoiceFuture, VoiceLayout, VoicePhase, VoiceState};
+use cac_core::{voice_tiles, GuestEntry, Config, Core, Locale, Publishing, ScreenSource, ScreenSources, ServerEvent, Session, Storage, VideoSource, VoiceEngine, VoiceEvent, VoiceFocus, VoiceFuture, VoiceLayout, VoicePhase, VoiceState};
 use serde_json::{json, Value};
-use wiremock::matchers::{method, path, path_regex};
+use wiremock::matchers::{method, path, path_regex, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[path = "support/gated.rs"]
@@ -120,7 +123,7 @@ struct Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn token(space: &str) -> Value {
@@ -129,6 +132,16 @@ fn token(space: &str) -> Value {
 
 /// Cuánto suena un timbre en estas pruebas.
 const RING_FOR: Duration = Duration::from_millis(150);
+
+/// Lo que se le dijo al motor del audio, en orden.
+fn audio(rig: &Rig) -> Vec<String> {
+    rig.engine.calls().into_iter().filter(|call| call.starts_with("mic ") || call.starts_with("deaf ")).collect()
+}
+
+/// Las salas a las que se entró o de las que se salió, sin lo del audio.
+fn rooms(rig: &Rig) -> Vec<String> {
+    rig.engine.calls().into_iter().filter(|call| call.starts_with("join ") || call == "leave").collect()
+}
 
 async fn rig() -> Rig {
     rig_polling_every(Duration::from_millis(60)).await
@@ -164,6 +177,7 @@ async fn rig_with(every: Duration, gated: bool) -> Rig {
     let mut config = Config::new(proxy.as_ref().map_or_else(|| server.uri(), GatedProxy::uri));
     config.voice_presence_every = every;
     config.ring_for = RING_FOR;
+    config.guest_chat_every = Duration::from_millis(40);
     let storage = Arc::new(MemoryStorage::default());
     let core = Core::new(config, storage.clone(), Arc::new(Quiet)).unwrap();
     let ana = serde_json::from_value(json!({ "id": "u1", "username": "ana", "name": "Ana Ruiz" })).unwrap();
@@ -237,7 +251,7 @@ async fn joining_a_channel_fills_the_room() {
     let now = state(&rig);
     assert_eq!((now.phase, now.space_id.as_deref(), now.me.as_deref(), now.mic), (VoicePhase::In, Some("a"), Some("u1"), true));
     assert_eq!(now.space_name.as_deref(), Some("Canal a"), "el nombre que da el pase si la lista no lo sabe");
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true"]);
+    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true", "deaf false", "mic true"], "el micrófono se abre al terminar de entrar");
 
     let voice = rig.core.voice();
     voice.engine_event(VoiceEvent::Joined { identity: "u2".into(), name: "Luis".into() });
@@ -252,6 +266,121 @@ async fn joining_a_channel_fills_the_room() {
     voice.engine_event(VoiceEvent::Left { identity: "u2".into() });
     let now = state(&rig);
     assert!(now.people.is_empty() && now.speaking.is_empty() && now.muted.is_empty());
+}
+
+/// Lo que se elige mientras conecta vale al entrar: silenciado, o sordo.
+///
+/// Roturas que atrapa: abrir el micrófono al terminar de conectar sin mirar
+/// lo elegido; que la sala diga una cosa y el motor haga otra; perder la
+/// sordera; que tu recuadro no salga mudo.
+#[tokio::test]
+async fn what_you_choose_while_connecting_holds_once_inside() {
+    for deafen in [false, true] {
+        let rig = rig().await;
+        *rig.engine.delay.lock().unwrap() = Duration::from_millis(80);
+        let voice = rig.core.voice();
+        let joining = tokio::spawn(async move { voice.join_channel("a", None, None).await });
+        wait_until("conectando", || rig.engine.calls().len() == 1).await;
+        if deafen {
+            rig.core.voice().toggle_deaf();
+        } else {
+            rig.core.voice().toggle_mic();
+        }
+        joining.await.unwrap();
+
+        let now = state(&rig);
+        assert_eq!((now.phase, now.mic, now.deaf), (VoicePhase::In, false, deafen));
+        assert_eq!(now.muted.get("u1"), Some(&true), "tu recuadro sale mudo");
+        assert_eq!(audio(&rig), [format!("deaf {deafen}"), "mic false".to_string()], "y al motor nunca se le pide abrirlo");
+
+        rig.core.voice().toggle_mic();
+        assert_eq!(audio(&rig).last().unwrap(), "mic true", "abrirlo sigue siendo un gesto tuyo");
+    }
+}
+
+/// Quien se silenció sigue silenciado al pasar a otra sala, y al volver tras
+/// una que se cayó o no conectó. Colgar a mano sí lo olvida.
+///
+/// Roturas que atrapa: abrir el micrófono al cambiar de sala, al seguir una
+/// mudanza o al reintentar; arrastrarlo para siempre a la siguiente llamada.
+#[tokio::test]
+async fn muting_yourself_outlives_the_room() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.toggle_deaf();
+    voice.join_channel("b", None, None).await;
+    assert_eq!((state(&rig).mic, state(&rig).deaf), (false, true), "al cambiar de canal");
+    voice.join_meeting("m1").await;
+    assert_eq!((state(&rig).mic, state(&rig).deaf), (false, true), "al pasar a una reunión");
+
+    voice.engine_event(VoiceEvent::Disconnected { reason: "SignalClose".into() });
+    voice.join_channel("a", None, None).await;
+    assert!(!state(&rig).mic, "al volver tras un corte");
+
+    *rig.engine.fail.lock().unwrap() = Some("voice-connect".into());
+    voice.join_channel("b", None, None).await;
+    *rig.engine.fail.lock().unwrap() = None;
+    voice.join_channel("b", None, None).await;
+    assert!(!state(&rig).mic, "al reintentar una que no conectó");
+    assert_eq!(audio(&rig).iter().filter(|call| *call == "mic true").count(), 1, "sólo la primera entrada lo abrió");
+
+    voice.leave().await;
+    voice.join_channel("a", None, None).await;
+    assert!(state(&rig).mic, "colgar acaba la llamada, y con ella lo elegido");
+}
+
+/// Dejar de ver la app apaga tu cámara, encendida o arrancando, y se dice.
+/// Vuelve sólo si la enciendes tú.
+///
+/// Roturas que atrapa: que siga encendida; no decirlo; que un «encendida»
+/// que se cruza la dé por buena sin que el motor la apague; decirlo sin que
+/// hubiera cámara; que el aviso se quede al encenderla, o que se encienda
+/// sola.
+#[tokio::test]
+async fn a_camera_nobody_is_looking_at_turns_off() {
+    let rig = rig().await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.pause_camera();
+    assert!(!state(&rig).camera_paused && !rig.engine.calls().iter().any(|call| call.starts_with("camera")), "sin cámara no hay nada que apagar");
+
+    for started in [false, true] {
+        voice.toggle_camera();
+        assert!(!state(&rig).camera_paused, "encenderla quita el aviso");
+        if started {
+            voice.engine_event(own("u1", VideoSource::Camera, true));
+        }
+        voice.pause_camera();
+        let now = state(&rig);
+        assert_eq!((now.camera, now.camera_paused, now.cameras.len()), (Publishing::Off, true, 0));
+        assert_eq!(rig.engine.calls().last().unwrap(), "camera false");
+    }
+}
+
+/// Dos timbres seguidos: cada botón es del timbre que enseñaba.
+///
+/// Roturas que atrapa: entrar a la sala del que llegó después; rechazar al
+/// que no se vio; llevarse la tarjeta del otro.
+#[tokio::test]
+async fn each_ring_button_is_for_the_ring_it_showed() {
+    let rig = rig().await;
+    let ring = |space: &str, from: &str| {
+        let expires = (chrono::Utc::now() + chrono::Duration::seconds(30)).to_rfc3339();
+        event("voice.ring", json!({ "ringId": format!("r-{space}-{from}"), "spaceId": space, "orgId": "o1", "spaceName": "Canal", "from": { "id": from, "name": "Luis" }, "expiresAt": expires }))
+    };
+    rig.core.stream().deliver(ring("a", "u2"));
+    let seen = state(&rig).incoming.unwrap();
+    rig.core.stream().deliver(ring("b", "u3"));
+
+    rig.core.voice().decline_ring(seen.clone()).await;
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/a/voice/ring/u2/decline").await.len(), 1);
+    assert_eq!(state(&rig).incoming.map(|ring| ring.space_id).as_deref(), Some("b"), "el otro sigue sonando");
+
+    rig.core.voice().accept_ring(seen).await;
+    let now = state(&rig);
+    assert_eq!((now.phase, now.space_id.as_deref()), (VoicePhase::In, Some("a")));
+    assert_eq!(now.incoming.map(|ring| ring.space_id).as_deref(), Some("b"));
 }
 
 /// Ensordecer silencia también el micrófono, y quitarlo no lo reabre.
@@ -270,7 +399,7 @@ async fn undeafening_does_not_reopen_the_mic() {
     rig.core.voice().toggle_deaf();
     let now = state(&rig);
     assert!(!now.deaf && !now.mic, "el micrófono sigue cerrado");
-    assert_eq!(rig.engine.calls()[1..], ["deaf true", "mic false", "deaf false"]);
+    assert_eq!(audio(&rig)[2..], ["deaf true", "mic false", "deaf false", "mic false"]);
 
     rig.core.voice().toggle_mic();
     assert!(state(&rig).mic);
@@ -287,9 +416,9 @@ async fn one_room_at_a_time() {
     let rig = rig().await;
     rig.core.voice().join_channel("a", None, None).await;
     rig.core.voice().join_channel("a", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true"]);
     rig.core.voice().join_channel("b", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=true", "leave", "join wss://sfu t-b noise=true"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true", "leave", "join wss://sfu t-b noise=true"]);
     assert_eq!(state(&rig).space_id.as_deref(), Some("b"));
 }
 
@@ -316,7 +445,8 @@ async fn a_late_connection_is_hung_up() {
 ///
 /// Roturas que atrapa: perder de qué canal es el error (el botón de cada
 /// canal se pintaría en rojo); seguir «dentro» tras un corte; enseñar el
-/// motivo crudo de LiveKit.
+/// motivo crudo de LiveKit; no soltar el motor cuando entrar falla (se
+/// quedaría con lo que hubiera abierto).
 #[tokio::test]
 async fn failures_say_what_and_where() {
     let rig = rig().await;
@@ -326,6 +456,7 @@ async fn failures_say_what_and_where() {
     assert_eq!(now.phase, VoicePhase::Out);
     let error = now.error.unwrap();
     assert_eq!((error.code.as_str(), error.space_id.as_deref()), ("voice-no-mic", Some("a")));
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=true", "leave"], "the engine lets go of what it opened");
 
     *rig.engine.fail.lock().unwrap() = None;
     rig.core.voice().join_channel("b", None, None).await;
@@ -361,7 +492,7 @@ async fn a_moved_call_is_followed() {
     assert_eq!((now.meet_id.as_deref(), now.space_id.as_deref(), now.title.as_deref()), (Some("m1"), None, Some("Con el cliente")));
     assert_eq!(now.meet_space_id.as_deref(), Some("a"));
     assert_eq!(now.moved.unwrap().invite_id, "m1");
-    assert_eq!(rig.engine.calls().last().unwrap(), "join wss://sfu t-meet noise=true");
+    assert_eq!(rooms(&rig).last().unwrap(), "join wss://sfu t-meet noise=true");
 
     rig.core.voice().clear_moved();
     rig.core.voice().join_channel("a", None, None).await;
@@ -556,12 +687,12 @@ async fn being_rung() {
     assert!(state(&rig).incoming.is_none(), "colgó quien llamaba");
 
     rig.core.stream().deliver(ring("b", "u2", 5_000));
-    rig.core.voice().decline_ring().await;
+    rig.core.voice().decline_ring(state(&rig).incoming.unwrap()).await;
     assert_eq!(requests(&rig.server, "POST", "/api/v1/task-spaces/b/voice/ring/u2/decline").await.len(), 1);
     assert!(state(&rig).incoming.is_none());
 
     rig.core.stream().deliver(ring("a", "u2", 5_000));
-    rig.core.voice().accept_ring().await;
+    rig.core.voice().accept_ring(state(&rig).incoming.unwrap()).await;
     let now = state(&rig);
     assert_eq!((now.phase, now.space_id.as_deref(), now.incoming.is_none()), (VoicePhase::In, Some("a"), true));
 
@@ -572,9 +703,11 @@ async fn being_rung() {
     let expires = (chrono::Utc::now() + chrono::Duration::seconds(5)).to_rfc3339();
     rig.core.stream().deliver(event("voice.ring", json!({ "ringId": "r-meet", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u2", "name": "Luis" }, "expiresAt": expires, "inviteId": "m1", "title": "Con el cliente" })));
     assert!(state(&rig).incoming.is_some(), "estar en el canal no es estar en su reunión");
-    rig.core.voice().accept_ring().await;
+    rig.core.voice().accept_ring(state(&rig).incoming.unwrap()).await;
     let now = state(&rig);
     assert_eq!((now.meet_id.as_deref(), now.space_id.as_deref()), (Some("m1"), None));
+    rig.core.stream().deliver(event("voice.ring", json!({ "ringId": "r-again", "spaceId": "a", "orgId": "o1", "spaceName": "Canal", "from": { "id": "u3", "name": "Eva" }, "expiresAt": expires, "inviteId": "m1", "title": "Con el cliente" })));
+    assert!(state(&rig).incoming.is_none(), "ya estás en esa reunión");
 }
 
 /// En una llamada no suena ningún aviso: se metería en lo que oyes.
@@ -599,7 +732,7 @@ async fn noise_suppression_is_remembered() {
     let again = Core::new(Config::new(rig.server.uri()), rig.storage.clone(), Arc::new(Quiet)).unwrap();
     assert!(!again.voice().state().noise_suppression, "al volver a abrir la app");
     rig.core.voice().join_channel("a", None, None).await;
-    assert_eq!(rig.engine.calls(), ["join wss://sfu t-a noise=false"]);
+    assert_eq!(rooms(&rig), ["join wss://sfu t-a noise=false"]);
     rig.core.voice().set_noise_suppression(true);
     assert_eq!(rig.engine.calls().last().unwrap(), "noise true");
 }
@@ -817,9 +950,9 @@ async fn clicking_a_tile_takes_it_to_the_stage_and_back() {
     assert_eq!((now.focus, now.faces_out), (None, false));
 }
 
-/// Lo que se le pidió al motor después de entrar.
+/// Lo que se le pidió al motor después de entrar, sin lo del audio.
 fn after_join(rig: &Rig) -> Vec<String> {
-    rig.engine.calls().into_iter().filter(|call| !call.starts_with("join")).collect()
+    rig.engine.calls().into_iter().filter(|call| !call.starts_with("join ") && !call.starts_with("mic ") && !call.starts_with("deaf ")).collect()
 }
 
 fn own(identity: &str, source: VideoSource, enabled: bool) -> VoiceEvent {
@@ -1418,7 +1551,7 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
     let rig = rig().await;
     let created = json!({ "id": "m1", "orgId": "o1", "spaceId": "a", "title": "Con el cliente", "expiresAt": "2026-12-06T10:00:00Z", "link": "tok" });
     Mock::given(method("POST")).and(path("/api/v1/call-invites")).respond_with(ok(created)).mount(&rig.server).await;
-    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/participants/guest%3Ag1/remove")).respond_with(ok(json!(null))).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/call-invites/m1/participants/guest:g1/remove")).respond_with(ok(json!(null))).mount(&rig.server).await;
 
     assert!(rig.core.voice().invite_from_call("Con el cliente", 24).await.is_err(), "sin llamada");
     assert!(rig.core.voice().remove_guest("guest:g1").await.is_err(), "sin reunión");
@@ -1436,7 +1569,7 @@ async fn inviting_from_a_call_moves_it_and_a_guest_can_be_removed() {
 
     assert!(rig.core.voice().remove_guest("u2").await.is_err(), "un compañero no es un invitado");
     rig.core.voice().remove_guest("guest:g1").await.unwrap();
-    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest%3Ag1/remove").await.len(), 1);
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/call-invites/m1/participants/guest:g1/remove").await.len(), 1);
 }
 
 /// El enlace de invitado se pide a la reunión en la que estás y va a la web
@@ -1493,4 +1626,211 @@ async fn declining_elsewhere_silences_this_card() {
     assert!(state(&rig).incoming.is_some(), "el rechazo del canal no calla la reunión");
     rig.core.stream().deliver(event("voice.ring.declined", json!({ "spaceId": "a", "from": "u2", "inviteId": "m1" })));
     assert!(state(&rig).incoming.is_none());
+}
+
+/// Rotura que atrapa: salir de cac y seguir dentro de la llamada, con el
+/// micrófono abierto y nadie en la pantalla.
+#[tokio::test]
+async fn signing_out_hangs_up_the_call() {
+    let rig = rig().await;
+    rig.core.voice().join_channel("a", None, None).await;
+    assert_eq!(state(&rig).phase, VoicePhase::In);
+    rig.core.logout().await;
+    wait_until("el motor cuelga", || rig.engine.calls().last().map(String::as_str) == Some("leave")).await;
+    assert_eq!(state(&rig), VoiceState::default());
+}
+
+fn guest_entry() -> GuestEntry {
+    GuestEntry { url: "wss://sfu".into(), token: "t-guest".into(), identity: "guest:g1".into(), pass: "pass-1".into(), title: "With a client".into(), invite_token: "link-1".into(), mic: true, camera: false }
+}
+
+async fn public_chat(rig: &Rig) {
+    let said = json!([
+        { "id": "c1", "sessionId": "cs1", "authorGuestId": "g1", "authorName": "Marta", "body": "mine", "createdAt": "2026-12-05T10:00:00Z" },
+        { "id": "c2", "sessionId": "cs1", "authorUserId": "u2", "authorName": "Luis", "body": "theirs", "createdAt": "2026-12-05T10:00:00Z" },
+    ]);
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat")).respond_with(ok(json!([]))).up_to_n_times(1).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat")).respond_with(ok(said)).mount(&rig.server).await;
+    Mock::given(method("POST")).and(path("/api/v1/public/calls/chat/send")).respond_with(ok(json!(null))).mount(&rig.server).await;
+}
+
+/// Someone from outside comes in with what the public door gave them: nothing
+/// is asked with a session, and what they chose before coming in holds from
+/// the first moment.
+///
+/// Breakages it catches: asking the pass of a member; coming in with the
+/// microphone open after closing it; leaving the camera off; sending a token.
+#[tokio::test]
+async fn a_guest_comes_in_as_they_chose_and_without_a_session() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    let before = rig.server.received_requests().await.unwrap().len();
+    rig.core.voice().join_as_guest(GuestEntry { mic: false, camera: true, ..guest_entry() }).await;
+
+    let now = state(&rig);
+    assert_eq!((now.phase, now.visitor, now.mic, now.camera), (VoicePhase::In, true, false, Publishing::Starting));
+    assert_eq!((now.title.as_deref(), now.meet_id, now.space_id), (Some("With a client"), None, None));
+    assert_eq!(rooms(&rig), ["join wss://sfu t-guest noise=true"]);
+    assert_eq!(audio(&rig), ["deaf false", "mic false"]);
+    let asked: Vec<_> = rig.server.received_requests().await.unwrap().split_off(before);
+    assert!(!asked.is_empty(), "the chat is asked for");
+    for request in asked {
+        assert!(request.url.path().starts_with("/api/v1/public/"), "{}", request.url);
+        assert!(!request.headers.contains_key("authorization"), "{}", request.url);
+    }
+}
+
+/// The chat of a guest: with the link and the pass, asked for again only while
+/// the panel is open, and what they wrote is not news.
+///
+/// Breakages it catches: going on asking after closing the panel or hanging
+/// up; counting one's own as unread; sending it as a member.
+#[tokio::test]
+async fn a_guest_reads_and_writes_the_chat_with_their_pass() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    async fn reads(rig: &Rig) -> usize {
+        requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len()
+    }
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    assert!(state(&rig).guest_chat);
+    assert_eq!(reads(&rig).await, 1, "closed, it is asked for once");
+
+    rig.core.voice().load_chat().await;
+    assert_eq!(state(&rig).chat.unread, 1, "only the one from the other");
+
+    rig.core.voice().set_chat_open(true);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(reads(&rig).await >= 4, "open, it is asked for on its own");
+    rig.core.voice().set_chat_open(false);
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let closed = reads(&rig).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(reads(&rig).await, closed, "closed, it stops");
+
+    rig.core.voice().send_chat(" hello ").await.unwrap();
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/public/calls/chat/send").await, [json!({ "token": "link-1", "pass": "pass-1", "body": "hello" })]);
+
+    rig.core.voice().set_chat_open(true);
+    rig.core.voice().leave().await;
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let left = reads(&rig).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(reads(&rig).await, left, "outside, it stops");
+}
+
+/// When a guest is cut off, the screen of after still knows which call it was;
+/// hanging up forgets it, and a member who comes in later is not a guest.
+///
+/// Breakages it catches: emptying everything on a cut; a member reading the
+/// chat with the pass of whoever was before.
+#[tokio::test]
+async fn a_guest_who_is_cut_off_keeps_the_call_it_was() {
+    let rig = rig().await;
+    public_chat(&rig).await;
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    rig.core.voice().engine_event(VoiceEvent::Disconnected { reason: "ParticipantRemoved".into() });
+    let now = state(&rig);
+    assert_eq!((now.phase, now.visitor, now.guest_chat), (VoicePhase::Out, true, false));
+    assert_eq!(now.title.as_deref(), Some("With a client"));
+    assert_eq!(now.error.unwrap().code, "voice-removed");
+
+    Mock::given(method("GET")).and(path("/api/v1/call-sessions/cs1/messages")).respond_with(ok(json!([]))).mount(&rig.server).await;
+    let before = requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len();
+    rig.core.voice().join_meeting("m1").await;
+    assert!(!state(&rig).visitor);
+    assert_eq!(requests(&rig.server, "GET", "/api/v1/call-sessions/cs1/messages").await.len(), 1);
+    assert_eq!(requests(&rig.server, "POST", "/api/v1/public/calls/chat").await.len(), before);
+
+    rig.core.voice().join_as_guest(guest_entry()).await;
+    rig.core.voice().leave().await;
+    assert!(!state(&rig).visitor, "hanging up is not being cut off");
+}
+
+/// A screen that keeps its own organization says which one it looks at. What
+/// there was of the one before is not painted, and letting go stops asking.
+///
+/// Breakages it catches: asking for the organization of the core instead; not
+/// asking right away on a change; counting a change as the first to watch.
+#[tokio::test]
+async fn the_occupancy_is_of_the_organization_one_says() {
+    let rig = rig_polling_every(Duration::from_secs(60)).await;
+    let voice = rig.core.voice();
+    voice.watch_org("o2");
+    wait_until("the occupancy of o2", || state(&rig).occupancy.contains_key("a")).await;
+    voice.watch_org("o3");
+    until_asked(&rig.server, 2, "o3 without waiting for the next round").await;
+    let organizations: Vec<_> = rig.server.received_requests().await.unwrap().into_iter().filter(|r| r.url.path().ends_with("voice-presence")).map(|r| r.url.query().unwrap().to_string()).collect();
+    assert_eq!(organizations, ["orgId=o2", "orgId=o3"]);
+
+    let quick = rig_polling_every(Duration::from_millis(20)).await;
+    let voice = quick.core.voice();
+    voice.watch_org("o2");
+    voice.watch_org("o2");
+    voice.stop_watching();
+    let so_far = asked(&quick.server).await;
+    until_asked(&quick.server, so_far + 2, "one still looks").await;
+    voice.stop_watching();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let stopped = asked(&quick.server).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(asked(&quick.server).await, stopped);
+}
+
+/// Changing organization while the one before is on its way: what arrives late
+/// does not go over what there is of the new one.
+///
+/// Breakage it catches: keeping whatever arrives last.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_occupancy_of_another_organization_arrives_late() {
+    let rig = rig_with(Duration::from_secs(60), true).await;
+    let gate = Gate::default();
+    rig.server.reset().await;
+    let of = |id: &str| json!({ id: [{ "identity": "u2", "name": "Luis" }] });
+    Mock::given(method("GET")).and(path("/api/v1/chat/voice-presence")).and(query_param("orgId", "o1")).respond_with(gate.hold(ok(of("old")))).mount(&rig.server).await;
+    Mock::given(method("GET")).and(path("/api/v1/chat/voice-presence")).and(query_param("orgId", "o2")).respond_with(ok(of("new"))).mount(&rig.server).await;
+
+    let voice = rig.core.voice();
+    let late = tokio::spawn(async move { voice.refresh_occupancy().await });
+    gated::until("the one of o1, held", || gate.held() == 1).await;
+    rig.core.voice().watch_org("o2");
+    wait_until("the occupancy of o2", || state(&rig).occupancy.contains_key("new")).await;
+    gate.open();
+    late.await.unwrap();
+    assert_eq!(state(&rig).occupancy.into_keys().collect::<Vec<_>>(), ["new"]);
+}
+
+/// A question that fails says nothing and takes nobody away.
+///
+/// Breakage it catches: painting every channel empty with each blink of the
+/// network.
+#[tokio::test]
+async fn an_occupancy_that_does_not_arrive_keeps_the_last_one() {
+    let rig = rig_polling_every(Duration::from_millis(20)).await;
+    rig.core.voice().watch_org("o1");
+    wait_until("the occupancy", || state(&rig).occupancy.contains_key("a")).await;
+    rig.server.reset().await;
+    until_asked(&rig.server, 2, "asked again, and refused").await;
+    assert!(state(&rig).occupancy.contains_key("a"));
+    assert!(state(&rig).error.is_none());
+}
+
+/// The desktop screen loads again over a call that goes on: it is found small,
+/// and nobody of the screen of before keeps watching.
+///
+/// Breakages it catches: hanging up; taking the whole screen; asking forever
+/// for who is no longer looking.
+#[tokio::test]
+async fn a_screen_that_loads_again_finds_the_call_small() {
+    let rig = rig_polling_every(Duration::from_millis(20)).await;
+    let voice = rig.core.voice();
+    voice.join_channel("a", None, None).await;
+    voice.watch_org("o1");
+    voice.screen_opened();
+    let now = state(&rig);
+    assert_eq!((now.phase, now.stage_open, now.space_id.as_deref()), (VoicePhase::In, false, Some("a")));
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let stopped = asked(&rig.server).await;
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert_eq!(asked(&rig.server).await, stopped);
 }

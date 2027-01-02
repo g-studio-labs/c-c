@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Core;
+use crate::{ApiError, Core};
 
 const STORAGE_KEY: &str = "orgs";
 
@@ -14,6 +14,7 @@ const STORAGE_KEY: &str = "orgs";
 /// `domain.OrganizationResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct Organization {
     pub id: String,
@@ -43,6 +44,7 @@ pub struct Organization {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgsState {
     pub orgs: Vec<Organization>,
@@ -59,8 +61,12 @@ pub struct OrgsState {
 /// catálogo: «1 espacio» y «2 espacios» no se diferencian en una ese en todos
 /// los idiomas.
 pub fn org_hint(org: &Organization, spaces: usize, locale: crate::texts::Locale) -> String {
+    let key = format!("common:roles.{}", org.role);
     let mut role = org.role.clone();
-    if let Some(first) = role.get_mut(0..1) {
+    if crate::texts::has_text(&key) {
+        role = crate::texts::text(locale, &key);
+    } else if let Some(first) = role.get_mut(0..1) {
+        // Un papel que el catálogo no conoce se enseña como venga.
         first.make_ascii_uppercase();
     }
     let members = (org.member_count > 0).then(|| crate::texts::text_count(locale, "common:count.members", org.member_count));
@@ -92,6 +98,9 @@ impl OrgsState {
 #[serde(rename_all = "camelCase")]
 struct Remembered {
     current_org_id: Option<String>,
+    /// Whose it was. Missing in what an older version stored.
+    #[serde(default)]
+    person: Option<String>,
 }
 
 /// Las organizaciones de este core.
@@ -101,22 +110,22 @@ pub struct Orgs {
 
 impl Core {
     pub fn orgs(&self) -> Orgs {
-        Orgs { core: self.clone() }
+        Orgs { core: self.seated() }
     }
 }
 
 impl Orgs {
     pub fn state(&self) -> OrgsState {
-        self.core.inner.orgs.lock().expect("orgs lock").clone()
+        self.core.own().orgs.lock().expect("orgs lock").clone()
     }
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut OrgsState)) {
         let state = {
-            let mut state = self.core.inner.orgs.lock().expect("orgs lock");
+            let mut state = self.core.own().orgs.lock().expect("orgs lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.orgs_changed(state);
+        self.core.tell(|to| to.orgs_changed(state));
     }
 
     /// Pone la organización tal como la dejó un cambio.
@@ -132,7 +141,21 @@ impl Orgs {
     pub(crate) fn restore(&self) {
         let Some(raw) = self.core.inner.storage.get(STORAGE_KEY) else { return };
         let Ok(saved) = serde_json::from_str::<Remembered>(&raw) else { return };
-        self.core.inner.orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
+        let me = self.core.session().map(|session| session.id);
+        if saved.person.is_some() && saved.person != me {
+            return;
+        }
+        self.core.own().orgs.lock().expect("orgs lock").current_org_id = saved.current_org_id;
+    }
+
+    /// The one another app remembered, if the core has none yet. Whether it is
+    /// theirs is known when they load.
+    pub(crate) fn take_remembered(&self, org_id: &str) {
+        if org_id.is_empty() || self.state().current_org_id.is_some() {
+            return;
+        }
+        self.update(|state| state.current_org_id = Some(org_id.to_string()));
+        self.remember();
     }
 
     pub(crate) fn remember_current(&self) {
@@ -140,9 +163,9 @@ impl Orgs {
     }
 
     fn remember(&self) {
-        let saved = Remembered { current_org_id: self.state().current_org_id };
+        let saved = Remembered { current_org_id: self.state().current_org_id, person: self.core.session().map(|session| session.id) };
         if let Ok(raw) = serde_json::to_string(&saved) {
-            let _ = self.core.inner.storage.set(STORAGE_KEY, &raw);
+            self.core.remember(STORAGE_KEY, &raw);
         }
     }
 
@@ -152,12 +175,18 @@ impl Orgs {
     /// o es la primera vez— la primera de la lista. Quedarse con una que ya
     /// no es suya dejaría todas las pantallas pidiendo datos de una
     /// organización que el servidor le niega.
+    ///
+    /// Un fallo queda en el estado.
     pub async fn load(&self) {
+        let _ = self.try_load().await;
+    }
+
+    pub(crate) async fn try_load(&self) -> Result<(), ApiError> {
         self.update(|state| {
             state.loading = true;
             state.error = None;
         });
-        match self.core.get::<Vec<Organization>>("/api/v1/organizations/").await {
+        match self.core.get_list::<Organization>("/api/v1/organizations/").await {
             Ok(orgs) => {
                 self.update(|state| {
                     let still_mine = state
@@ -171,13 +200,20 @@ impl Orgs {
                     state.loading = false;
                 });
                 self.remember();
+                Ok(())
             }
             // La lista que hubiera se queda: un fallo de red no es «no
             // perteneces a ninguna».
-            Err(error) => self.update(|state| {
-                state.error = Some(error.to_string());
-                state.loading = false;
-            }),
+            Err(error) => {
+                self.update(|state| {
+                    state.error = Some(error.to_string());
+                    state.loading = false;
+                });
+                if !self.core.is_gone() {
+                    self.core.stream().heal_orgs();
+                }
+                Err(error)
+            }
         }
     }
 
@@ -214,8 +250,10 @@ mod hint_tests {
     #[test]
     fn an_organization_says_who_you_are_and_how_big_it_is() {
         assert_eq!(org_hint(&org("admin", 5), 12, Locale::Es), "Admin · 5 miembros · 12 espacios");
-        assert_eq!(org_hint(&org("member", 1), 1, Locale::Es), "Member · 1 miembro · 1 espacio");
-        assert_eq!(org_hint(&org("viewer", 0), 0, Locale::Es), "Viewer");
+        assert_eq!(org_hint(&org("member", 1), 1, Locale::Es), "Miembro · 1 miembro · 1 espacio");
+        assert_eq!(org_hint(&org("viewer", 1), 0, Locale::En), "Viewer · 1 member");
+        assert_eq!(org_hint(&org("owner", 0), 0, Locale::Es), "Owner", "uno que el catálogo no conoce");
+        assert_eq!(org_hint(&org("viewer", 0), 0, Locale::Es), "Lector");
         assert_eq!(org_hint(&org("", 2), 0, Locale::En), "2 members");
     }
 

@@ -9,7 +9,7 @@
 //! El valor del token sólo existe en la respuesta de crearlo: el servidor no
 //! lo guarda. Aquí va envuelto en [`TokenValue`], que no se deja imprimir.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 use crate::Core;
@@ -122,7 +122,8 @@ struct TokenWire {
 }
 
 /// La identidad con que habla un token (`domain.TokenAgent`).
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(default)]
 pub struct TokenAgent {
     pub name: String,
@@ -159,12 +160,14 @@ pub fn normalize_agent_name(raw: &str) -> Result<String, AgentNameProblem> {
 
 /// Un token personal ya creado, como lo lista el servidor: sin su valor, que
 /// el servidor no guarda. `preview` es el comienzo que enseña para reconocerlo.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersonalToken {
     pub id: String,
     pub name: String,
     pub preview: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub scopes: Vec<String>,
     pub created_at: String,
     pub last_used_at: Option<String>,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, MailPlus } from "lucide-react";
 import { toast } from "sonner";
 
@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { offerAccountLink } from "@/lib/account-link-toast";
 import { codigoDe } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
 import { useT } from "@/lib/i18n";
@@ -49,6 +50,15 @@ export default function OrgCreateAccount({
   const [busy, setBusy] = useState(false);
   const [manual, setManual] = useState<{ name: string; link: string } | null>(null);
 
+  // Another organization may be chosen before it answers, and this goes away.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
   const ready = name.trim() !== "" && EMAIL.test(email.trim()) && !busy;
 
   const submit = async () => {
@@ -61,14 +71,14 @@ export default function OrgCreateAccount({
       } else if (out.emailSent) {
         toast.success(t("common:account.created", { email: email.trim() }));
       } else if (out.link) {
-        setManual({ name: name.trim(), link: out.link });
+        if (here.current) setManual({ name: name.trim(), link: out.link });
+        else offerAccountLink(t, out.link, name.trim());
       }
       setName("");
       setEmail("");
       onDone();
     } catch (e) {
-      const code = codigoDe(e) || (e instanceof Error ? e.message : "");
-      toast.error(phraseFor(code, t("errors:account-failed")));
+      toast.error(phraseFor(codigoDe(e), t("errors:account-failed")));
     } finally {
       setBusy(false);
     }

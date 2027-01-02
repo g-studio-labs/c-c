@@ -9,8 +9,8 @@ import { useVoice } from "@/store/voice.store";
  * La llamada del canal se mudó a una reunión con gente de fuera, y tú con
  * ella: te lleva a su pantalla y dice por qué has cambiado de sala.
  *
- * El cambio de sala lo hace la store (`seguirMudanza`, o `entrar` cuando
- * llegas tarde); esto sólo pone la pantalla, porque la store no tiene router.
+ * El cambio de sala lo hace el core (`core/src/voice.rs`); esto sólo pone la
+ * pantalla.
  * Sin el aviso, verte de pronto en otra llamada parecería un fallo.
  *
  * Monta una vez, en el layout, como `IncomingCall`: la mudanza llega estés

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { adoptServerLocale, chooseLocale } from "@/lib/locale-sync";
 import { useLocaleStore } from "@/store/locale.store";
-import { api } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 
 /**
  * El idioma va y viene entre la máquina y el servidor.
@@ -13,12 +13,12 @@ import { api } from "@/lib/api";
  * idioma correcto en esta máquina— y aparece días después en otra.
  */
 
-vi.mock("@/lib/api", () => ({ api: { patch: vi.fn(() => Promise.resolve({})) } }));
+vi.mock("@/lib/core/org", () => ({ askOrg: vi.fn(() => Promise.resolve()) }));
 
 describe("elegir idioma", () => {
   beforeEach(() => {
     useLocaleStore.setState({ preference: "system", resolved: "en" });
-    vi.mocked(api.patch).mockClear();
+    vi.mocked(askOrg).mockClear();
   });
 
   it("se aplica aquí en el acto, sin esperar a la red", () => {
@@ -28,14 +28,14 @@ describe("elegir idioma", () => {
 
   it("y se le cuenta al servidor", () => {
     void chooseLocale("es");
-    expect(api.patch).toHaveBeenCalledWith("/api/v1/auth/locale", { locale: "es" });
+    expect(askOrg).toHaveBeenCalledWith({ ask: "setLanguage", tag: "es" });
   });
 
   // «system» no existe en el servidor: no sabe qué ordenador tienes. Lo que
   // significa es «no he elegido», y eso es una columna vacía.
   it("«el del sistema» viaja como vacío, no como la palabra", () => {
     void chooseLocale("system");
-    expect(api.patch).toHaveBeenCalledWith("/api/v1/auth/locale", { locale: "" });
+    expect(askOrg).toHaveBeenCalledWith({ ask: "setLanguage", tag: "" });
   });
 
   /**
@@ -49,7 +49,7 @@ describe("elegir idioma", () => {
    * eso `chooseLocale` devuelve la promesa en vez de tragársela.
    */
   it("un fallo de red no deshace la elección ni se enseña", async () => {
-    vi.mocked(api.patch).mockRejectedValueOnce(new Error("sin red"));
+    vi.mocked(askOrg).mockRejectedValueOnce(new Error("sin red"));
     await expect(chooseLocale("es")).resolves.toBeUndefined();
     expect(useLocaleStore.getState().resolved).toBe("es");
   });

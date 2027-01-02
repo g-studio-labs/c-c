@@ -96,10 +96,19 @@ pub struct ConfigForm {
     pub active_when: ConditionForm,
 }
 
-/// El valor tal cual, escrito como texto: `null` o ausente es vacío.
-pub fn raw_json<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(value.filter(|value| !value.is_null()).map(|value| value.to_string()).unwrap_or_default())
+/// The value as it comes, kept as its text and written back as it was: `null`
+/// or missing is empty.
+pub(crate) mod raw {
+    use super::{Deserialize, Serialize, Value};
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let value = Option::<Value>::deserialize(deserializer)?;
+        Ok(value.filter(|value| !value.is_null()).map(|value| value.to_string()).unwrap_or_default())
+    }
+
+    pub fn serialize<S: serde::Serializer>(raw: &str, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_json::from_str::<Value>(raw).ok().serialize(serializer)
+    }
 }
 
 /// Lo que se quiso decir con lo que se escribió en «valor»: `true` es el

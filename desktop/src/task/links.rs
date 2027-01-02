@@ -1,7 +1,7 @@
 //! «Páginas» of a task: what each one is for (command-and-control-766). What
 //! there is to say comes from the core (`cac_core::SheetLinks`).
 
-use cac_core::{DocPageHit, DocSection, LinkRelation, LinkTarget, SheetDocPage, SheetLink, TaskSheet};
+use cac_core::{DocPageHit, DocSection, LinkRelation, DocLinkTarget, SheetDocPage, SheetLink, TaskSheet};
 use gpui_kit::assets::IconName as Lucide;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::input::{Escape, Input};
@@ -38,7 +38,7 @@ impl TaskView {
                 // Without its headings the whole page is still linkable.
                 let sections = result.unwrap_or_default();
                 if sections.is_empty() {
-                    this.set_link(LinkTarget::Page { id: hit.id }, relation, window, cx);
+                    this.set_link(DocLinkTarget::Page { id: hit.id }, relation, window, cx);
                 } else {
                     this.section_step = Some((hit, sections));
                     cx.notify();
@@ -49,7 +49,7 @@ impl TaskView {
         .detach();
     }
 
-    pub(crate) fn set_link(&mut self, target: LinkTarget, relation: LinkRelation, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_link(&mut self, target: DocLinkTarget, relation: LinkRelation, window: &mut Window, cx: &mut Context<Self>) {
         if self.linking_page.is_some() {
             self.cancel_linking_page(window, cx);
         }
@@ -175,7 +175,7 @@ impl TaskView {
     fn relation_menu(
         id: String,
         label: String,
-        target: LinkTarget,
+        target: DocLinkTarget,
         current: Option<LinkRelation>,
         remove: Option<String>,
         cx: &mut Context<Self>,
@@ -406,7 +406,7 @@ impl TaskView {
             let top = sections.iter().map(|section| section.level).min().unwrap_or(1);
             let whole = row("task-link-whole-page".into(), tr(cx, "work:task.docLinks.wholePage"), String::new(), 0.)
                 .test_support()
-                .on_click(cx.listener(move |this, _, window, cx| this.set_link(LinkTarget::Page { id: page.clone() }, relation, window, cx)));
+                .on_click(cx.listener(move |this, _, window, cx| this.set_link(DocLinkTarget::Page { id: page.clone() }, relation, window, cx)));
             div()
                 .flex()
                 .flex_col()
@@ -421,7 +421,7 @@ impl TaskView {
                         f32::from(section.level.saturating_sub(top)) * 14.,
                     )
                     .test_support()
-                    .on_click(cx.listener(move |this, _, window, cx| this.set_link(LinkTarget::Section { id: id.clone() }, relation, window, cx)))
+                    .on_click(cx.listener(move |this, _, window, cx| this.set_link(DocLinkTarget::Section { id: id.clone() }, relation, window, cx)))
                 })))
                 .into_any_element()
         } else {
@@ -506,7 +506,7 @@ impl TaskView {
                 .child(Self::relation_menu(
                     format!("task-doc-page-type-{}", page.page_id),
                     tr(cx, "work:task.docLinks.change"),
-                    LinkTarget::Page { id: page.page_id.clone() },
+                    DocLinkTarget::Page { id: page.page_id.clone() },
                     None,
                     None,
                     cx,

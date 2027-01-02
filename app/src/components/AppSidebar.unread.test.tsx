@@ -12,6 +12,9 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 const { api } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
 }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
+vi.mock("@/lib/core/comms", () => import("@/test-comms"));
 vi.mock("@/lib/api", () => ({ api, apiUrl: (p: string) => `http://localhost${p}` }));
 
 const { MemoryRouter } = await import("react-router-dom");
@@ -21,13 +24,10 @@ const { ConfirmProvider } = await import("@/components/ConfirmDialog");
 const { SidebarProvider } = await import("@/components/ui/sidebar");
 const { useAuthStore } = await import("@/store/auth.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
+const { useTasksStore } = await import("@/store/tasks.store");
+const { useChatStore } = await import("@/store/chat.store");
 const { useDMStore } = await import("@/store/dm.store");
 const { dmUnreadIn, channelUnreadIn } = await import("@/lib/unread");
-
-const ARBOL: Record<string, unknown[]> = {
-  "org-1": [{ id: "sp-1", orgId: "org-1", name: "Uno", color: "#888", folders: [], lists: [] }],
-  "org-2": [{ id: "sp-2", orgId: "org-2", name: "Dos", color: "#888", folders: [], lists: [] }],
-};
 
 const montar = () =>
   render(
@@ -44,21 +44,19 @@ const montar = () =>
 
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url: string) => {
-    if (url.startsWith("/api/v1/task-spaces")) {
-      const org = new URLSearchParams(url.split("?")[1] ?? "").get("orgId") ?? "";
-      return { success: true, data: ARBOL[org] ?? [] };
-    }
-    // Lo no leído de canales, de las dos orgs a la vez: así contesta el servidor.
-    if (url.startsWith("/api/v1/chat/unread"))
-      return { success: true, data: [{ spaceId: "sp-1", count: 2 }, { spaceId: "sp-2", count: 5 }] };
+  api.get.mockImplementation(async () => {
     return { success: true, data: [] };
   });
+  ask.mockResolvedValue(null);
+  // El árbol lo trae el core, y es el de la org en pantalla.
+  useTasksStore.setState({ tree: [{ id: "sp-1", orgId: "org-1", name: "Uno", color: "#888", folders: [], lists: [] }] } as never);
   useOrgsStore.setState({ currentOrgId: "org-1" } as never);
   useAuthStore.setState({
     session: { id: "u-1", username: "ana", superadmin: false },
     accessToken: "t",
   } as never);
+  // De las dos orgs a la vez: así lo cuenta el servidor.
+  useChatStore.setState({ unreadBySpace: { "sp-1": 2, "sp-2": 5 } });
   useDMStore.setState({
     conversations: [
       { conversationId: "c-1", orgId: "org-1", userId: "u-2", username: "bea", unread: 1 },

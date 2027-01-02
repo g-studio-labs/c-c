@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Circle, Loader2, Mic, MicOff, PhoneCall, Video, VideoOff } from "lucide-react";
 
 import { Brand } from "@/components/brand/Brand";
+import { CoreNotice } from "@/components/CoreNotice";
 import MicLevel from "@/components/voice/MicLevel";
 import VoiceStage from "@/components/voice/VoiceStage";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { codigoDe } from "@/lib/api";
 import { tokenFromHash } from "@/lib/call-link";
+import { unfitBrowser } from "@/lib/core/fits";
 import { useT } from "@/lib/i18n";
 import { phraseFor } from "@/lib/server-errors";
 import { cn } from "@/lib/utils";
@@ -51,7 +53,16 @@ function guardar(store: Storage | undefined, k: string, v: string) {
   }
 }
 
+/**
+ * A guest needs no account, but the call is the core's: in a browser where it
+ * breaks (`docs/web-browsers.md`) that is said before asking to be let in.
+ */
 export default function JoinCall() {
+  const [unfit] = useState(unfitBrowser);
+  return unfit ? <CoreNotice unfit={unfit} /> : <GuestDoor />;
+}
+
+function GuestDoor() {
   const { t } = useT();
   const [token] = useState(() => tokenFromHash(window.location.hash));
   const [info, setInfo] = useState<PublicCallInvite | null>(null);
@@ -63,6 +74,8 @@ export default function JoinCall() {
   const [entro, setEntro] = useState(false);
   // En la sala de espera: pidió entrar y nadie de dentro ha decidido todavía.
   const [esperando, setEsperando] = useState(false);
+  // Ya le dejaron, y la llamada aún no ha empezado a conectar.
+  const [connecting, setConnecting] = useState(false);
 
   const estado = useVoice((s) => s.estado);
   const errorDeLlamada = useVoice((s) => s.error);
@@ -88,20 +101,22 @@ export default function JoinCall() {
     }
     setEsperando(false);
     setEntro(true);
-    await entrarComoInvitado({
-      url: entrada.url,
-      token: entrada.token,
-      room: entrada.room ?? "",
-      identity: entrada.identity ?? "",
-      name: entrada.name,
-      pass: entrada.pass,
-      title: entrada.title,
-      inviteToken: token,
-    });
-    const v = useVoice.getState();
-    if (v.estado === "dentro") {
-      if (!conMic && v.mic) await v.alternarMic();
-      if (conCamara && !v.cam) await v.alternarCam();
+    setConnecting(true);
+    try {
+      await entrarComoInvitado({
+        url: entrada.url,
+        token: entrada.token,
+        identity: entrada.identity ?? "",
+        pass: entrada.pass,
+        title: entrada.title,
+        inviteToken: token,
+        mic: conMic,
+        camera: conCamara,
+      });
+    } catch (e) {
+      setFallo(codigoDe(e) || String((e as Error)?.message ?? e));
+    } finally {
+      setConnecting(false);
     }
   };
 
@@ -172,6 +187,16 @@ export default function JoinCall() {
       <div className="flex h-dvh min-h-0 flex-col bg-background">
         <VoiceStage />
       </div>
+    );
+  }
+
+  if (connecting) {
+    return (
+      <Pantalla>
+        <CardContent className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" /> {t("calls:opening")}
+        </CardContent>
+      </Pantalla>
     );
   }
 

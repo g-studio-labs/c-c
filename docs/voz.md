@@ -282,21 +282,22 @@ sin nada de esto no falla**: simplemente no hay voz, y el endpoint lo dice.
 
 ## 7 · El motor, dentro del proceso
 
-`src-tauri/src/voice.rs`, con la forma de `pty.rs`: comandos que la pantalla
-invoca, eventos que suben por un `Channel`, y limpieza al cerrar la ventana
-—una sala abierta y un micrófono vivo en un proceso que ya nadie mira es peor
-que un recurso filtrado—.
+`src-tauri/src/voice.rs`. Desde command-and-control-817 no lo manda la
+pantalla sino el core, que es quien lleva la llamada: `calls_bridge.rs` lo
+enchufa como `VoiceEngine` (`core/src/voice.rs`) y le pasa lo que oye. En la web
+el motor es `app/src/lib/voice-engine/browser.ts`, con el mismo contrato. La
+pantalla sólo habla con el motor para elegir aparato y para el medidor.
 
-| Comando | Qué hace |
+| Función | Qué hace |
 |---|---|
-| `voice_join(url, token, onEvent)` | Conecta, publica el micro, devuelve tu identidad |
-| `voice_leave()` | Sale. Idempotente |
-| `voice_set_mic(enabled)` | Silencia **la pista publicada**, no sólo las muestras — ver abajo. La captura sigue corriendo: volver a hablar es inmediato en vez de tener que levantar otra vez el dispositivo |
+| `join(url, token, entry)` | Conecta, publica el micro **cerrado**, devuelve tu identidad. Lo abre el core |
+| `leave()` | Sale. Idempotente |
+| `set_mic(enabled)` | Silencia **la pista publicada**, no sólo las muestras — ver abajo. La captura sigue corriendo: volver a hablar es inmediato en vez de tener que levantar otra vez el dispositivo |
 | `voice_list_devices()` | Qué micrófonos y qué cámaras hay, y cuál está puesto. Se pregunta al abrir el desplegable y no al entrar a la sala: enchufar unos auriculares en mitad de una llamada es justo cuando alguien lo abre |
 | `voice_set_device(kind, deviceId)` | Cambia de micrófono **sin cortar la voz** —se levanta la captura nueva y luego se suelta la vieja, y la pista publicada es la misma— o de cámara, que sí parpadea porque su pista está atada al dispositivo |
-| `voice_set_deaf(enabled)` | Deja de oír: el callback del altavoz descarta lo que saca de la cola. Se descarta consumiéndolo, no saltándose el `pop` — si no, la cola crece mientras no oyes y al volver sonaría lo de hace un minuto |
+| `set_deaf(enabled)` | Deja de oír: el callback del altavoz descarta lo que saca de la cola. Se descarta consumiéndolo, no saltándose el `pop` — si no, la cola crece mientras no oyes y al volver sonaría lo de hace un minuto |
 
-**Aquí no hay credenciales de cac.** La pantalla pide el token al backend y le
+**Aquí no hay credenciales de cac.** El core pide el token al backend y le
 pasa al motor un `{url, token}` ya concedido — este código no puede entrar donde
 no le dejaron entrar. Esa separación es lo que hace que la autorización de la voz
 sea exactamente la del resto de la app.
@@ -328,9 +329,9 @@ fea es mejor que ninguna cuando alguien tiene el micrófono equivocado.
 reconstruir el stream de reproducción de cada pista remota a la vez, y es la que
 menos se equivoca de las tres.
 
-### Los comandos que tocan el SDK van `async`. Siempre
+### Lo que toca el SDK corre dentro del runtime. Siempre
 
-`voice_set_mic` fue síncrono una versión y **cerraba la app al silenciarse**, en
+`voice_set_mic` fue un comando síncrono una versión y **cerraba la app al silenciarse**, en
 Windows y en Linux. La cadena es corta y no se ve venir: Tauri corre los
 comandos síncronos en el hilo principal, que no está dentro de ningún runtime
 de Tokio; `LocalAudioTrack::mute()` avisa al servidor con un

@@ -50,6 +50,7 @@ const COALESCE: Duration = Duration::from_millis(400);
 
 /// Un aviso de la bandeja (`domain.Notification`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct InboxItem {
@@ -73,6 +74,7 @@ pub struct InboxItem {
 
 /// Cuántos hay de una conversación en **toda** la bandeja.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct GroupTally {
@@ -84,16 +86,20 @@ pub struct GroupTally {
 
 /// Lo que contesta el servidor (`domain.NotificationFeed`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct InboxFeed {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub items: Vec<InboxItem>,
     pub unread: i64,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub groups: Vec<GroupTally>,
 }
 
 /// La bandeja de la organización que se mira.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct InboxState {
@@ -506,6 +512,18 @@ pub fn inbox_panel<Viewer: TimeZone>(state: &InboxState, tab: InboxTab, expanded
     }
 }
 
+/// The tray without what was written in that group.
+fn without_group(feed: &mut InboxFeed, conversation_id: &str) {
+    let key = format!("dm:{conversation_id}");
+    let (gone, kept): (Vec<InboxItem>, Vec<InboxItem>) = std::mem::take(&mut feed.items).into_iter().partition(|item| group_key_of(item) == key);
+    feed.items = kept;
+    // The server counts the ones that did not fit in the page too.
+    let loaded = gone.iter().filter(|item| item.read_at.is_none()).count() as i64;
+    let unread = feed.groups.iter().find(|tally| tally.key == key).map_or(loaded, |tally| tally.unread);
+    feed.unread = (feed.unread - unread).max(0);
+    feed.groups.retain(|tally| tally.key != key);
+}
+
 /// La bandeja de este core.
 pub struct Inbox {
     pub(crate) core: Core,
@@ -513,7 +531,7 @@ pub struct Inbox {
 
 impl Core {
     pub fn inbox(&self) -> Inbox {
-        Inbox { core: self.clone() }
+        Inbox { core: self.seated() }
     }
 }
 
@@ -528,7 +546,7 @@ pub(crate) struct InboxData {
 
 impl Inbox {
     fn data(&self) -> std::sync::MutexGuard<'_, InboxData> {
-        self.core.inner.inbox.lock().expect("inbox lock")
+        self.core.own().inbox.lock().expect("inbox lock")
     }
 
     pub fn state(&self) -> InboxState {
@@ -551,7 +569,7 @@ impl Inbox {
         if let Some(org_id) = state.org_id.as_deref() {
             self.core.counters().set_notifications(org_id, state.feed.unread);
         }
-        self.core.inner.listener.inbox_changed(self.state());
+        self.core.tell(|to| to.inbox_changed(self.state()));
     }
 
     /// Trae la bandeja de la organización que se mira. Si falla se queda lo
@@ -560,22 +578,69 @@ impl Inbox {
     /// el panel tiene que poder decir que no lo sabe, y no «Nada pendiente».
     pub async fn load(&self) {
         self.data().wanted = true;
-        let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
+        let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else {
+            return self.load_without_org().await;
+        };
         let path = format!("/api/v1/notifications/?orgId={org_id}&limit={PAGE}");
-        let answer = self.core.get::<InboxFeed>(&path).await;
+        let asked = self.core.asked();
+        let mut answer = self.core.get::<InboxFeed>(&path).await;
+        if let Ok(feed) = &mut answer {
+            self.leave_out_groups(feed).await;
+        }
         // La respuesta de una organización que ya no es la que se mira no se
         // pone.
         if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
             return;
         }
         match answer {
-            Ok(feed) => self.change(|state| *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed }),
+            // With the lock held: what is let go of then leaves the tray after.
+            Ok(mut feed) => self.change(|state| {
+                for conversation_id in self.core.counters().left_since(asked) {
+                    without_group(&mut feed, &conversation_id);
+                }
+                *state = InboxState { org_id: Some(org_id), loaded: true, failed: false, feed };
+            }),
             Err(_) => self.change(|state| {
                 if state.org_id.as_deref() != Some(org_id.as_str()) {
                     *state = InboxState { org_id: Some(org_id), ..InboxState::default() };
                 }
                 state.failed = !state.loaded;
             }),
+        }
+    }
+
+    /// Whoever is in no organization yet still gets the bell of the page: an
+    /// invitation rings there. The server answers with whatever they have.
+    async fn load_without_org(&self) {
+        if !self.core.inner.config.page {
+            return;
+        }
+        let Ok(feed) = self.core.get::<InboxFeed>(&format!("/api/v1/notifications/?limit={PAGE}")).await else { return };
+        if self.core.orgs().state().current_org_id.is_none() {
+            self.change(|state| *state = InboxState { org_id: None, loaded: true, failed: false, feed });
+        }
+    }
+
+    /// The server rings for a group as for any direct (`dm:message`), and the
+    /// page has nowhere to take whoever presses it: what is not in the list
+    /// of directs, once it is read again, is one.
+    async fn leave_out_groups(&self, feed: &mut InboxFeed) {
+        if !self.core.inner.config.page {
+            return;
+        }
+        let of_item = |item: &InboxItem| group_key_of(item).strip_prefix("dm:").map(str::to_string);
+        let of_tally = |tally: &GroupTally| tally.key.strip_prefix("dm:").map(str::to_string);
+        let rung: HashSet<String> = feed.items.iter().filter_map(of_item).chain(feed.groups.iter().filter_map(of_tally)).collect();
+        let strangers = |counters: crate::counters::Counters| {
+            let listed = counters.conversations().1?;
+            Some(rung.iter().filter(|id| !listed.iter().any(|direct| &direct.conversation_id == *id)).cloned().collect::<Vec<_>>())
+        };
+        if strangers(self.core.counters()).is_some_and(|unknown| unknown.is_empty()) {
+            return;
+        }
+        self.core.counters().reload_directs().await;
+        for conversation_id in strangers(self.core.counters()).unwrap_or_default() {
+            without_group(feed, &conversation_id);
         }
     }
 
@@ -618,7 +683,14 @@ impl Inbox {
 
     /// Todo leído, en la organización que se mira.
     pub async fn mark_all_read(&self) -> Result<(), ApiError> {
-        let Some(org_id) = self.state().org_id else { return Ok(()) };
+        let org_id = self.state().org_id;
+        let page = self.core.inner.config.page;
+        let of_org = match org_id.or_else(|| self.core.orgs().state().current_org_id.filter(|_| page)) {
+            Some(org_id) => format!("?orgId={org_id}"),
+            // Whoever is in none still has the notices that are of none.
+            None if page => String::new(),
+            None => return Ok(()),
+        };
         self.change(|state| {
             for item in state.feed.items.iter_mut().filter(|item| item.read_at.is_none()) {
                 item.read_at = Some(Utc::now().to_rfc3339());
@@ -628,7 +700,7 @@ impl Inbox {
                 tally.unread = 0;
             }
         });
-        let result = self.core.call_ok("POST", &format!("/api/v1/notifications/read-all?orgId={org_id}"), Some(serde_json::json!({}))).await;
+        let result = self.core.call_ok("POST", &format!("/api/v1/notifications/read-all{of_org}"), Some(serde_json::json!({}))).await;
         // El marcado ya se pintó: si el servidor no lo aceptó, el número y las
         // filas vuelven a lo que él dice.
         if result.is_err() {
@@ -694,11 +766,11 @@ impl Inbox {
 
     /// Vuelve a pedirla tras un respiro, y sólo la última vez que se pidió.
     fn reload_soon(&self) {
-        let turn = self.core.inner.inbox_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().inbox_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let inbox = self.core.inbox();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if inbox.core.inner.inbox_reloads.load(Ordering::SeqCst) != turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if inbox.core.own().inbox_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             inbox.load().await;
@@ -708,21 +780,31 @@ impl Inbox {
     /// Un evento que deja fila en la campana: si alguna vez se abrió, se
     /// vuelve a pedir.
     pub(crate) fn server_event(&self, event: &ServerEvent) {
-        if self.data().wanted && rings_bell(&event.event, &event.data) {
+        // In the page `counters` brings it: see `Counters::load_one`.
+        if self.data().wanted && !self.core.inner.config.page && rings_bell(&event.event, &event.data) {
+            self.reload_soon();
+        }
+    }
+
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
+        let (wanted, loaded) = {
+            let data = self.data();
+            (data.wanted, data.state.loaded)
+        };
+        if loaded {
+            self.change(|state| without_group(&mut state.feed, conversation_id));
+        }
+        if wanted {
             self.reload_soon();
         }
     }
 
     /// Al volver de una caída o al cambiar de organización, si se quiere.
     pub(crate) async fn refresh(&self) {
-        if self.data().wanted {
+        if self.data().wanted && !self.core.inner.config.page {
             self.load().await;
         }
-    }
-
-    /// Al salir: la bandeja de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = InboxData::default();
     }
 }
 

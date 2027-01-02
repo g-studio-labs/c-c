@@ -5,8 +5,7 @@ import { toast } from "sonner";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useOrgsStore } from "@/store/orgs.store";
-import { useAuthStore } from "@/store/auth.store";
+import { useOrgsStore, type OrgPatch } from "@/store/orgs.store";
 import DeleteOrgDialog from "@/components/org/DeleteOrgDialog";
 import TimezoneSelect from "@/components/TimezoneSelect";
 import type { Organization, OrgRole } from "@/types/organization";
@@ -31,15 +30,15 @@ export default function OrgGeneral({
   const { t } = useT();
   const updateOrg = useOrgsStore((s) => s.updateOrg);
   const deleteOrg = useOrgsStore((s) => s.deleteOrg);
-  const superadmin = useAuthStore((s) => !!s.session?.superadmin);
+  const canDelete = useOrgsStore((s) => !!s.rights[org.id]?.delete);
   const navigate = useNavigate();
 
   const [name, setName] = useState(org.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const save = async (patch: Partial<Organization>) => {
+  const save = async (patch: OrgPatch) => {
     try {
-      await updateOrg(org.id, { name: name.trim() || org.name, ...patch });
+      await updateOrg(org.id, { name, ...patch });
     } catch (e) {
       toast.error(t("org:errSave"), { description: String(e) });
     }
@@ -189,11 +188,11 @@ export default function OrgGeneral({
             size="sm"
             variant="outline"
             className="border-destructive/60 text-destructive hover:bg-destructive/10"
-            disabled={!superadmin}
+            disabled={!canDelete}
             // Only a platform superadmin, and the server refuses it to anybody
             // else regardless. Disabled rather than hidden so an org admin can
             // see that the door exists and who to ask.
-            title={superadmin ? undefined : t("org:onlySuperadminDeletes")}
+            title={canDelete ? undefined : t("org:onlySuperadminDeletes")}
             onClick={() => setConfirmDelete(true)}
           >
             {t("org:deleteOrg")}

@@ -280,7 +280,7 @@ impl Platform {
         self.edit_output(|out| out.output.preparing = true);
         let download = self.core.download_package(&server.org_id, &pinned.id, pinned.seq).await?;
         let (preparing, files, hash) = (engine.clone(), download.files.to_string(), pinned.hash.clone());
-        let dir = tokio::task::spawn_blocking(move || preparing.prepare_package(&files, &hash, &download.archive))
+        let dir = crate::rt::spawn_blocking(move || preparing.prepare_package(&files, &hash, &download.archive))
             .await
             .map_err(|error| ProvisionError::Engine(error.to_string()))?
             .map_err(ProvisionError::Engine)?;
@@ -337,7 +337,7 @@ impl Platform {
         }
         let reading = engine.clone();
         let read_dir = dir.clone();
-        let info = tokio::task::spawn_blocking(move || {
+        let info = crate::rt::spawn_blocking(move || {
             let mut info = ProjectInfo { dir: read_dir.clone(), ..Default::default() };
             match reading.manifest(&read_dir) {
                 Ok(manifest) => {
@@ -370,7 +370,7 @@ impl Platform {
             return;
         }
         let (dir, id) = (provision.project_dir.clone(), playbook.id.clone());
-        let gaps = tokio::task::spawn_blocking(move || engine.plan_gaps(&dir, &id, &effective.to_json())).await.ok().and_then(Result::ok);
+        let gaps = crate::rt::spawn_blocking(move || engine.plan_gaps(&dir, &id, &effective.to_json())).await.ok().and_then(Result::ok);
         self.edit_provision(&provision.server_id, |state| {
             if let Some(project) = state.project.as_mut().filter(|project| project.dir == provision.project_dir) {
                 project.gaps_of = playbook.id.clone();
@@ -390,7 +390,7 @@ impl Platform {
             None => match self.core.download_package(&server.org_id, &pinned.id, pinned.seq).await {
                 Ok(download) => {
                     let (reading, files, hash) = (engine.clone(), download.files.to_string(), pinned.hash.clone());
-                    tokio::task::spawn_blocking(move || reading.package_manifest(&files, &hash, &download.archive)).await.ok().and_then(Result::ok)
+                    crate::rt::spawn_blocking(move || reading.package_manifest(&files, &hash, &download.archive)).await.ok().and_then(Result::ok)
                 }
                 Err(_) => None,
             },
@@ -502,7 +502,7 @@ impl Platform {
             let _ = tx.send(event);
         });
         let launching = engine.clone();
-        let launched = tokio::task::spawn_blocking(move || launch(&*launching, sink)).await.map_err(|error| error.to_string()).and_then(|launched| launched);
+        let launched = crate::rt::spawn_blocking(move || launch(&*launching, sink)).await.map_err(|error| error.to_string()).and_then(|launched| launched);
         let run_id = match launched {
             Ok(run_id) => run_id,
             Err(error) => {
@@ -520,12 +520,12 @@ impl Platform {
         });
 
         let mut pending: Vec<String> = Vec::new();
-        let mut flush_at = tokio::time::Instant::now();
+        let mut flush_at = crate::rt::TimerInstant::now();
         let (code, cancelled) = loop {
             let next = if pending.is_empty() {
                 rx.recv().await
             } else {
-                match tokio::time::timeout_at(flush_at, rx.recv()).await {
+                match crate::rt::timeout_at(flush_at, rx.recv()).await {
                     Ok(next) => next,
                     Err(_) => {
                         self.push_output(std::mem::take(&mut pending));
@@ -536,7 +536,7 @@ impl Platform {
             match next {
                 Some(EngineEvent::Line(line)) => {
                     if pending.is_empty() {
-                        flush_at = tokio::time::Instant::now() + FLUSH;
+                        flush_at = crate::rt::TimerInstant::now() + FLUSH;
                     }
                     pending.push(line);
                 }
@@ -588,7 +588,7 @@ impl Platform {
     pub async fn cancel_run(&self, engine: Arc<dyn AnsibleEngine>) {
         let run = self.data().provision_output.as_ref().and_then(|out| out.engine_run.clone());
         if let Some(run) = run {
-            let _ = tokio::task::spawn_blocking(move || engine.cancel(&run)).await;
+            let _ = crate::rt::spawn_blocking(move || engine.cancel(&run)).await;
         }
     }
 
@@ -690,7 +690,7 @@ impl Platform {
         }
         let reading = engine.clone();
         let read_dir = dir.to_string();
-        let Ok(Ok(fresh)) = tokio::task::spawn_blocking(move || reading.manifest(&read_dir)).await else {
+        let Ok(Ok(fresh)) = crate::rt::spawn_blocking(move || reading.manifest(&read_dir)).await else {
             return current;
         };
         if !fresh.is_v2() {
@@ -700,7 +700,7 @@ impl Platform {
             let reading = engine.clone();
             let read_dir = dir.to_string();
             let venv = fresh.venv.clone();
-            tokio::task::spawn_blocking(move || reading.tools(&read_dir, venv.as_deref())).await.ok()
+            crate::rt::spawn_blocking(move || reading.tools(&read_dir, venv.as_deref())).await.ok()
         };
         let updated = fresh.clone();
         self.edit_provision(server_id, |state| {

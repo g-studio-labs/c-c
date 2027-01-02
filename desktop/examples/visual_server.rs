@@ -6,6 +6,9 @@
 //! until it is killed. Any person may sign in with whatever tokens: it never
 //! checks them.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::net::TcpListener;
 use std::time::Duration;
 
@@ -25,7 +28,7 @@ const MISSING_ID: &str = "33333333-4444-4555-8666-777777777777";
 const GOAL_ID: &str = "3c9e5a7d-1f2b-4c8e-8a6d-9b4f2e1d7c35";
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {
@@ -99,6 +102,48 @@ fn piece(id: &str, title: &str, edit: impl FnOnce(&mut Value)) -> Value {
     });
     edit(&mut piece);
     piece
+}
+
+fn directs() -> Value {
+    let group = |id: &str, name: &str, members: u32, unread: u32, at: &str, author: &str, body: &str| {
+        json!({ "conversationId": id, "orgId": "o1", "userId": "", "username": "", "kind": "group", "name": name, "memberCount": members, "unread": unread,
+            "lastMessageAt": at, "lastAuthorId": "u2", "lastAuthorName": author, "lastBody": body })
+    };
+    json!([
+        group("g1", "Launch crew", 3, 2, "2026-12-14T15:05:00Z", "Luis Mora", "I'll bring the checklist"),
+        { "conversationId": "c1", "orgId": "o1", "userId": "u3", "username": "bea", "name": "Bea Soto", "unread": 0, "lastMessageAt": "2026-12-14T12:00:00Z",
+          "lastBody": "see you then", "lastAuthorId": "u1", "lastSeenAt": "2026-12-14T11:00:00Z" },
+        group("g9", "Old offsite", 4, 0, "2026-12-10T12:00:00Z", "Darío Núñez", "done"),
+    ])
+}
+
+fn group_line(id: &str, author: (&str, &str), minute: u32, body: &str, event: Option<Value>) -> Value {
+    let at = format!("2026-12-14T15:{minute:02}:00Z");
+    let mut line = json!({ "id": id, "conversationId": "g1", "authorUserId": author.0, "authorName": author.1, "body": body, "createdAt": at, "updatedAt": at, "reactions": [] });
+    if let Some(event) = event {
+        line["kind"] = json!("system");
+        line["event"] = event;
+    }
+    line
+}
+
+fn group_messages() -> Value {
+    let (ana, luis) = (("u1", "Ana Ruiz"), ("u2", "Luis Mora"));
+    json!([
+        group_line("s0", ana, 0, "", Some(json!({ "action": "created", "people": [{ "id": "u2", "name": "Luis Mora" }], "name": "Launch" }))),
+        group_line("m1", ana, 1, "Can we meet before the release?", None),
+        group_line("s1", ana, 2, "", Some(json!({ "action": "renamed", "name": "Launch crew", "previousName": "Launch" }))),
+        group_line("s2", luis, 3, "", Some(json!({ "action": "added", "people": [{ "id": "u4", "name": "Carolina Paz" }] }))),
+        group_line("m2", luis, 4, "![plan](/api/v1/dm/g1/attachments/a1/raw)", None),
+        group_line("m3", luis, 5, "I'll bring the checklist", None),
+    ])
+}
+
+fn group_info() -> Value {
+    let members = [("u1", "ana", "Ana Ruiz"), ("u2", "luis", "Luis Mora"), ("u4", "caro", "Carolina Paz")].map(|(id, username, name)| {
+        json!({ "userId": id, "username": username, "name": name, "addedById": "u1", "joinedAt": "2026-12-14T15:00:00Z", "owner": id == "u1" })
+    });
+    json!({ "conversationId": "g1", "orgId": "o1", "kind": "group", "name": "Launch crew", "createdAt": "2026-12-14T15:00:00Z", "members": members })
 }
 
 fn main() {
@@ -284,7 +329,24 @@ async fn run() {
         get("/api/v1/chat/following").respond_with(ok(json!([]))),
         get("/api/v1/chat/latest").respond_with(ok(json!([]))),
         get("/api/v1/chat/unread").respond_with(ok(json!([]))),
-        get("/api/v1/dm/").respond_with(ok(json!([]))),
+        // Private groups (command-and-control-798): mixed with the pairs, one
+        // of them taken away as soon as it is opened.
+        get("/api/v1/dm/").respond_with(ok(directs())),
+        get("/api/v1/dm/g1/messages").respond_with(ok(group_messages())),
+        get("/api/v1/dm/c1/messages").respond_with(ok(json!([]))),
+        get("/api/v1/dm/g1/members").respond_with(ok(group_info())),
+        Mock::given(method("GET")).and(path_regex("^/api/v1/dm/(g9|g1/attachments|00000000-0000-0000-0000-000000000000)/")).respond_with(
+            ResponseTemplate::new(404).set_body_json(json!({ "success": false, "message": "not found", "error": "not-found" })),
+        ),
+        // Late enough for the sheet that asked to be closed.
+        Mock::given(method("PATCH")).and(path("/api/v1/dm/g1")).respond_with(
+            ResponseTemplate::new(500).set_body_json(json!({ "success": false, "message": "boom", "error": "internal" })).set_delay(Duration::from_secs(8)),
+        ),
+        Mock::given(method("POST")).and(path_regex("^/api/v1/dm/[^/]+/read$")).respond_with(ok(json!({}))),
+        get("/api/v1/users/search").respond_with(ok(json!(
+            [("u1", "ana", "Ana Ruiz"), ("u2", "luis", "Luis Mora"), ("u3", "bea", "Bea Soto"), ("u4", "caro", "Carolina Paz"), ("u5", "dario", "Darío Núñez")]
+                .map(|(id, username, name)| json!({ "id": id, "username": username, "name": name }))
+        ))),
         get("/api/v1/invitations/").respond_with(ok(json!([]))),
         get("/api/v1/notifications/").respond_with(ok(json!([]))),
         get("/api/v1/servers/").respond_with(ok(json!([]))),

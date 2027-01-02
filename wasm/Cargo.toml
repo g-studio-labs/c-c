@@ -1,0 +1,38 @@
+[package]
+name = "cac-web"
+version = "0.1.0"
+license = "AGPL-3.0-or-later"
+description = "cac-core for the browser: the web app's side of the shared logic"
+edition = "2021"
+publish = false
+
+[lib]
+# `rlib` so that `tests/browser.rs` can use it.
+crate-type = ["cdylib", "rlib"]
+
+# A thin front: it stores, it translates and it hands over. If something here
+# decides something, it belongs in `core/`, or the phones will not have it.
+[dependencies]
+cac-core = { path = "../core", default-features = false, features = ["ts"] }
+console_error_panic_hook = "0.1"
+js-sys = "0.3"
+send_wrapper = "0.6"
+serde = { version = "1", features = ["derive"] }
+serde-wasm-bindgen = "0.6"
+serde_json = "1"
+tokio = { version = "1", features = ["sync"] }
+tsify = { version = "0.5", default-features = false, features = ["json"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["Storage", "StorageEvent", "Window"] }
+
+[dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+# It is downloaded before anything can be shown: size first.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

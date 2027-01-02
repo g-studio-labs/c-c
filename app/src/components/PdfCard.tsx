@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { FileText, X } from "lucide-react";
 import { useT } from "@/lib/i18n";
 import { drawPage, openPdf } from "@/lib/pdf";
+import { mediaCredential, useMediaFailure } from "@/lib/media-failure";
 
 /**
  * Un PDF adjunto como tarjeta, al estilo de Slack: icono, nombre y la primera
@@ -32,6 +33,7 @@ export default function PdfCard({
   const canvas = useRef<HTMLCanvasElement>(null);
   const [visible, setVisible] = useState(false);
   const [drawn, setDrawn] = useState(false);
+  const [failed, fail] = useMediaFailure(url);
 
   useEffect(() => {
     const el = box.current;
@@ -51,27 +53,31 @@ export default function PdfCard({
   }, [visible]);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible || failed) return;
     let cancelled = false;
+    const credential = mediaCredential();
     let task: { destroy: () => Promise<void> } | null = null;
     void (async () => {
       try {
         const loading = await openPdf(url);
         task = loading;
-        if (cancelled) return;
+        // La limpieza ya pasó y no tenía qué cerrar: se cierra aquí, o su
+        // worker se queda vivo.
+        if (cancelled) return void loading.destroy();
         const doc = await loading.promise;
         if (cancelled || !canvas.current) return;
         await drawPage(doc, 1, canvas.current, CARD_WIDTH);
         if (!cancelled) setDrawn(true);
       } catch {
         // Sin miniatura: la tarjeta sigue con su nombre y abre el visor.
+        if (!cancelled) fail(credential);
       }
     })();
     return () => {
       cancelled = true;
       void task?.destroy();
     };
-  }, [visible, url]);
+  }, [visible, url, failed, fail]);
 
   return (
     <span

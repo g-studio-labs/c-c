@@ -63,7 +63,8 @@ pub struct OverviewReport {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct ReportPage {
+pub(crate) struct ReportPage {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     items: Vec<OverviewReport>,
 }
 
@@ -115,13 +116,13 @@ pub struct Overview {
 
 impl Core {
     pub fn overview(&self) -> Overview {
-        Overview { core: self.clone() }
+        Overview { core: self.seated() }
     }
 }
 
 impl Overview {
     fn data(&self) -> std::sync::MutexGuard<'_, OverviewData> {
-        self.core.inner.overview.lock().expect("overview lock")
+        self.core.own().overview.lock().expect("overview lock")
     }
 
     /// Lo de la organización que se mira **ahora**: lo que llegó de otra no se
@@ -142,7 +143,7 @@ impl Overview {
             edit(&mut data.state);
             data.state.clone()
         };
-        self.core.inner.listener.overview_changed(state);
+        self.core.tell(|to| to.overview_changed(state));
     }
 
     /// Pone el resumen delante. Es de «Trabajo»: deja comunicación,
@@ -179,10 +180,10 @@ impl Overview {
     /// con cada evento de una tarea.
     async fn read(&self, servers: bool) {
         let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
-        let turn = self.core.inner.overview_reads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().overview_reads.fetch_add(1, Ordering::SeqCst) + 1;
         let platform = servers.then(|| {
             let core = self.core.clone();
-            tokio::spawn(async move { core.platform().refresh().await })
+            crate::rt::spawn(async move { core.platform().refresh().await })
         });
         let (reports_path, tasks_path) = (format!("/api/v1/reports/?limit={PAGE}&orgId={org_id}"), format!("/api/v1/tasks/?limit={PAGE}&orgId={org_id}"));
         let (pins_path, working_path) = (format!("/api/v1/pins/?orgId={org_id}"), format!("/api/v1/pins/working-now?orgId={org_id}"));
@@ -197,7 +198,7 @@ impl Overview {
         }
         // Una lectura que se pidió antes de otra, o de otra organización, no
         // pisa a la de después.
-        if self.core.inner.overview_reads.load(Ordering::SeqCst) != turn || self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
+        if self.core.own().overview_reads.load(Ordering::SeqCst) != turn || self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
             return;
         }
         self.change(|state| {
@@ -233,19 +234,14 @@ impl Overview {
         if !rereads_for(&event.event, self.data().state.on_screen) {
             return;
         }
-        let turn = self.core.inner.overview_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().overview_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let overview = self.core.overview();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if overview.core.inner.overview_reloads.load(Ordering::SeqCst) == turn && overview.data().state.on_screen {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if overview.core.own().overview_reloads.load(Ordering::SeqCst) == turn && overview.data().state.on_screen {
                 overview.read(false).await;
             }
         });
-    }
-
-    /// Al salir: lo de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = OverviewData::default();
     }
 
     /// Fija algo en un espacio. Al volver, relee: el evento `pin:changed`
@@ -285,7 +281,7 @@ impl Overview {
             return;
         }
         match self.pin(space_id, kind, target_id).await {
-            Ok(()) => self.core.inner.listener.toast(AlertText::line("common:admin.live.pinnedDone", &[])),
+            Ok(()) => self.core.tell(|to| to.toast(AlertText::line("common:admin.live.pinnedDone", &[]))),
             Err(error) => self.core.tell_failure("common:admin.live.pinFailed", &error),
         }
     }
@@ -416,8 +412,8 @@ fn unread_rows<Z: TimeZone>(comms: &CommsState, now: &DateTime<Z>, locale: Local
             direct.unread,
             UnreadRow {
                 key: format!("d-{}", direct.conversation_id),
-                place: format!("@{}", direct.username),
-                initials: username_initials(&direct.username),
+                place: if direct.is_group() { direct.shown_name().to_string() } else { format!("@{}", direct.username) },
+                initials: username_initials(if direct.is_group() { direct.shown_name() } else { &direct.username }),
                 when: direct.last_message_at.as_deref().map(|at| time_ago(at, now, locale)).unwrap_or_default(),
                 count: String::new(),
                 conversation: Conversation::Direct { conversation_id: direct.conversation_id.clone() },
@@ -660,5 +656,14 @@ mod tests {
         let figures: Vec<(&str, &str)> = view.infra.figures.iter().map(|figure| (figure.value.as_str(), figure.label.as_str())).collect();
         assert_eq!(figures, [("4", "servidores"), ("2/4", "en línea"), ("2", "orquestadores")]);
         assert_eq!(view.infra.count, 4);
+    }
+
+    /// Breakage it catches: a group shown as «@» and nothing.
+    #[test]
+    fn an_unread_group_is_called_by_its_name() {
+        let group = DmSummary { kind: "group".into(), name: Some("Plan de viaje".into()), username: String::new(), ..direct("g1", "", 1) };
+        let comms = CommsState { directs: vec![group], ..CommsState::default() };
+        let (_, rows) = unread_rows(&comms, &Utc::now(), Locale::Es);
+        assert_eq!((rows[0].place.as_str(), rows[0].initials.as_str()), ("Plan de viaje", "PD"));
     }
 }

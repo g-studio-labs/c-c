@@ -2,29 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 /**
- * Cambiar la contraseña cierra todas las sesiones en el servidor, también ésta:
- * el refresh guardado queda revocado. La pantalla guarda la sesión nueva que
- * devuelve el servidor en vez de renovar con la vieja (sería un 401 y sacaría a
- * quien la acaba de cambiar). Mutantes: no guardar los tokens; renovar igual.
+ * The form. Keeping the new session instead of renewing with the revoked one
+ * is of the core (`change_password`). Breakages it catches: closing the dialog
+ * when it was refused; not saying why.
  */
-const { post, refreshAccessToken, refreshSession } = vi.hoisted(() => ({
-  post: vi.fn(),
-  refreshAccessToken: vi.fn(async () => {}),
-  refreshSession: vi.fn(async () => {}),
-}));
-vi.mock("@/lib/api", () => ({ api: { post }, refreshAccessToken, refreshSession }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
+const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), warning: vi.fn() } }));
+vi.mock("sonner", () => ({ toast }));
 
 const { ChangePasswordForm } = await import("./ChangePassword");
-const { useAuthStore } = await import("@/store/auth.store");
-const { useOrgsStore } = await import("@/store/orgs.store");
 
-beforeEach(() => {
-  post.mockReset();
-  refreshAccessToken.mockClear();
-  useAuthStore.setState({ session: { id: "u-1", username: "ana" }, accessToken: "a-viejo", refreshToken: "r-viejo" } as never);
-  useOrgsStore.setState({ fetchOrgs: vi.fn(async () => {}) } as never);
-});
+beforeEach(() => void ask.mockReset());
 afterEach(cleanup);
 
 function cambiar() {
@@ -37,25 +26,30 @@ function cambiar() {
 }
 
 describe("cambiar la contraseña", () => {
-  it("se queda con la sesión nueva y no renueva con la revocada", async () => {
-    post.mockResolvedValue({ success: true, data: { accessToken: "a-nuevo", refreshToken: "r-nuevo" } });
+  it("la manda y cierra", async () => {
+    ask.mockResolvedValue(true);
     const onDone = vi.fn();
     render(<ChangePasswordForm onDone={onDone} />);
     cambiar();
     await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(useAuthStore.getState().refreshToken).toBe("r-nuevo");
-    expect(useAuthStore.getState().accessToken).toBe("a-nuevo");
-    expect(refreshAccessToken).not.toHaveBeenCalled();
-    expect(refreshSession).toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledWith({ ask: "changePassword", current: "vieja-clave", next: "nueva-clave-larga" });
   });
 
-  it("con un servidor de antes, renueva como siempre", async () => {
-    post.mockResolvedValue({ success: true });
+  // Breakage: saying only that it changed, when they will have to sign in again.
+  it("says so when the new session could not be stored", async () => {
+    ask.mockResolvedValue(false);
+    render(<ChangePasswordForm />);
+    cambiar();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/sign in again/i)));
+  });
+
+  it("si no se pudo dice por qué y no cierra", async () => {
+    ask.mockRejectedValue(new Error("no es ésa"));
     const onDone = vi.fn();
     render(<ChangePasswordForm onDone={onDone} />);
     cambiar();
-    await waitFor(() => expect(onDone).toHaveBeenCalled());
-    expect(refreshAccessToken).toHaveBeenCalled();
+    expect(await screen.findByText("no es ésa")).toBeTruthy();
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   // Changing the password leaves passkeys working, and whoever changes it

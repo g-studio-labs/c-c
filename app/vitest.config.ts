@@ -10,7 +10,14 @@ import react from "@vitejs/plugin-react";
  */
 export default defineConfig({
   plugins: [react()],
-  resolve: { alias: { "@": path.resolve(__dirname, "./src") } },
+  resolve: {
+    alias: {
+      "@": path.resolve(__dirname, "./src"),
+      // What the core does is tested in the core, in a real browser (`wasm/`):
+      // here nothing is compiled, and what it is asked is what is looked at.
+      "cac-web": path.resolve(__dirname, "./src/test-core.ts"),
+    },
+  },
   test: {
     environment: "jsdom",
     // jsdom no trae `matchMedia`; ver src/test-setup.ts.

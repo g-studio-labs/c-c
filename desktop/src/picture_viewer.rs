@@ -229,6 +229,7 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
             _ => None,
         };
         let failed = matches!(self.viewer_thumbs().get(image.source.key()), Some(Thumb::Failed));
+        let unavailable = matches!(self.viewer_thumbs().get(image.source.key()), Some(Thumb::Unavailable));
         // Las medidas de esta pintada, que las teclas y el ratón usan después.
         let frame = ready.as_ref().map(|picture| {
             let natural = picture.size(0);
@@ -270,6 +271,10 @@ pub(crate) trait ViewerHost: Render + Sized + 'static {
                     )
                     .test_support()
                     .into_any_element()
+            }
+            _ if unavailable => {
+                let said = tr(cx, "errors:attachment-unavailable");
+                div().id("picture-viewer-unavailable").text_color(white.opacity(0.7)).aria_label(said.clone()).child(said).test_support().into_any_element()
             }
             _ if failed => div()
                 .id("picture-viewer-missing")

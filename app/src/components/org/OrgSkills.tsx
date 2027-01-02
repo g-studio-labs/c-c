@@ -22,16 +22,13 @@ import { RowsSkeleton } from "@/components/ui/skeletons";
 import { copyText } from "@/lib/clipboard";
 import { fechaConAno } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
-import {
-  deleteOrgSkill,
-  getOrgSkill,
-  listOrgSkills,
-  updateOrgSkill,
-} from "@/lib/org-skills";
+import { askOrg, type OrgSkillDetail, type OrgSkillSummary } from "@/lib/core/org";
 import { cn } from "@/lib/utils";
+import { useOrgSkillsStore } from "@/store/org-skills.store";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useTasksStore } from "@/store/tasks.store";
-import type { OrgSkillDetail, OrgSkillSummary } from "@/types/org-skill";
+
+const NO_SKILLS: OrgSkillSummary[] = [];
 
 type DetailTab = "rendered" | "parts" | "history";
 
@@ -39,20 +36,21 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
   const { t } = useT();
   const confirm = useConfirm();
   const orgId = useOrgsStore((s) => s.currentOrgId);
-  const spaces = useTasksStore((s) => s.tree);
+  const allSpaces = useTasksStore((s) => s.tree);
+  const spaces = useMemo(() => allSpaces.filter((space) => space.orgId === orgId), [allSpaces, orgId]);
   const fetchTree = useTasksStore((s) => s.fetchTree);
 
-  const [skills, setSkills] = useState<OrgSkillSummary[]>([]);
-  const [loading, setLoading] = useState(false);
+  const state = useOrgSkillsStore();
+  // Those of the organization of before stay until the new ones are asked for.
+  const mine = state.orgId === orgId;
+  const skills = mine ? state.skills : NO_SKILLS;
+  const detail = mine ? state.detail : null;
+  const { loading, selectedSlug, detailLoading } = state;
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [search, setSearch] = useState("");
   const [spaceFilter, setSpaceFilter] = useState("");
 
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
-  const [selectedVersion, setSelectedVersion] = useState<number | undefined>(undefined);
-  const [detail, setDetail] = useState<OrgSkillDetail | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
   const [detailTab, setDetailTab] = useState<DetailTab>("rendered");
 
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -64,60 +62,38 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
     return map;
   }, [spaces]);
 
-  const loadSkills = useCallback(async () => {
+  const openSkill = useCallback(
+    async (slug: string, version: number | null = null) => {
+      if (!orgId) return;
+      try {
+        await askOrg({ ask: "loadSkill", orgId, slug, version });
+      } catch (err) {
+        toast.error(t("org:skills.errLoadDetail"), {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [orgId, t],
+  );
+
+  const loadSkills = useCallback(async (entering = false) => {
     if (!orgId) return;
-    setLoading(true);
     setLoadError(null);
     try {
-      const data = await listOrgSkills(orgId, { includeDisabled: true });
-      setSkills(data);
-      setSelectedSlug((prev) => {
-        if (prev && data.some((s) => s.slug === prev)) return prev;
-        return data[0]?.slug ?? null;
-      });
+      const open = await askOrg<{ slug: string; version: number | null } | null>({ ask: "loadSkills", orgId, entering });
+      if (open) await openSkill(open.slug, open.version);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setLoading(false);
     }
-  }, [orgId]);
+  }, [orgId, openSkill]);
 
   useEffect(() => {
     fetchTree().catch(() => {});
   }, [fetchTree]);
 
   useEffect(() => {
-    setSelectedSlug(null);
-    setSelectedVersion(undefined);
-    setDetail(null);
-    void loadSkills();
+    void loadSkills(true);
   }, [loadSkills]);
-
-  useEffect(() => {
-    if (!orgId || !selectedSlug) {
-      setDetail(null);
-      return;
-    }
-    let cancelled = false;
-    setDetailLoading(true);
-    getOrgSkill(orgId, selectedSlug, selectedVersion)
-      .then((d) => {
-        if (!cancelled) setDetail(d);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          toast.error(t("org:skills.errLoadDetail"), {
-            description: err instanceof Error ? err.message : String(err),
-          });
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [orgId, selectedSlug, selectedVersion, t]);
 
   const visibleSkills = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -136,11 +112,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
   const toggleEnabled = async (sk: OrgSkillDetail) => {
     if (!orgId) return;
     try {
-      const updated = await updateOrgSkill(orgId, sk.id, { enabled: !sk.enabled });
-      setDetail(updated);
-      setSkills((prev) =>
-        prev.map((item) => (item.id === updated.id ? { ...item, enabled: updated.enabled } : item)),
-      );
+      const updated = await askOrg<OrgSkillDetail>({ ask: "enableSkill", orgId, id: sk.id, on: !sk.enabled });
       toast.success(updated.enabled ? t("org:skills.enabledToast") : t("org:skills.disabledToast"));
     } catch (err) {
       toast.error(t("org:skills.errSave"), {
@@ -159,23 +131,14 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
     });
     if (!ok) return;
     try {
-      await deleteOrgSkill(orgId, sk.id);
+      await askOrg({ ask: "deleteSkill", orgId, id: sk.id });
       toast.success(t("org:skills.deletedToast"));
-      setSelectedVersion(undefined);
-      setDetail(null);
       await loadSkills();
     } catch (err) {
       toast.error(t("org:skills.errDelete"), {
         description: err instanceof Error ? err.message : String(err),
       });
     }
-  };
-
-  const handleSaved = (saved: OrgSkillDetail) => {
-    setSelectedSlug(saved.slug);
-    setSelectedVersion(undefined);
-    setDetail(saved);
-    void loadSkills();
   };
 
   return (
@@ -261,10 +224,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                 <li key={sk.id}>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSelectedSlug(sk.slug);
-                      setSelectedVersion(undefined);
-                    }}
+                    onClick={() => void openSkill(sk.slug)}
                     className={cn(
                       "w-full rounded-xl border bg-card p-3 text-left transition-colors",
                       active ? "border-primary ring-1 ring-primary/30" : "hover:border-foreground/20",
@@ -297,7 +257,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
           </ul>
 
           <section className="min-w-0 rounded-xl border bg-card p-4">
-            {detailLoading && !detail ? (
+            {(loading || detailLoading) && !detail ? (
               <RowsSkeleton label={t("common:servers.loading")} rows={4} />
             ) : !detail ? (
               <p className="py-12 text-center text-sm text-muted-foreground">
@@ -317,7 +277,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => setSelectedVersion(undefined)}
+                          onClick={() => void openSkill(detail.slug)}
                         >
                           {t("org:skills.backToLatest", { version: detail.version })}
                         </Button>
@@ -517,7 +477,7 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
                               type="button"
                               size="sm"
                               variant="outline"
-                              onClick={() => setSelectedVersion(v.version)}
+                              onClick={() => void openSkill(detail.slug, v.version)}
                             >
                               {t("org:skills.inspectVersion")}
                             </Button>
@@ -540,7 +500,6 @@ export default function OrgSkills({ canWrite = false }: { canWrite?: boolean }) 
           orgId={orgId}
           spaces={spaces}
           initial={editingSkill}
-          onSaved={handleSaved}
         />
       )}
     </div>

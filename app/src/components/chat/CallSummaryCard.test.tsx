@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
+import { noCall, noCallLists } from "@/test-core";
+
 /**
  * El resumen de una llamada en el canal. Mutantes: no esperar a la llamada y
  * no enseñar nada mientras carga; perder el botón de la grabación o ponerlo
  * sin grabación; contar mal la duración.
  */
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
+const { get, invoke } = vi.hoisted(() => {
+  Object.assign(window, { __TAURI_INTERNALS__: {} });
+  return { get: vi.fn(), invoke: vi.fn() };
+});
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/lib/api", () => ({ api: { get }, apiUrl: (p: string) => p }));
 vi.mock("@/components/markdown/Markdown", () => ({ default: ({ children }: { children: string }) => <p>{children}</p> }));
 
@@ -77,15 +83,15 @@ describe("leer el resumen", () => {
 // mensajes; no pedir el chat de esa llamada.
 describe("ver el chat de una llamada", () => {
   it("con mensajes se ofrece, y abre lo que se dijo", async () => {
-    get.mockImplementation(async (url: string) =>
-      url.endsWith("/messages")
-        ? { data: [{ id: "m1", sessionId: ID, authorName: "Bea", body: "el enlace", createdAt: "2026-10-15T18:05:00Z" }] }
-        : llamada({ messages: 1 }),
+    get.mockResolvedValue(llamada({ messages: 1 }));
+    const said = [{ id: "m1", sessionId: ID, authorName: "Bea", body: "el enlace", createdAt: "2026-10-15T18:05:00Z" }];
+    invoke.mockImplementation(async (command: string) =>
+      command === "calls_ask" ? said : { voice: noCall, lists: noCallLists },
     );
     render(<CallSummaryCard sessionId={ID} body={BODY} onOpenRecording={() => {}} onInternalLink={() => true} />);
     fireEvent.click(await screen.findByText("View chat (1)"));
     expect(await screen.findByText("el enlace")).toBeTruthy();
-    expect(get).toHaveBeenCalledWith(`/api/v1/call-sessions/${ID}/messages`, true);
+    expect(invoke).toHaveBeenCalledWith("calls_ask", { ask: { ask: "messages", sessionId: ID } });
     expect(screen.queryByPlaceholderText("Message the call")).toBeNull();
   });
 

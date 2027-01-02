@@ -7,8 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * lo de aquí igualmente.
  */
 
-const get = vi.fn();
-vi.mock("@/lib/api", () => ({ api: { get: (p: string) => get(p) }, apiUrl: (p: string) => p }));
+import { answerLibrary, asks, asksOf, refusal } from "@/test-library";
+
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: { getState: () => ({ activeDoc: { kind: "list", id: "l1", name: "Apps" } }) },
 }));
@@ -22,7 +22,7 @@ const fila = (id: string, title: string, parentId?: string) => ({
 });
 
 beforeEach(() => {
-  get.mockReset();
+  answerLibrary();
   useDocPages.setState({
     owner: { kind: "list", id: "l1" },
     activePageId: "yo",
@@ -34,23 +34,21 @@ describe("lo que ofrece [[", () => {
   it("las de aquí, sin acentos y sin la propia página, con su ruta", async () => {
     const r = await docLinks("c");
     expect(r).toEqual([{ href: "/tasks?doc=list:l1&page=p1", title: "Configuración", where: "Apps" }]);
-    expect(get).not.toHaveBeenCalled();
+    expect(asks).toEqual([]);
     const d = await docLinks("desp");
     expect(d[0].where).toBe("Apps › Configuración");
   });
 
   it("a partir de dos letras, también las de fuera, sin repetir", async () => {
-    get.mockResolvedValue({
-      data: {
-        docs: [
-          { title: "Configuración", link: "/tasks?doc=list:l1&page=p1" },
-          { title: "Configuración", where: "Proteus › Plataforma", link: "/tasks?doc=list:l9&page=x" },
-          { title: "Proteus", tab: "runbook", link: "/tasks?doc=space:s1&tab=runbook" },
-        ],
-      },
-    });
+    answerLibrary(() => ({
+      value: [
+        { title: "Configuración", link: "/tasks?doc=list:l1&page=p1" },
+        { title: "Configuración", where: "Proteus › Plataforma", link: "/tasks?doc=list:l9&page=x" },
+        { title: "Proteus", tab: "runbook", link: "/tasks?doc=space:s1&tab=runbook" },
+      ],
+    }));
     const r = await docLinks("configuracion");
-    expect(get).toHaveBeenCalledWith("/api/v1/search/?orgId=o1&q=configuracion");
+    expect(asksOf("findDocs")).toEqual([{ orgId: "o1", query: "configuracion" }]);
     expect(r.map((x) => x.href)).toEqual([
       "/tasks?doc=list:l1&page=p1",
       "/tasks?doc=list:l9&page=x",
@@ -60,7 +58,7 @@ describe("lo que ofrece [[", () => {
   });
 
   it("si la búsqueda falla, lo de aquí", async () => {
-    get.mockRejectedValue(new Error("caído"));
+    answerLibrary(() => ({ error: refusal("network-error", 0) }));
     const r = await docLinks("configuracion");
     expect(r.map((x) => x.title)).toEqual(["Configuración"]);
   });
@@ -68,8 +66,8 @@ describe("lo que ofrece [[", () => {
 
 describe("orgDocPageLinks", () => {
   it("queries org-scoped pages even for empty or single-character queries", async () => {
-    get.mockResolvedValue({
-      data: [
+    answerLibrary(() => ({
+      value: [
         {
           id: "p1",
           title: "Runbook",
@@ -78,9 +76,9 @@ describe("orgDocPageLinks", () => {
           url: "/tasks?doc=space:s1&page=p1",
         },
       ],
-    });
+    }));
     const res = await orgDocPageLinks("o1", "R");
-    expect(get).toHaveBeenCalledWith("/api/v1/docs/pages?orgId=o1&q=R");
+    expect(asksOf("findDocPages")).toEqual([{ orgId: "o1", query: "R" }]);
     expect(res).toEqual([
       {
         href: "/tasks?doc=space:s1&page=p1",
@@ -92,9 +90,9 @@ describe("orgDocPageLinks", () => {
 
   it("returns an empty list when the request fails or orgId is blank", async () => {
     expect(await orgDocPageLinks("", "runbook")).toEqual([]);
-    expect(get).not.toHaveBeenCalled();
+    expect(asks).toEqual([]);
 
-    get.mockRejectedValue(new Error("network"));
+    answerLibrary(() => ({ error: refusal("network-error", 0) }));
     expect(await orgDocPageLinks("o1", "runbook")).toEqual([]);
   });
 });

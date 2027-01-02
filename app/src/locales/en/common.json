@@ -52,6 +52,7 @@
     "deafen": "Deafen — stop hearing and being heard",
     "cameraOff": "Turn your camera off",
     "cameraOn": "Turn your camera on",
+    "cameraPaused": "Your camera turned off when you left the app.",
     "noCameraConnected": "No camera is connected",
     "stopSharing": "Stop sharing your screen",
     "share": "Share your screen",
@@ -595,7 +596,14 @@
       }
     }
   },
+  "roles": {
+    "admin": "Admin",
+    "member": "Member",
+    "viewer": "Viewer"
+  },
   "misc": {
+    "signInAgain": "Sign in again",
+    "sessionUnreadable": "Couldn't read your saved session. Nothing was deleted.",
     "usernameRequired": "Username is required",
     "authFailed": "Authentication failed",
     "signInLead": "Your team's tasks, docs and servers — Sign in to continue",
@@ -714,6 +722,7 @@
     "eventsReadDetail": "Lets an agent listen live to what cac would tell your bell and to the Basecamp activity of your organizations, and catch up on anything it missed. It only reads what is yours: it writes nothing and opens no other permission."
   },
   "last": {
+    "sentUnknown": "We don't know whether it was sent; check before sending again",
     "webviewRecovered": "The page closed unexpectedly and was reloaded. It has been reported.",
     "hideChat": "Hide chat",
     "chat": "Chat",
@@ -1800,6 +1809,18 @@
     "nextPage": "Next page",
     "pageCounter": "Page {{current}} of {{total}}",
     "removeZip": "Remove ZIP"
+  },
+  "start": {
+    "brokeTitle": "cac stopped in this tab",
+    "brokeBody": "What you see may be out of date and will not be saved. Copy what you were writing and reload the page.",
+    "loading": "Loading cac",
+    "failedTitle": "cac couldn't load",
+    "failedBody": "Part of the app didn't download. Check your connection and try again. Nothing you had is lost.",
+    "retry": "Try again",
+    "noWasmBody": "This browser has WebAssembly turned off, and cac can't start without it. Turn it on for this site, or use another browser. Nothing you had is lost.",
+    "oldTitle": "This browser is too old for cac",
+    "oldBody": "cac needs Safari 17.4, Chrome or Edge 119, Firefox 128, or anything newer. Update your browser, or open cac in another one.",
+    "oldPhone": "On an iPhone or iPad, Safari is updated with the system: Settings › General › Software Update."
   },
   "pc": {
     "forgetAsk": "Only the access saved on this computer is deleted. In cac, the computer and its phones stay linked: once you connect this PC again you will see them here and can remove them. A phone can also be closed in “{{devices}}”, in this app or on the web. The computer is disconnected if you close there, from another session, the session you connected it with.",

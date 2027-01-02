@@ -2,6 +2,10 @@
 //! mentira. Aparte de `platform.rs` para no pisarse con las otras fases, con
 //! su propio arnés (el mismo, en pequeño). Cada prueba dice la rotura que
 //! atrapa, comprobada rompiendo el código (`/mutar`).
+#![cfg(feature = "servers")]
+
+#[path = "support/envelope.rs"]
+mod envelope;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -53,7 +57,7 @@ async fn rig(superadmin: bool) -> Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {

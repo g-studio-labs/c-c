@@ -43,13 +43,14 @@
 //! lo cuenta igual.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::comms::Conversation;
 use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmMessageEvent, DmSummary};
+use crate::rt::Instant;
 use crate::stream::ServerEvent;
 use crate::texts::{text, text_with, Locale};
 use crate::Core;
@@ -64,6 +65,7 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// Por qué se avisa. El orden es el peso: en una tanda gana el primero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NoticeKind {
     /// Te nombraron.
@@ -78,6 +80,7 @@ pub enum NoticeKind {
 
 /// A dónde lleva pulsar el aviso.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeTarget {
@@ -97,6 +100,7 @@ pub struct NoticeTarget {
 /// (`title` y `body`), y no al decidirlo: el core no sabe en qué idioma
 /// pinta cada plataforma.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Announcement {
@@ -104,8 +108,8 @@ pub struct Announcement {
     /// Uno por conversación: `chat:<espacio>` o `dm:<conversación>`.
     pub tag: String,
     pub target: NoticeTarget,
-    /// El nombre del canal, sin la almohadilla. Vacío en un directo, o si no
-    /// se sabe.
+    /// El nombre del canal, sin la almohadilla, o el del grupo. Vacío en un
+    /// directo, o si no se sabe.
     pub place: String,
     /// Quien escribió. Vacío en una línea del sistema.
     pub author: String,
@@ -131,6 +135,8 @@ impl Announcement {
             NoticeKind::Mention => text_with(locale, "common:last.mentionedIn", &[("where", &place)]),
             NoticeKind::Reply => text_with(locale, "common:last.repliedIn", &[("where", &place)]),
             NoticeKind::ChannelMessage => place,
+            NoticeKind::Direct if !self.place.is_empty() && self.author.is_empty() => self.place.clone(),
+            NoticeKind::Direct if !self.place.is_empty() => text_with(locale, "notifications:wroteInGroup", &[("who", &self.author), ("group", &self.place)]),
             NoticeKind::Direct if self.author.is_empty() => text(locale, "notifications:newDirect"),
             NoticeKind::Direct => text_with(locale, "notifications:wroteToYou", &[("who", &self.author)]),
         }
@@ -275,13 +281,13 @@ pub struct Notices {
 
 impl Core {
     pub fn notices(&self) -> Notices {
-        Notices { core: self.clone() }
+        Notices { core: self.seated() }
     }
 }
 
 impl Notices {
     fn data(&self) -> std::sync::MutexGuard<'_, NoticeData> {
-        self.core.inner.notices.lock().expect("notices lock")
+        self.core.own().notices.lock().expect("notices lock")
     }
 
     /// Si ya sabe qué es avanzar en los canales y en los directos, y no le
@@ -325,7 +331,7 @@ impl Notices {
                 };
                 (announcement, said.actor_id, said.message_id)
             }
-            "dm:message" => {
+            "dm:message" | "dm-group:message" => {
                 let Ok(said) = serde_json::from_str::<DmMessageEvent>(&event.data) else { return };
                 let Some(kind) = direct_notice(&said, &viewer) else {
                     self.data().already_seen(&said.message_id);
@@ -336,7 +342,7 @@ impl Notices {
                     tag: format!("dm:{}", said.conversation_id),
                     // La organización se sabe al llegar la lista: es suya.
                     target: NoticeTarget { conversation: Conversation::Direct { conversation_id: said.conversation_id.clone() }, org_id: None, message_id: Some(said.message_id.clone()) },
-                    place: String::new(),
+                    place: said.group_name.clone(),
                     author: said.author_name.clone(),
                     preview: String::new(),
                 };
@@ -378,10 +384,15 @@ impl Notices {
             .filter_map(|direct| Some((direct.conversation_id.clone(), instant(direct.last_message_at.as_deref()?)?)))
             .collect();
         self.data().direct_marks = Some(now.clone());
+        let me = self.core.session().map(|session| session.id);
         self.settle(asked_at, |announcement, actor_id, before| match &announcement.target.conversation {
             Conversation::Direct { conversation_id } => {
                 let direct = directs.iter().find(|direct| &direct.conversation_id == conversation_id);
-                let theirs = direct.is_some_and(|direct| direct.last_author_id.as_deref() == Some(actor_id));
+                // In a group somebody else may have written since.
+                let theirs = direct.is_some_and(|direct| match direct.last_author_id.as_deref() {
+                    Some(last) if direct.is_group() => Some(last) != me.as_deref(),
+                    last => last == Some(actor_id),
+                });
                 if let Some(direct) = direct {
                     announcement.target.org_id = Some(direct.org_id.clone());
                 }
@@ -423,7 +434,7 @@ impl Notices {
             fresh
         };
         for announcement in fresh {
-            self.core.inner.listener.announce(announcement);
+            self.core.tell(|to| to.announce(announcement));
             self.data().announcing -= 1;
         }
     }
@@ -453,8 +464,12 @@ impl Notices {
         // no, el foco espera a la primera lectura posterior a este punto.
         // Quien pinta puede no haber dicho aún que se salió de comunicación.
         self.core.chat().follow().await;
+        // It was not pressed by who is in now.
+        if self.core.is_gone() {
+            return false;
+        }
         let settled = self.core.chat().is_settled(&target.conversation);
-        let after = self.core.inner.chat_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let after = self.core.own().chat_reads.load(std::sync::atomic::Ordering::SeqCst);
         let focus = target.message_id.map(|id| Focus { conversation: target.conversation.clone(), id, after, ready: settled });
         self.data().focus = focus;
         let chosen = comms.select(target.conversation);
@@ -497,14 +512,18 @@ impl Notices {
         }
     }
 
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation: &Conversation) {
+        let mut data = self.data();
+        data.waiting.retain(|one| &one.announcement.target.conversation != conversation);
+        if data.focus.as_ref().is_some_and(|focus| &focus.conversation == conversation) {
+            data.focus = None;
+        }
+    }
+
     pub fn clear_focus(&self) {
         self.data().focus = None;
         self.core.chat().publish();
-    }
-
-    /// Al salir: lo visto y lo que esperaba es de esa persona.
-    pub(crate) fn clear(&self) {
-        *self.data() = NoticeData::default();
     }
 }
 
@@ -562,7 +581,7 @@ mod tests {
     /// por tener delante otra.
     #[test]
     fn what_a_direct_announces() {
-        let event = DmMessageEvent { conversation_id: "c1".into(), message_id: "d1".into(), actor_id: "u2".into(), author_name: "Bea".into(), edited: false };
+        let event = DmMessageEvent { conversation_id: "c1".into(), message_id: "d1".into(), actor_id: "u2".into(), author_name: "Bea".into(), edited: false, group_name: String::new() };
         let c1 = Conversation::Direct { conversation_id: "c1".into() };
         let c2 = Conversation::Direct { conversation_id: "c2".into() };
         assert_eq!(direct_notice(&event, &Viewer { me: "u1", open: None, following: None }), Some(NoticeKind::Direct));

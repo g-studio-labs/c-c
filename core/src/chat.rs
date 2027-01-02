@@ -27,7 +27,7 @@
 //!   de una conversación que está en pantalla. Una carga que falla no borra
 //!   el contador de algo que nadie llegó a ver.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -36,9 +36,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::comms::Conversation;
 use crate::comms_text::{instant, quote_text, was_read};
-use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary};
+use crate::comms_wire::{ChatFile, ChatMessage, DmMessage, MessageQuote, ReactionSummary, SYSTEM_KIND};
 use crate::app_link::{AppLink, LinkOpened};
+use crate::chat_drafts::DraftData;
+use crate::asked::Asked;
 use crate::doc_links::{doc_link, DocLink};
+use crate::dm_group::{file_refused, group_event_text, is_not_there, not_in_group, GroupEvent};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::task::{attachment_path, image_type, MentionMark, MentionMenu, MentionPerson, Picture, UserSummary};
@@ -62,6 +65,7 @@ const VIA_AGENT: &str = "mcp";
 
 /// Un mensaje de la conversación, sea de un canal o de un directo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadMessage {
@@ -84,12 +88,17 @@ pub struct ThreadMessage {
     pub withdrawn: bool,
     /// La lápida lo firma así: lo había escrito un agente.
     pub withdrawn_by_agent: bool,
+    /// What a line of cac says in a group, whose `body` is empty
+    /// (`ThreadLine::event_text`). `None` in everything else.
+    #[serde(default)]
+    pub event: Option<GroupEvent>,
 }
 
 impl From<ChatMessage> for ThreadMessage {
     fn from(message: ChatMessage) -> Self {
         Self {
             system: message.is_system(),
+            event: None,
             withdrawn: message.withdrawn_at.is_some(),
             withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
@@ -109,7 +118,8 @@ impl From<ChatMessage> for ThreadMessage {
 impl From<DmMessage> for ThreadMessage {
     fn from(message: DmMessage) -> Self {
         Self {
-            system: false,
+            event: (message.kind == SYSTEM_KIND).then(|| message.event.unwrap_or_default()),
+            system: message.kind == SYSTEM_KIND,
             withdrawn: message.withdrawn_at.is_some(),
             withdrawn_by_agent: message.withdrawn_by_agent,
             id: message.id,
@@ -128,6 +138,7 @@ impl From<DmMessage> for ThreadMessage {
 
 /// La conversación que se tiene delante, tal como se pinta.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadState {
@@ -168,6 +179,9 @@ pub struct ThreadState {
     /// Se fija al llegar la primera página y no se mueve con lo que llegue
     /// después: encima de él va la raya «Nuevos».
     pub first_unread: Option<String>,
+    /// It is a private group: nobody in particular has read what one wrote.
+    #[serde(default)]
+    pub group: bool,
 }
 
 /// La conversación abierta, por dentro.
@@ -202,6 +216,8 @@ struct Open {
     /// Cuántos sin leer tenía su fila al abrirla (antes de marcarla leída).
     unread_at_open: i64,
     first_unread: Option<String>,
+    /// Why the last page that failed did.
+    error: Option<ApiError>,
 }
 
 /// Lo que hay detrás de la conversación.
@@ -209,7 +225,9 @@ struct Open {
 pub(crate) struct ChatData {
     open: Option<Open>,
     /// Las conversaciones con un mensaje de camino: una vez cada una.
-    sending: Vec<Conversation>,
+    pub(crate) sending: Vec<Conversation>,
+    /// Lo que se está escribiendo en cada una: ver `chat_drafts`.
+    pub(crate) drafts: HashMap<Conversation, DraftData>,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: ThreadState,
 }
@@ -221,14 +239,14 @@ pub struct Chat {
 
 impl Core {
     pub fn chat(&self) -> Chat {
-        Chat { core: self.clone() }
+        Chat { core: self.seated() }
     }
 }
 
 /// Compara dos instantes del servidor. Por lo que valen y no por cómo están
 /// escritos: Go no escribe los ceros de la derecha, y «…:00Z» ordenado como
 /// texto cae **después** de «…:00.5Z».
-fn compare_at(left: &str, right: &str) -> std::cmp::Ordering {
+pub(crate) fn compare_at(left: &str, right: &str) -> std::cmp::Ordering {
     match (instant(left), instant(right)) {
         (Some(left), Some(right)) => left.cmp(&right),
         _ => left.cmp(right),
@@ -303,9 +321,18 @@ pub(crate) fn query_escaped(value: &str) -> String {
 /// La ruta de una página de esa conversación. `before` es el `createdAt` del
 /// mensaje más viejo que se tiene, **tal como llegó**.
 pub(crate) fn page_path(conversation: &Conversation, before: Option<&str>) -> String {
+    path_of(conversation, before, "&withTombstones=1", "&groups=1")
+}
+
+/// The same for a page that does not paint withdrawn messages nor groups.
+fn plain_page_path(conversation: &Conversation, before: Option<&str>) -> String {
+    path_of(conversation, before, "", "")
+}
+
+fn path_of(conversation: &Conversation, before: Option<&str>, tombstones: &str, groups: &str) -> String {
     let mut path = match conversation {
-        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}&withTombstones=1"),
-        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}&withTombstones=1"),
+        Conversation::Channel { space_id } => format!("/api/v1/task-spaces/{space_id}/chat?limit={THREAD_PAGE}{tombstones}"),
+        Conversation::Direct { conversation_id } => format!("/api/v1/dm/{conversation_id}/messages?limit={THREAD_PAGE}{tombstones}{groups}"),
     };
     if let Some(before) = before {
         path.push_str("&before=");
@@ -333,8 +360,8 @@ struct Touched {
 const REACH_PAGES: usize = 20;
 
 impl Chat {
-    fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
-        self.core.inner.chat.lock().expect("chat lock")
+    pub(crate) fn data(&self) -> std::sync::MutexGuard<'_, ChatData> {
+        self.core.own().chat.lock().expect("chat lock")
     }
 
     /// La conversación que se tiene delante **ahora**, acotada a lo que la
@@ -353,6 +380,7 @@ impl Chat {
             }
             Conversation::Channel { .. } => None,
         };
+        let group = matches!(&selected, Conversation::Direct { conversation_id } if comms.directs.iter().any(|direct| &direct.conversation_id == conversation_id && direct.is_group()));
         let can_write = self.can_write(&selected);
         let mentions_allowed = matches!(selected, Conversation::Channel { .. });
         let focus = self.core.notices().pending_focus(&selected);
@@ -376,6 +404,7 @@ impl Chat {
                 sending,
                 focus,
                 first_unread: open.first_unread.clone(),
+                group,
             },
             None => ThreadState {
                 conversation: Some(selected),
@@ -385,6 +414,7 @@ impl Chat {
                 can_write,
                 mentions_allowed,
                 sending,
+                group,
                 ..ThreadState::default()
             },
         }
@@ -399,11 +429,24 @@ impl Chat {
         match conversation {
             Conversation::Direct { .. } => true,
             Conversation::Channel { .. } => {
-                let role = self.core.orgs().state().current().map(|org| org.role.clone()).unwrap_or_default();
+                // The page lets the server say it: a role that changed while
+                // they were inside would go on refusing here.
+                if self.core.inner.config.page {
+                    return true;
+                }
+                let orgs = self.core.orgs().state();
+                let role = orgs.current().map(|org| org.role.clone()).unwrap_or_default();
                 let superadmin = self.core.session().is_some_and(|session| session.superadmin);
                 crate::tree::can_edit_tree(&role, superadmin)
             }
         }
+    }
+
+    /// What to paint now, noted as already told.
+    pub(crate) fn state_to_tell(&self) -> ThreadState {
+        let state = self.state();
+        self.data().published = state.clone();
+        state
     }
 
     /// Vuelve a armar lo que se pinta y avisa si cambió. Lo llama lo de
@@ -418,14 +461,7 @@ impl Chat {
             }
             data.published = state.clone();
         }
-        self.core.inner.listener.thread_changed(state);
-    }
-
-    /// Al salir: la conversación de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.core.inner.chat_turn.fetch_add(1, Ordering::SeqCst);
-        self.data().open = None;
-        self.publish();
+        self.core.tell(|to| to.thread_changed(state));
     }
 
     /// Si esa apertura sigue vigente **y a la vista**: se está en
@@ -486,7 +522,7 @@ impl Chat {
                 // aquí en la cabecera de un canal: una vez por organización.
                 if !self.core.comms().has_people() {
                     let comms = self.core.comms();
-                    tokio::spawn(async move { comms.load_people_unless_asked().await });
+                    crate::rt::spawn(async move { comms.load_people_unless_asked().await });
                 }
                 self.open(conversation).await;
             }
@@ -502,7 +538,7 @@ impl Chat {
     /// Abre una conversación: vacía lo que hubiera —la anterior no puede
     /// quedarse pintada bajo el nombre de ésta— y trae su primera página.
     async fn open(&self, conversation: Conversation) {
-        let turn = self.core.inner.chat_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().chat_turn.fetch_add(1, Ordering::SeqCst) + 1;
         let unread_at_open = {
             let comms = self.core.comms().state();
             match &conversation {
@@ -528,8 +564,10 @@ impl Chat {
             reread: false,
             unread_at_open,
             first_unread: None,
+            error: None,
         });
         self.publish();
+        let asked = self.core.asked();
         let page = self.page(&conversation, None).await;
         let (loaded, reread) = {
             let mut data = self.data();
@@ -544,8 +582,13 @@ impl Chat {
                     open.messages = messages;
                     (true, reread)
                 }
-                Err(_) => {
+                Err(error) => {
                     open.failed = true;
+                    open.error = Some(error.clone());
+                    drop(data);
+                    if self.closed_by(&conversation, &error, asked) {
+                        return;
+                    }
                     (false, false)
                 }
             }
@@ -572,6 +615,11 @@ impl Chat {
         self.data().open.as_ref().is_some_and(|open| open.loading && open.reread)
     }
 
+    /// Why it could not be read, said once.
+    pub(crate) fn take_error(&self) -> Option<ApiError> {
+        self.data().open.as_mut().and_then(|open| open.error.take())
+    }
+
     /// Vuelve a intentar una conversación que no se pudo leer.
     pub async fn retry(&self) {
         let target = self.data().open.as_ref().filter(|open| open.failed && !open.loading).map(|open| open.conversation.clone());
@@ -581,8 +629,8 @@ impl Chat {
     }
 
     /// Una página de la conversación, del más viejo al más nuevo.
-    async fn page(&self, conversation: &Conversation, before: Option<&str>) -> Result<Vec<ThreadMessage>, ApiError> {
-        let path = page_path(conversation, before);
+    pub(crate) async fn page(&self, conversation: &Conversation, before: Option<&str>) -> Result<Vec<ThreadMessage>, ApiError> {
+        let path = if self.core.inner.config.page { plain_page_path(conversation, before) } else { page_path(conversation, before) };
         match conversation {
             Conversation::Channel { .. } => Ok(self.core.get_list::<ChatMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect()),
             Conversation::Direct { .. } => Ok(self.core.get_list::<DmMessage>(&path).await?.into_iter().map(ThreadMessage::from).collect()),
@@ -604,13 +652,20 @@ impl Chat {
                 open.reread = true;
                 return;
             }
-            (open.conversation.clone(), open.turn, self.core.inner.chat_reads.fetch_add(1, Ordering::SeqCst) + 1, open.failed)
+            (open.conversation.clone(), open.turn, self.core.own().chat_reads.fetch_add(1, Ordering::SeqCst) + 1, open.failed)
         };
         if failed {
             self.retry().await;
             return;
         }
-        let Ok(mut fresh) = self.page(&conversation, None).await else { return };
+        let asked = self.core.asked();
+        let mut fresh = match self.page(&conversation, None).await {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                self.closed_by(&conversation, &error, asked);
+                return;
+            }
+        };
         let held = match self.data().open.as_ref().filter(|open| open.turn == turn) {
             Some(open) => open.messages.clone(),
             None => return,
@@ -676,14 +731,44 @@ impl Chat {
         }
     }
 
+    /// A group that answers «not found» is one whoever looks is not in: it is
+    /// closed, which is not a failure.
+    fn closed_by(&self, conversation: &Conversation, error: &ApiError, asked: Asked) -> bool {
+        matches!(conversation, Conversation::Direct { conversation_id } if is_not_there(error) && self.core.comms().close_group(conversation_id, asked))
+    }
+
+    /// The same for something that was being written. There «not found» can
+    /// also be the message, so the group is asked.
+    pub(crate) async fn refused(&self, conversation: &Conversation, error: ApiError) -> ApiError {
+        let Conversation::Direct { conversation_id } = conversation else { return error };
+        let comms = self.core.comms();
+        // It may have been closed while this was on its way.
+        let out = is_not_there(&error) && (self.core.counters().is_out(conversation_id) || comms.is_group(conversation_id) && !comms.still_in_group(conversation_id).await);
+        if out { not_in_group() } else { error }
+    }
+
+    /// A part of `Comms::let_go_of_group`, which is what has to be called.
+    pub(crate) fn let_go_of_group(&self, conversation: &Conversation) {
+        {
+            let mut data = self.data();
+            // Coming back to it would merge what is read then into this.
+            if data.open.as_ref().is_some_and(|open| &open.conversation == conversation) {
+                data.open = None;
+            }
+            data.drafts.remove(conversation);
+        }
+        self.core.drafts_changed();
+        self.publish();
+    }
+
     /// Vuelve a leer tras un respiro, y sólo la última vez que se pidió
     /// (como `Counters::reload_soon`).
     fn refresh_soon(&self) {
-        let turn = self.core.inner.chat_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().chat_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let chat = self.core.chat();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if chat.core.inner.chat_reloads.load(Ordering::SeqCst) != turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if chat.core.own().chat_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             chat.refresh().await;
@@ -703,7 +788,11 @@ impl Chat {
             (open.conversation.clone(), open.turn, cursor)
         };
         self.publish();
+        let asked = self.core.asked();
         let page = self.page(&conversation, Some(&cursor.1)).await;
+        if page.as_ref().is_err_and(|error| self.closed_by(&conversation, error, asked)) {
+            return;
+        }
         {
             let mut data = self.data();
             let Some(open) = data.open.as_mut().filter(|open| open.turn == turn) else { return };
@@ -723,7 +812,10 @@ impl Chat {
                     all.append(&mut open.messages);
                     open.messages = all;
                 }
-                Err(_) => open.older_failed = true,
+                Err(error) => {
+                    open.older_failed = true;
+                    open.error = Some(error);
+                }
             }
         }
         self.publish();
@@ -755,7 +847,7 @@ impl Chat {
             // Si otra petición de antes ya iba en camino, `load_older` no
             // hizo nada: se le da un respiro en vez de dar la vuelta en vacío.
             if stalled {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+                crate::rt::sleep(Duration::from_millis(50)).await;
             }
         }
         self.data().open.as_ref().is_some_and(|open| open.messages.iter().any(|message| message.id == message_id))
@@ -775,11 +867,12 @@ impl Chat {
         // Lo que se marca es lo que había al pedirlo: si llega algo con la
         // petición en camino, sigue sin marcar.
         let Some((conversation, arrivals)) = self.data().open.as_ref().filter(|open| open.turn == turn).map(|open| (open.conversation.clone(), open.arrivals)) else { return };
+        let asked = self.core.asked();
         if self.core.call_ok("POST", &read_path(&conversation), Some(serde_json::json!({}))).await.is_ok() {
             if let Some(open) = self.data().open.as_mut().filter(|open| open.turn == turn) {
                 open.marked = Some(open.marked.map_or(arrivals, |marked| marked.max(arrivals)));
             }
-            self.core.counters().conversation_read(&conversation);
+            self.core.counters().conversation_read(&conversation, asked);
         }
     }
 
@@ -817,7 +910,7 @@ impl Chat {
         let touched = |data: &str| serde_json::from_str::<Touched>(data).unwrap_or_default();
         let conversation = match event.event.as_str() {
             "chat:message" | "chat:reaction" => Conversation::Channel { space_id: touched(&event.data).space_id },
-            "dm:message" | "dm:reaction" => Conversation::Direct { conversation_id: touched(&event.data).conversation_id },
+            "dm:message" | "dm:reaction" | "dm-group:message" | "dm-group:reaction" | "dm-group:changed" => Conversation::Direct { conversation_id: touched(&event.data).conversation_id },
             _ => return,
         };
         // Si no está a la vista, `refresh` no hace nada: se releerá al volver.
@@ -856,11 +949,15 @@ impl Chat {
             data.sending.push(conversation.clone());
         }
         self.publish();
-        let mut payload = serde_json::json!({ "body": body });
+        let asked = self.core.asked();
+        let mut payload = serde_json::json!({ "body": body.clone() });
         if let Some(reply_to) = reply_to.filter(|id| !id.is_empty()) {
             payload["replyToId"] = serde_json::Value::String(reply_to);
         }
         let result = self.core.call_ok("POST", &send_path(&conversation), Some(payload)).await;
+        if result.is_ok() && self.core.counters().vouch(&conversation, asked).is_ok() {
+            self.draft_sent(&conversation, &body);
+        }
         self.data().sending.retain(|sending| sending != &conversation);
         self.publish();
         if result.is_ok() {
@@ -871,7 +968,10 @@ impl Chat {
                 self.core.counters().reload_directs().await;
             }
         }
-        result
+        match result {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            sent => sent,
+        }
     }
 
     /// Sube un fichero a esa conversación. Lo que no cabe no se sube
@@ -883,7 +983,12 @@ impl Chat {
             return Err(local("viewer-read-only", "Viewers can look, but not write"));
         }
         let (content_type, body) = crate::task::multipart(&file_name, &bytes);
-        self.core.upload(&upload_path(&conversation), &content_type, body).await
+        let asked = self.core.asked();
+        match self.core.upload(&upload_path(&conversation), &content_type, body).await {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            // One of an earlier stay cannot be read in this one.
+            Ok(file) => self.core.counters().vouch(&conversation, asked).map(|()| file),
+        }
     }
 
     /// Corrige un mensaje propio. Lo que no se puede mandar no se pide, y si
@@ -895,7 +1000,9 @@ impl Chat {
         if same == Some(true) {
             return Ok(());
         }
-        self.core.call_ok("PATCH", &message_path(&conversation, &message_id), Some(serde_json::json!({ "body": body }))).await?;
+        if let Err(error) = self.core.call_ok("PATCH", &message_path(&conversation, &message_id), Some(serde_json::json!({ "body": body }))).await {
+            return Err(self.refused(&conversation, error).await);
+        }
         self.reread(&conversation).await;
         Ok(())
     }
@@ -903,7 +1010,9 @@ impl Chat {
     /// Retira un mensaje propio: deja de salir para todos. Se pregunta antes
     /// (`withdraw_question`).
     pub async fn withdraw(&self, conversation: Conversation, message_id: String) -> Result<(), ApiError> {
-        self.core.call_ok("DELETE", &message_path(&conversation, &message_id), None).await?;
+        if let Err(error) = self.core.call_ok("DELETE", &message_path(&conversation, &message_id), None).await {
+            return Err(self.refused(&conversation, error).await);
+        }
         self.reread(&conversation).await;
         Ok(())
     }
@@ -919,11 +1028,11 @@ impl Chat {
         let me = self.core.session().map(|session| session.name.clone().filter(|name| !name.trim().is_empty()).unwrap_or(session.username)).unwrap_or_default();
         let before = {
             let mut data = self.data();
-            let message = data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id));
-            message.map(|message| {
+            data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| {
+                let message = open.messages.iter_mut().find(|message| message.id == message_id)?;
                 let before = message.reactions.clone();
                 message.reactions = apply_reaction(&before, &emoji, on, &me);
-                before
+                Some((open.turn, before))
             })
         };
         self.publish();
@@ -932,16 +1041,20 @@ impl Chat {
         match &result {
             Ok(()) => self.reread(&conversation).await,
             Err(_) => {
-                if let Some(before) = before {
+                // Opened again since, by them or by somebody else, it is as read.
+                if let Some((turn, before)) = before {
                     let mut data = self.data();
-                    if let Some(message) = data.open.as_mut().filter(|open| open.conversation == conversation).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id)) {
+                    if let Some(message) = data.open.as_mut().filter(|open| open.turn == turn).and_then(|open| open.messages.iter_mut().find(|message| message.id == message_id)) {
                         message.reactions = before;
                     }
                 }
                 self.publish();
             }
         }
-        result
+        match result {
+            Err(error) => Err(self.refused(&conversation, error).await),
+            done => done,
+        }
     }
 
     /// Un mensaje de la conversación que se tiene delante.
@@ -962,6 +1075,7 @@ impl Chat {
     pub fn withdraw_question(&self, conversation: &Conversation, locale: Locale) -> crate::task::Question {
         let body = match conversation {
             Conversation::Channel { .. } => "chat:withdrawBody",
+            Conversation::Direct { conversation_id } if self.core.comms().is_group(conversation_id) => "chat:withdrawGroupBody",
             Conversation::Direct { .. } => "common:misc.withdrawDmBody",
         };
         crate::task::Question {
@@ -974,7 +1088,7 @@ impl Chat {
     }
 
     /// Relee esa conversación si es la que está delante.
-    async fn reread(&self, conversation: &Conversation) {
+    pub(crate) async fn reread(&self, conversation: &Conversation) {
         if self.data().open.as_ref().is_some_and(|open| &open.conversation == conversation) {
             self.refresh().await;
         }
@@ -1017,7 +1131,7 @@ impl Chat {
     /// Los bytes de un fichero citado en un mensaje. Sólo de este servidor,
     /// y con la sesión en la cabecera: su dirección la pide.
     pub async fn file_bytes(&self, path: &str) -> Result<Vec<u8>, ApiError> {
-        self.core.download(served_path(path)?).await
+        self.core.download(served_path(path)?).await.map_err(|error| file_refused(&self.core.comms(), path, error))
     }
 
     /// Guarda en `target` un fichero citado en un mensaje. Va a disco según
@@ -1025,7 +1139,7 @@ impl Chat {
     /// de megas no tiene por qué pasar por la memoria. Lo que hay que tener
     /// en memoria para pintarlo (una miniatura) va por [`Self::file_bytes`].
     pub async fn save_file(&self, path: &str, target: &std::path::Path) -> Result<(), ApiError> {
-        self.core.download_to(served_path(path)?, target).await
+        self.core.download_to(served_path(path)?, target).await.map_err(|error| file_refused(&self.core.comms(), path, error))
     }
 
     /// Una imagen citada en un mensaje, para enseñarla. Lo que llega y no es
@@ -1220,6 +1334,10 @@ fn first_unread(messages: &[ThreadMessage], unread: i64, me: Option<&str>) -> Op
         if !message.system && me.is_some_and(|me| me == message.author_user_id) {
             continue;
         }
+        // The server does not count what cac says in a group.
+        if message.event.is_some() {
+            continue;
+        }
         left -= 1;
         if left == 0 {
             return Some(message.id.clone()).filter(|id| messages.first().map(|first| &first.id) != Some(id));
@@ -1391,6 +1509,9 @@ pub struct ThreadLine {
     /// Retirado: lo que se pinta en su sitio («Mensaje retirado» o «Retirado
     /// por el agente de <nombre>»), sin cuerpo ni acciones.
     pub tombstone: Option<String>,
+    /// What happened in the group, in a line of cac: it is painted instead of
+    /// the body, which is empty.
+    pub event_text: Option<String>,
 }
 
 /// La lápida de un mensaje retirado. Un agente se nombra por la persona cuyo
@@ -1452,7 +1573,8 @@ pub fn thread_lines<Viewer: TimeZone>(state: &ThreadState, me: Option<&str>, loc
                 gone: quote.gone,
                 agent: quote.agent.as_ref().is_some_and(|agent| !agent.name.is_empty()),
             }),
-            ticks: (direct && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
+            event_text: message.event.as_ref().map(|event| group_event_text(event, &message.author_user_id, &message.author_name, me, locale)),
+            ticks: (direct && !state.group && mine).then(|| was_read(Some(&message.created_at), state.other_read_at.as_deref())),
             can_edit: mine && !message.withdrawn,
             reactions: if message.withdrawn { Vec::new() } else { message.reactions.clone() },
             tombstone: message.withdrawn.then(|| tombstone_text(message, locale)),
@@ -1862,12 +1984,12 @@ mod tests {
         let channel = Conversation::Channel { space_id: "s1".into() };
         let direct = Conversation::Direct { conversation_id: "c1".into() };
         assert_eq!(page_path(&channel, None), "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1");
-        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50&withTombstones=1");
+        assert_eq!(page_path(&direct, None), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&groups=1");
         assert_eq!(
             page_path(&channel, Some("2026-10-15T10:00:00.123456789+02:00")),
             "/api/v1/task-spaces/s1/chat?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.123456789%2B02%3A00"
         );
-        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&before=2026-10-15T10%3A00%3A00.1Z");
+        assert_eq!(page_path(&direct, Some("2026-10-15T10:00:00.1Z")), "/api/v1/dm/c1/messages?limit=50&withTombstones=1&groups=1&before=2026-10-15T10%3A00%3A00.1Z");
         assert_eq!(read_path(&channel), "/api/v1/task-spaces/s1/chat/read");
         assert_eq!(read_path(&direct), "/api/v1/dm/c1/read");
     }

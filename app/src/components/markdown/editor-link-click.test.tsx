@@ -15,6 +15,9 @@ import type { Editor } from "@tiptap/react";
 const { openExternal } = vi.hoisted(() => ({ openExternal: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { get: vi.fn(() => Promise.reject(new Error("stub"))) }, apiUrl: (p: string) => `http://localhost${p}` }));
 vi.mock("@/lib/platform", async (orig) => ({ ...(await orig<object>()), openExternal }));
+// La tarjeta del PDF cargaba pdf.js de verdad por detrás, y con la máquina
+// cargada bloqueaba la prueba siguiente más de cinco segundos.
+vi.mock("@/lib/pdf", () => ({ openPdf: vi.fn(() => new Promise(() => {})), drawPage: vi.fn() }));
 const { default: MarkdownEditor } = await import("@/components/markdown/MarkdownEditor");
 const { PromptProvider } = await import("@/components/PromptDialog");
 

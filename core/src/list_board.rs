@@ -8,7 +8,7 @@
 //! renumerados.
 
 use chrono::NaiveDate;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::error::ApiError;
@@ -17,24 +17,30 @@ use crate::mywork::{matches_filter, BoardColumn, BoardPr, BoardStatus, BoardTag,
 use crate::task::{TaskCard, TaskStatus};
 use crate::texts::{text, Locale};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 pub struct ListHead {
     pub id: String,
     pub name: String,
 }
 
 /// Lo que contesta `GET /api/v1/task-lists/{id}/board`.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 pub struct ListBoardData {
     pub list: ListHead,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub statuses: Vec<TaskStatus>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub tasks: Vec<TaskCard>,
 }
 
 /// Lo que se manda al soltar: la columna de destino y sus vecinos.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct MovePlan {
     pub task_id: String,
     pub status_id: String,

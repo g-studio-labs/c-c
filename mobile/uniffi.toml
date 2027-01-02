@@ -1,0 +1,4 @@
+[bindings.kotlin]
+package_name = "dev.guzstudio.cac.core"
+android = true
+kotlin_target_version = "2.3.0"

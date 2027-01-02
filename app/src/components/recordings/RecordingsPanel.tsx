@@ -145,7 +145,11 @@ function Row({ rec, spaceId }: { rec: Recording; spaceId: string }) {
               });
               if (!ok) return;
               setBorrando(true);
-              void remove(rec.id, spaceId).finally(() => setBorrando(false));
+              void remove(rec.id, spaceId)
+                .catch((e) =>
+                  toast.error(t("recordings:deleteFailed"), { description: String((e as Error)?.message ?? e) }),
+                )
+                .finally(() => setBorrando(false));
             })();
           }}
         >

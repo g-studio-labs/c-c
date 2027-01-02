@@ -1,6 +1,9 @@
 //! Signed-in devices: the list, closing, how each one is said, and what this
 //! client tells the server about itself.
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -29,7 +32,7 @@ impl Storage for MemoryStorage {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn core(server: &MockServer, device: Option<Device>) -> Core {

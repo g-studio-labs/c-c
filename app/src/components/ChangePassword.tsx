@@ -12,13 +12,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { api, refreshAccessToken, refreshSession } from "@/lib/api";
-import { useAuthStore } from "@/store/auth.store";
-import { useOrgsStore } from "@/store/orgs.store";
-import type { APIResponse, AuthRefreshResponse } from "@/types/auth";
+import { askOrg } from "@/lib/core/org";
 
-/** The shared form. On success it mints a fresh token, refreshes the session
- *  (clearing any must-change flag) and reloads the organizations. */
+/** The shared form. Changing it closes every session, this one too: the core
+ *  keeps the new one and reads who they are and their organizations again. */
 export function ChangePasswordForm({ onDone }: { onDone?: () => void }) {
   const { t } = useT();
   const [current, setCurrent] = useState("");
@@ -35,29 +32,9 @@ export function ChangePasswordForm({ onDone }: { onDone?: () => void }) {
     setSubmitting(true);
     setError(null);
     try {
-      const res = await api.post<APIResponse<AuthRefreshResponse>>(
-        "/api/v1/auth/change-password",
-        { currentPassword: current, newPassword: next },
-        true,
-      );
-      if (!res.success) throw new Error(res.error ?? t("common:admin.changeFailed"));
-
-      // Cambiar la contraseña cierra todas las sesiones, también ésta: el
-      // refresh guardado ya está revocado, y renovar con él sería un 401 que
-      // saca a quien la acaba de cambiar. El servidor devuelve una sesión
-      // nueva, con las membresías leídas ahora (en un cambio forzado, el
-      // token de antes se acuñó sin ninguna org). Sin ella —un servidor de
-      // antes del barrido— se renueva como siempre. /auth/me va después: es lo
-      // que quita el must-change.
-      const { session } = useAuthStore.getState();
-      if (res.data?.accessToken && res.data.refreshToken && session) {
-        useAuthStore.getState().setAuth(session, res.data.accessToken, res.data.refreshToken);
-      } else {
-        await refreshAccessToken();
-      }
-      await refreshSession();
-      await useOrgsStore.getState().fetchOrgs();
-      toast.success(t("common:admin.passwordChanged"));
+      const kept = await askOrg<boolean>({ ask: "changePassword", current, next });
+      if (kept) toast.success(t("common:admin.passwordChanged"));
+      else toast.warning(t("common:admin.passwordChangedNotStored"));
       onDone?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

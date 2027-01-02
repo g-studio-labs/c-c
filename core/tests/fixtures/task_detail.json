@@ -177,6 +177,9 @@
       },
       "keys": [
         "PROTEUS-165"
+      ],
+      "waitingOn": [
+        "Ana Pérez"
       ]
     }
   ],
@@ -222,6 +225,9 @@
     },
     "keys": [
       "PROTEUS-165"
+    ],
+    "waitingOn": [
+      "Ana Pérez"
     ]
   },
   "folio": "acme-7",

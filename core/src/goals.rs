@@ -218,14 +218,17 @@ pub struct GoalPiece {
     #[serde(default)]
     pub acceptance_test: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub touches: Vec<String>,
     #[serde(default)]
     pub reviewer_user_id: String,
     #[serde(default)]
     pub claim: Option<PieceClaim>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub blocked_by: Vec<PieceBlocker>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub pull_requests: Vec<PiecePr>,
     #[serde(default)]
     pub last_verdict: Option<GoalEntry>,
@@ -245,8 +248,10 @@ pub struct GoalDetail {
     #[serde(flatten)]
     pub goal: Goal,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub pieces: Vec<GoalPiece>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub entries: Vec<GoalEntry>,
 }
 
@@ -473,7 +478,7 @@ pub struct Goals {
 
 impl Core {
     pub fn goals(&self) -> Goals {
-        Goals { core: self.clone() }
+        Goals { core: self.seated() }
     }
 }
 

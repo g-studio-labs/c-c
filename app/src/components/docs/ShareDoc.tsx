@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Hash, Loader2, Share2, User } from "lucide-react";
 import { toast } from "sonner";
 
@@ -64,13 +64,8 @@ export default function ShareDoc({
 
   const tree = useTasksStore((s) => s.tree);
   const conversations = useDMStore((s) => s.conversations);
-  const fetchConversations = useDMStore((s) => s.fetchConversations);
   const postChat = useChatStore((s) => s.post);
   const postDM = useDMStore((s) => s.post);
-
-  useEffect(() => {
-    if (abierto) fetchConversations().catch(() => {});
-  }, [abierto, fetchConversations]);
 
   // Canales y directos mezclados en una lista: quien va a compartir piensa en
   // «a quién se lo mando», no en por qué tubería viaja.

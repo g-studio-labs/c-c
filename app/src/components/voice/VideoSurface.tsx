@@ -47,7 +47,7 @@ function VideoEnPagina({
     // vez que el motor avisa de que cambiaron las pistas.
     const enganchar = () => {
       soltar?.();
-      soltar = browserEngine.attachVideo(identity, fuente, el);
+      soltar = browserEngine.attachVideo(identity, fuente === "screen" ? "Screen" : "Camera", el);
     };
     enganchar();
     const baja = browserEngine.onTracksChanged(enganchar);

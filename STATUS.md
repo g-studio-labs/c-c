@@ -13,12 +13,49 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**02-01, en qué navegadores corre la web** (command-and-control-714): mínimo
+Safari 17.4, Chrome y Edge 119 y Firefox 128, con un aviso por debajo en vez de
+una pantalla en blanco. Recorrida en Firefox y WebKit. **En Safari de verdad, dos
+corridas y las dos en rojo**; lo que se cambió después no se ha corrido allí. Se
+lanza a mano con `web-browsers.yml`. Detalle y porqué, en `docs/web-browsers.md`.
+
+**2-ene, la web y la app de Tauri son un espejo del core**
+(command-and-control-714; sin publicar): cada módulo se pide, se guarda y se
+deshace en `cac-core` por una sola puerta, y los stores de React copian lo que
+dice.
+- **Tareas** (814, `core/src/task_asks.rs`): árbol, tablero, tarea abierta,
+  canales de un cliente, colecciones y Actividad. Subir adjuntos sigue en React.
+- **Comunicación** (815, `core/src/comms_page.rs`): canales, directos, campana,
+  muro y «Por atender». Los grupos privados no se enseñan en la web
+  (`Config.page`).
+- **Documentos** (816, `core/src/library/`): documentos, sus páginas, los `.md`
+  de los repos y las notas. El editor y su reloj de guardado siguen en React.
+- **Llamadas** (817, `core/src/call_asks.rs`): quién llama, el timbre, la sala de
+  espera, el chat, las grabaciones, las invitaciones y las reuniones. Se queda en
+  la página el motor: micrófono, cámara, pantalla y LiveKit
+  (`app/src/lib/voice-engine/browser.ts`; en Tauri, `voice.rs`). De paso, sacar a
+  un invitado vuelve a funcionar: la identidad iba escapada y el servidor la
+  rechazaba.
+- **Organización y cuenta** (818, `core/src/org_asks.rs`): usuarios, invitaciones,
+  organizaciones y sus permisos, skills, GitHub, perfil, contraseña, dispositivos,
+  tokens, passkeys, avisos push, ⌘K e incidentes. Se quedan en la página las
+  ceremonias del navegador (WebAuthn y suscribirse a push) y las páginas sin
+  sesión (bienvenida, contraseña nueva).
+
+El stream de Tauri no es del core: le pasa **todo** lo que oye (`core_heard`), sin
+elegir en la página qué le toca.
+
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe
 para sus miembros; quien entra después no lee lo anterior. Sin desplegar y sin
 pantalla: las apps instaladas no los reciben (`groups=1` los pide). Deshacer:
 desplegar el servidor anterior, que arranca con grupos guardados y no los
 enseña.
+
+**1-ene, grupos privados: el core** (command-and-control-798): lista, hilo,
+líneas de sistema, crear, renombrar, personas y salir, para todas las apps. Con
+un servidor que no los conoce no se ofrecen. Sin pantalla todavía; la fachada
+móvil va en `command-and-control-798-mobile`, sobre la línea de Android.
 
 **24-dic, versión única: MCP 1.52.0 y app nativa 0.1.24** (command-and-control-762):
 relaciones con tipo (764-766), ligar carpeta o repo a un espacio (760),
@@ -54,6 +91,13 @@ registro cuya respuesta se perdió; el diálogo dice en el idioma de quien lee p
 qué no puede comprobar, deja borrar un acceso dañado y enseña cuándo se vinculó
 cada teléfono. En PR, sin publicar.
 
+**22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
+sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
+trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no
+sale del teléfono. Probada en el simulador contra un servidor de mentira, no en
+un teléfono; sin firma ni publicar. `ios/scripts/build-core.sh` compila el core
+en una Mac, y las pruebas las corre `ios.yml`.
+
 **22-dic, «Mi PC» desde la computadora** (command-and-control-738): el
 escritorio tiene «Conectar esta PC» (QR, confirmar el teléfono, quitarlo,
 desconectar) y `cac-mcp pc listen|take|reply|status` recibe y contesta. Sale con
@@ -73,6 +117,28 @@ el escritorio con passkey en la web, administrarlas en el perfil y, en la
 nativa, el navegador como botón principal. El RP ID y el origen salen de
 `PUBLIC_WEB_URL`; tablas nuevas `passkeys` y `passkey_ceremonies`, con
 `backend/rollback/passkeys.sql`. Sin desplegar.
+
+**21-dic, la web usa el core** (command-and-control-728): la app de React en el
+navegador arranca `cac-core` y sus stores de sesión, conexión, organizaciones y
+«Mi trabajo» son espejo suyo, por el mismo puente que el escritorio
+(`app/src/lib/core/`). Toda petición con sesión pasa por él y hay un solo stream
+por pestaña. **Sin fusionar: `web.yml` despliega al entrar en `main`.**
+
+**21-dic, el core en el teléfono** (command-and-control-726): `mobile/`
+(`cac-mobile`) exporta el core a Kotlin y Swift con UniFFI, y `android/` es la
+app en Compose con entrar, organizaciones y Mi trabajo. Probada en un emulador
+contra un servidor de mentira; sin publicar. Quién está dentro lo decide el core
+(ver la nota de abajo), sin regla propia en la fachada, y va sin el módulo de
+servidores. Si la sesión caduca con un documento o una nota a medio escribir,
+el texto espera en el proceso y vuelve sólo con esa persona. Las pruebas las
+corre `mobile.yml`.
+
+**21-dic, el core en el navegador** (command-and-control-725): `cac-core`
+compila y corre en wasm sin el módulo de servidores (feature `servers`), y
+`wasm/` (`cac-web`) lo expone con `wasm-bindgen`: sesión, organizaciones, «Mi
+trabajo», stream y un `request` genérico. En la segunda vuelta, un solo concepto de quién está
+dentro (`core/src/person.rs`): al cambiar de persona se cambia todo su estado de
+una vez, y la web guarda la sesión donde la guardaba la app de React.
 
 **7-dic, los backlinks salen de `graph_links`** (command-and-control-685):
 «Referenciado desde» de una página ya no hace un `LIKE '%page=<id>%'` en cada

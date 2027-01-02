@@ -10,11 +10,12 @@
 //! hace sonar es cada plataforma.
 
 use std::f32::consts::TAU;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::error::ApiError;
 use crate::notice::NoticeKind;
 use crate::Core;
+use crate::rt::Instant;
 
 /// Bajo qué clave se guarda si los avisos suenan en esta máquina.
 const SOUND_KEY: &str = "notify-sound";

@@ -41,6 +41,7 @@ pub struct DocShare {
     pub mode: String,
     /// Los nombres que se le ofrecen a quien responde.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub roster: Vec<String>,
     /// A quién va el enlace.
     #[serde(default)]
@@ -121,6 +122,7 @@ pub struct OrgDocShare {
     pub link: String,
     /// Los nombres que se le ofrecen a quien responde, para editarlos.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub roster: Vec<String>,
 }
 
@@ -220,7 +222,7 @@ pub struct DocShares {
 
 impl Core {
     pub fn doc_shares(&self) -> DocShares {
-        DocShares { core: self.clone() }
+        DocShares { core: self.seated() }
     }
 }
 

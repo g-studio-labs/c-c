@@ -1,45 +1,54 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+
+import { asked, say } from "@/test-core";
 
 /**
- * El stream en el navegador lleva en la URL un pase del stream, nunca el token
- * de acceso: una URL acaba en los logs (barrido, 6-oct-2026). Y uno nuevo en
- * cada conexión. Mutantes: volver a poner el token de acceso; reutilizar el
- * primer pase al reconectar.
+ * The event stream in a browser is the core's, and there is only one.
+ *
+ * Breakages it catches: opening another besides it; an event that does not
+ * reach the dispatcher of the app; cutting it at every renewal of the token.
+ * After a cut the core catches up on its own (`Stream::catch_up`).
  */
-const { urlTicket } = vi.hoisted(() => ({ urlTicket: vi.fn() }));
-vi.mock("@/lib/url-ticket", () => ({ urlTicket }));
+const opened = vi.fn();
+vi.stubGlobal("EventSource", opened);
 
-const abiertas: string[] = [];
-class FakeES {
-  onopen: (() => void) | null = null;
-  onerror: (() => void) | null = null;
-  onmessage: (() => void) | null = null;
-  constructor(url: string) {
-    abiertas.push(url);
-  }
-  addEventListener() {}
-  close() {}
-}
-vi.stubGlobal("EventSource", FakeES);
-
+const { startCoreSession } = await import("@/lib/core-session");
 const { useReportEvents } = await import("./use-report-events");
 const { useAuthStore } = await import("@/store/auth.store");
+const { useMyWorkStore } = await import("@/store/mywork.store");
+const { useReportsStore } = await import("@/store/reports.store");
+const load = vi.fn(async () => {});
 
-afterEach(() => {
-  abiertas.length = 0;
-  urlTicket.mockReset();
+const streams = () => asked.map(([what]) => what).filter((what) => /Stream$/.test(what));
+
+beforeEach(async () => {
+  await startCoreSession();
+  asked.length = 0;
+  load.mockClear();
+  useMyWorkStore.setState({ load, loadedKey: "k" });
+  useReportsStore.setState({ fetchReports: vi.fn(async () => {}) } as never);
+  useAuthStore.setState({ accessToken: "a-1" });
 });
 
-describe("el stream en el navegador", () => {
-  it("se abre con un pase del stream y no con el token de acceso", async () => {
-    useAuthStore.setState({ accessToken: "acceso-secreto" } as never);
-    urlTicket.mockResolvedValueOnce("pase-1").mockResolvedValueOnce("pase-2");
+describe("the stream in a browser", () => {
+  it("is the core's: one, that a renewed token does not cut, closed on leaving", () => {
     const { unmount } = renderHook(() => useReportEvents());
-    await waitFor(() => expect(abiertas.length).toBe(1));
-    expect(urlTicket).toHaveBeenCalledWith("events");
-    expect(abiertas[0]).toContain("/api/v1/events?token=pase-1");
-    expect(abiertas[0]).not.toContain("acceso-secreto");
+    act(() => useAuthStore.setState({ accessToken: "a-2" }));
+    expect(streams()).toEqual(["startStream"]);
+    act(() => useAuthStore.setState({ accessToken: null }));
+    expect(streams()).toEqual(["startStream", "stopStream"]);
+    expect(opened).not.toHaveBeenCalled();
     unmount();
+  });
+
+  it("hands every event out", () => {
+    const { unmount } = renderHook(() => useReportEvents());
+    const arrives = () => say({ kind: "server", state: { event: "report:attachment", data: '{"reportId":"r1"}' } });
+    act(arrives);
+    expect(load).toHaveBeenCalledTimes(1);
+    unmount();
+    arrives();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 });

@@ -14,7 +14,9 @@ import {
   type DownloadKind,
   type LatestDownloads,
 } from "@/lib/app-downloads";
+import { storedPerson } from "@/lib/core/seat";
 import { useT, type MessageKey } from "@/lib/i18n";
+import { isTauri } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 import { useAuthStore } from "@/store/auth.store";
 
@@ -38,7 +40,8 @@ const mb = (bytes: number) => `${Math.round(bytes / 1_048_576)} MB`;
 export default function DownloadPage() {
   const { t } = useT();
   const navigate = useNavigate();
-  const signedIn = useAuthStore((s) => s.isAuthenticated());
+  // Una página pública no arranca el core: en la web se mira quién quedó guardado.
+  const signedIn = useAuthStore((s) => s.isAuthenticated()) || (!isTauri && storedPerson() !== null);
   const [latest, setLatest] = useState<LatestDownloads | null>(null);
   const [failed, setFailed] = useState(false);
   const os = detectOS(navigator.userAgent);

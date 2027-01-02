@@ -280,10 +280,14 @@ impl Tasks {
     /// la app de siempre la tarjeta se quedaba en pantalla, pulsable
     /// (`deleteTask` en `tasks.store.ts`). Si no, todo sigue como estaba.
     pub async fn delete(&self) -> Result<(), ApiError> {
-        let task_id = self.open_id()?;
+        self.delete_task(&self.open_id()?).await
+    }
+
+    /// The same with that task, open or not.
+    pub(crate) async fn delete_task(&self, task_id: &str) -> Result<(), ApiError> {
         self.core.call_ok("DELETE", &format!("/api/v1/tasks/{task_id}"), None).await?;
-        self.core.my_work().forget(&task_id);
-        self.task_deleted(&task_id);
+        self.core.my_work().forget(task_id);
+        self.task_deleted(task_id);
         // Las cuentas del árbol llevaban esa tarea. Sólo si hay árbol que
         // poner al día; si falla, él dice lo suyo donde lo dice siempre.
         if let Some(org_id) = self.core.tree().state().org_id {

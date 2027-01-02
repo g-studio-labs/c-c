@@ -20,6 +20,7 @@ use crate::voice::{Voice, VoicePhase, VoiceState};
 
 /// Alguien de fuera que espera (`domain.WaitingGuest`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase", default)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct WaitingGuest {
@@ -30,6 +31,7 @@ pub struct WaitingGuest {
 
 /// Quién espera en una reunión.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct MeetingLobby {
     pub invite_id: String,
@@ -44,6 +46,7 @@ pub struct MeetingLobby {
 /// Van en una lista (`VoiceState.knocks`) y no en un solo hueco: dos
 /// llegadas antes de un pintado darían un solo aviso.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct GuestKnock {
     pub invite_id: String,

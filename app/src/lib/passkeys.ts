@@ -1,4 +1,6 @@
+
 import { api } from "@/lib/api";
+import { askOrg, type Passkey } from "@/lib/core/org";
 import type { APIResponse, AuthResponse } from "@/types/auth";
 
 /**
@@ -8,12 +10,7 @@ import type { APIResponse, AuthResponse } from "@/types/auth";
  * password managers that wrap `navigator.credentials` may return plain objects.
  */
 
-export interface Passkey {
-  id: string;
-  name: string;
-  createdAt: string;
-  lastUsedAt?: string;
-}
+export type { Passkey };
 
 export interface PasskeyChallenge {
   ceremonyId: string;
@@ -99,22 +96,23 @@ function answer(challenge: PasskeyChallenge, credential: PublicKeyCredential, re
   };
 }
 
-async function post<T>(path: string, body: unknown, auth: boolean): Promise<T> {
-  const r = await api.post<APIResponse<T>>(`/api/v1/auth/${path}`, body, auth);
+/** Signing in with one: there is nobody in yet, so it is not of the core. */
+async function post<T>(path: string, body: unknown): Promise<T> {
+  const r = await api.post<APIResponse<T>>(`/api/v1/auth/${path}`, body, false);
   if (!r.success) throw new Error(r.error ?? "passkey-error");
   return r.data as T;
 }
 
 export const passkeyApi = {
-  signInOptions: () => post<PasskeyChallenge>("passkey/options", {}, false),
-  signIn: (a: PasskeyAnswer) => post<AuthResponse>("passkey/login", { ...a, client: "web" }, false),
-  desktopOptions: (requestId: string) => post<PasskeyChallenge>("desktop/passkey/options", { requestId }, false),
+  signInOptions: () => post<PasskeyChallenge>("passkey/options", {}),
+  signIn: (a: PasskeyAnswer) => post<AuthResponse>("passkey/login", { ...a, client: "web" }),
+  desktopOptions: (requestId: string) => post<PasskeyChallenge>("desktop/passkey/options", { requestId }),
   desktopApprove: (requestId: string, a: PasskeyAnswer) =>
-    post<{ redirect: string }>("desktop/passkey/approve", { requestId, ...a }, false),
-  list: async () => (await api.get<APIResponse<Passkey[]>>("/api/v1/auth/passkeys", true)).data ?? [],
-  proofOptions: () => post<PasskeyChallenge>("passkeys/proof-options", {}, true),
-  addOptions: (proof: PasskeyProof) => post<PasskeyChallenge>("passkeys/options", proof, true),
-  add: (a: PasskeyAnswer, name: string) => post<Passkey>("passkeys", { ...a, name }, true),
-  rename: (id: string, name: string) => api.patch<APIResponse<unknown>>(`/api/v1/auth/passkeys/${id}`, { name }, true),
-  remove: (id: string, proof: PasskeyProof) => post<void>(`passkeys/${id}/remove`, proof, true),
+    post<{ redirect: string }>("desktop/passkey/approve", { requestId, ...a }),
+  list: () => askOrg<Passkey[]>({ ask: "passkeys" }),
+  proofOptions: () => askOrg<PasskeyChallenge>({ ask: "passkeyProofOptions" }),
+  addOptions: (proof: PasskeyProof) => askOrg<PasskeyChallenge>({ ask: "passkeyAddOptions", proof }),
+  add: (answer: PasskeyAnswer, name: string) => askOrg<Passkey>({ ask: "addPasskey", answer, name }),
+  rename: (id: string, name: string) => askOrg({ ask: "renamePasskey", id, name }),
+  remove: (id: string, proof: PasskeyProof) => askOrg({ ask: "removePasskey", id, proof }),
 };

@@ -1,0 +1,76 @@
+import type {
+  CommsAction,
+  CommsEvent,
+  CommsPlace,
+  Conversation,
+  InboxState,
+  ThreadState,
+  WallState,
+  CommsView,
+  AnnouncementView,
+} from "cac-web";
+
+
+import { failed, type Whole } from "./answers";
+import { core, isSessionExpired } from "./bridge";
+
+/**
+ * Communication, the bell and «Por atender» live in `cac-core`: what can be
+ * asked for is `CommsAction` (`core/src/comms_page.rs`), and each piece of
+ * state comes back whole when it changes. The stores are its mirror.
+ */
+export type { AnnouncementView, CommsView, Conversation, InboxState, ThreadState, WallState };
+
+type Pieces = { [E in CommsEvent as E["piece"]]: Whole<E["state"]> };
+
+const listeners = new Map<keyof Pieces, (state: never) => void>();
+
+/** One listener for each piece: its store. */
+export function onComms<K extends keyof Pieces>(piece: K, heard: (state: Pieces[K]) => void): void {
+  listeners.set(piece, heard as (state: never) => void);
+}
+
+/** Called once by the start of the app, with the core up. */
+export async function connectCommsToCore(): Promise<void> {
+  await core.on("comms", (event) => listeners.get(event.piece)?.(event.state as never));
+  await act({ do: "paint" });
+}
+
+/** Asks the core. What fails reads as it does anywhere else in the app. */
+export async function act<T = void>(action: CommsAction): Promise<T> {
+  try {
+    return (await core.comms(action)) as T;
+  } catch (e) {
+    if (isSessionExpired(e)) throw new Error("session-expired");
+    const { code = "", status = 0, message = String(e) } = (e ?? {}) as { code?: string; status?: number; message?: string };
+    throw failed({ code, status, message });
+  }
+}
+
+let asked: { at: CommsPlace; sent: boolean; told: Promise<void> } | null = null;
+
+/**
+ * Says what is in front. A screen that leaves and the one that takes its
+ * place speak in the same breath, and only the last one counts. Whoever says
+ * again what is still on its way waits for that one, and hears why it failed.
+ */
+export function lookAt(at: CommsPlace): Promise<void> {
+  if (asked && (!asked.sent || JSON.stringify(asked.at) === JSON.stringify(at))) {
+    asked.at = at;
+    return asked.told;
+  }
+  const next = { at, sent: false, told: Promise.resolve() };
+  next.told = Promise.resolve()
+    .then(() => {
+      next.sent = true;
+      return act({ do: "look", at: next.at });
+    })
+    .finally(() => {
+      if (asked === next) asked = null;
+    });
+  asked = next;
+  return next.told;
+}
+
+export const inChannel = (spaceId: string): Conversation => ({ kind: "channel", spaceId });
+export const inDirect = (conversationId: string): Conversation => ({ kind: "direct", conversationId });

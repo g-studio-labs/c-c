@@ -1,6 +1,9 @@
 //! Lo que comparten las pruebas de las pantallas: un servidor de mentira, un
 //! almacén en memoria y cómo esperar a lo que viene de otro hilo.
 
+#[path = "../../core/tests/support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -131,7 +134,7 @@ pub fn sign_in(cx: &mut TestAppContext) {
 
 /// Una respuesta buena del servidor con ese `data`.
 pub fn ok(data: serde_json::Value) -> wiremock::ResponseTemplate {
-    wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": data }))
+    wiremock::ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 /// Una tarea como la manda el servidor: la del contrato del core, retocada.

@@ -34,6 +34,7 @@ pub const POST_BODY_MAX: usize = 20_000;
 pub const POST_COMMENT_MAX: usize = 8_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum PostKind {
@@ -45,6 +46,7 @@ pub enum PostKind {
 
 /// `platform`: su organización y el equipo de cac. `everyone`: todas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum PostAudience {
@@ -66,6 +68,7 @@ impl PostAudience {
 /// Una publicación (`domain.PostResponse`). Con `comment_list` si viene del
 /// detalle; la lista del muro no la trae.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WallPost {
@@ -80,6 +83,7 @@ pub struct WallPost {
     pub body: String,
     pub created_at: String,
     pub comments: i64,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     /// Publicado después de la última vez que abriste el muro.
     pub unseen: bool,
@@ -96,10 +100,12 @@ pub struct WallPost {
     pub draft: bool,
     /// Es un borrador tuyo y lo puedes publicar.
     pub can_publish: bool,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub comment_list: Vec<WallComment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WallComment {
@@ -110,20 +116,24 @@ pub struct WallComment {
     pub body: String,
     pub created_at: String,
     pub can_delete: bool,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     pub via: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
-struct Page {
+pub(crate) struct Page {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     posts: Vec<WallPost>,
     next_cursor: Option<String>,
 }
 
 /// El muro, como lo pinta una pantalla.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct WallState {
     pub posts: Vec<WallPost>,
     pub next_cursor: Option<String>,
@@ -159,8 +169,10 @@ impl WallPermissions {
 }
 
 /// Lo que se escribe en «Publicar».
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct NewPost {
     pub announce: bool,
     pub audience: PostAudience,
@@ -320,7 +332,7 @@ pub struct WallAttachment {
 
 impl Core {
     pub fn wall(&self) -> Wall {
-        Wall { core: self.clone() }
+        Wall { core: self.seated() }
     }
 }
 
@@ -332,7 +344,7 @@ struct PostEvent {
 
 impl Wall {
     fn data(&self) -> std::sync::MutexGuard<'_, WallData> {
-        self.core.inner.wall.lock().expect("wall lock")
+        self.core.own().wall.lock().expect("wall lock")
     }
 
     pub fn state(&self) -> WallState {
@@ -345,7 +357,7 @@ impl Wall {
             edit(&mut data.state);
             data.state.clone()
         };
-        self.core.inner.listener.wall_changed(state);
+        self.core.tell(|to| to.wall_changed(state));
     }
 
     /// Qué puede publicar quien mira, en la organización que mira.
@@ -662,7 +674,7 @@ impl Wall {
         }
         let Some(id) = serde_json::from_str::<PostEvent>(&event.data).ok().and_then(|event| event.post_id) else { return };
         let (wall, kind) = (self.core.wall(), event.event.clone());
-        tokio::spawn(async move { wall.on_event(&kind, &id).await });
+        crate::rt::spawn(async move { wall.on_event(&kind, &id).await });
     }
 
     async fn on_event(&self, kind: &str, id: &str) {
@@ -715,8 +727,8 @@ impl Wall {
             return;
         }
         let wall = self.core.wall();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
             let ids = std::mem::take(&mut wall.data().pending);
             for id in ids {
                 wall.refresh_one(&id).await;
@@ -769,11 +781,6 @@ impl Wall {
         } else {
             self.load().await;
         }
-    }
-
-    /// Al salir: el muro de una persona no es de la siguiente.
-    pub(crate) fn clear(&self) {
-        *self.data() = WallData::default();
     }
 }
 

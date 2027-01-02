@@ -185,11 +185,11 @@ export default function ChannelDialog({
     try {
       await updateChannel(kind, id, {
         name: channel?.name ?? name,
-        rateLimitPerHour: Number(perHour) || undefined,
-        rateLimitPerReporterPerHour: perReporter === "" ? undefined : Number(perReporter),
+        perHour,
+        perReporter,
         webhookUrl,
-        // Passed as typed; the store drops it when empty, so a secret nobody
-        // touched can't be cleared from here or from anywhere else.
+        // Como está escrito: el core no lo manda si está vacío, así que un
+        // secreto que nadie tocó no se borra desde aquí ni desde otro sitio.
         webhookSecret,
       });
       setWebhookSecret("");

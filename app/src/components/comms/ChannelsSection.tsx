@@ -178,7 +178,7 @@ function OpenGeneral() {
   const onOpen = async () => {
     if (!orgId) return;
     try {
-      await openGeneralRoom(orgId);
+      await openGeneralRoom();
     } catch (e) {
       toast.error(t("common:last.errGeneralRoom"), { description: String(e) });
     }

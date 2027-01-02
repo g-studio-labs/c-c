@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answerLibrary } from "@/test-library";
+import { answerTasks } from "@/test-tasks";
+
 /**
  * Cada org recuerda dónde estabas (pedido por jose, 29-sep).
  *
@@ -22,6 +25,7 @@ const { useTasksStore } = await import("./tasks.store");
 const { useDMStore } = await import("./dm.store");
 const { useAuthStore } = await import("./auth.store");
 
+await (await import("@/lib/core-session")).startCoreSession();
 installOrgSwitch();
 installPlaces();
 
@@ -30,11 +34,9 @@ let orgDelDoc = "org-a";
 const hasta = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url: string) =>
-    url.startsWith("/api/v1/docs/")
-      ? { success: true, data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } }
-      : { success: true, data: [] },
-  );
+  answerTasks();
+  api.get.mockResolvedValue({ success: true, data: [] });
+  answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } } } : {}));
   useOrgsStore.setState({
     orgs: [
       { id: "org-a", name: "A" },
@@ -90,7 +92,7 @@ describe("volver a una org", () => {
 
   it("cerrar al cambiar de org no olvida; cerrar a propósito, sí", async () => {
     useDMStore.setState({ conversations: [{ conversationId: "c-1", orgId: "org-a", userId: "u", username: "u", unread: 0 }] });
-    await useDMStore.getState().open("c-1");
+    void useDMStore.getState().open("c-1");
     expect(placeOf("org-a").dm).toBe("c-1");
 
     useOrgsStore.setState({ currentOrgId: "org-b" });
@@ -98,7 +100,7 @@ describe("volver a una org", () => {
     expect(placeOf("org-a").dm).toBe("c-1");
 
     useOrgsStore.setState({ currentOrgId: "org-a" });
-    await useDMStore.getState().open("c-1");
+    void useDMStore.getState().open("c-1");
     useDMStore.getState().close();
     expect(placeOf("org-a").dm).toBeUndefined();
   });

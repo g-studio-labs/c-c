@@ -1,65 +1,39 @@
 import { create } from "zustand";
-import { api, refreshAccessToken } from "@/lib/api";
-import type { APIResponse } from "@/types/auth";
+
+import { core } from "@/lib/core/bridge";
+import { askOrg } from "@/lib/core/org";
 import type { Invitation } from "@/types/organization";
 
-interface InvitationsState {
+/** The invitations waiting for whoever is in, as the core has them. */
+interface InvitationsStore {
   pending: Invitation[];
   loading: boolean;
 
   fetchMine: () => Promise<void>;
   /**
-   * Aceptar, y **renovar la sesión** antes de dar la operación por terminada.
-   *
-   * Devuelve si la renovación salió: sin token nuevo la invitación está
-   * aceptada en el servidor y la app sigue sin poder ver nada, y quien llame
-   * tiene que poder decirlo en vez de enseñar una pantalla vacía.
+   * Answers whether the session could be renewed: without a new token the
+   * invitation is accepted and the organization still looks empty, and who
+   * calls has to be able to say so.
    */
-  accept: (id: string) => Promise<{ renovado: boolean }>;
+  accept: (id: string) => Promise<{ renewed: boolean }>;
   decline: (id: string) => Promise<void>;
   reset: () => void;
 }
 
-// Invitee-side store: the caller's own pending invitations, used for the sidebar
-// badge and the "Invitations" screen.
-export const useInvitationsStore = create<InvitationsState>()((set) => ({
+export const useInvitationsStore = create<InvitationsStore>()((set) => ({
   pending: [],
   loading: false,
 
-  fetchMine: async () => {
-    set({ loading: true });
-    try {
-      const res = await api.get<APIResponse<Invitation[]>>("/api/v1/invitations/", true);
-      set({ pending: res.success && res.data ? res.data : [] });
-    } catch {
-      // Silent — the badge just won't show; the screen surfaces errors on action.
-    } finally {
-      set({ loading: false });
-    }
-  },
-
-  accept: async (id) => {
-    const res = await api.post<APIResponse<unknown>>(`/api/v1/invitations/${id}/accept`, {}, true);
-    if (!res.success) throw new Error(res.error ?? "Accept failed");
-    set((s) => ({ pending: s.pending.filter((i) => i.id !== id) }));
-
-    // El token **lleva dentro** a qué organizaciones perteneces, y todo lo que
-    // autoriza —el árbol, los canales, la voz— se resuelve contra eso y no
-    // contra la base. Así que aceptar creaba la membresía en el servidor y
-    // dejaba en la mano una credencial que seguía diciendo que no perteneces a
-    // nada: la app se veía vacía hasta cerrar sesión y volver a entrar.
-    //
-    // Es la peor primera impresión posible — alguien acaba de aceptar y no ve
-    // nada, y lo natural es pensar que no le dieron permisos.
-    const renovado = (await refreshAccessToken()) !== null;
-    return { renovado };
-  },
-
-  decline: async (id) => {
-    const res = await api.post<APIResponse<unknown>>(`/api/v1/invitations/${id}/decline`, {}, true);
-    if (!res.success) throw new Error(res.error ?? "Decline failed");
-    set((s) => ({ pending: s.pending.filter((i) => i.id !== id) }));
-  },
-
+  // Silent: the badge just won't show. The screen says what an action did.
+  fetchMine: () => askOrg({ ask: "loadInvitations" }).catch(() => {}),
+  accept: async (id) => ({ renewed: await askOrg<boolean>({ ask: "acceptInvitation", id }) }),
+  decline: (id) => askOrg({ ask: "declineInvitation", id }),
   reset: () => set({ pending: [], loading: false }),
 }));
+
+/** Called by the start, with the core already up. */
+export function connectInvitationsToCore(): Promise<void> {
+  return core.on("invitations", ({ pending, loading }) =>
+    useInvitationsStore.setState({ pending: pending as Invitation[], loading }),
+  );
+}

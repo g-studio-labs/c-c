@@ -42,9 +42,9 @@ vi.mock("@/store/chat.store", () => ({
         },
       ],
       loading: false, hasMore: false, loadingOlder: false, spaceId: "sp-1",
-      following: [], fetch: vi.fn().mockResolvedValue(undefined),
-      fetchOlder: vi.fn(), markRead: vi.fn(), post,
-      fetchFollowing: vi.fn().mockResolvedValue(undefined), setFollowing: vi.fn(),
+      following: [], open: vi.fn().mockResolvedValue(undefined), close: vi.fn(),
+      fetchOlder: vi.fn(), post,
+      setFollowing: vi.fn(),
     }),
 }));
 vi.mock("@/store/tasks.store", () => ({

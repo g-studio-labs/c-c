@@ -8,9 +8,16 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cac_core::{Config, Core, FileStorage, Listener, MyWorkState, Session, WorkLens, WorkScope};
+use cac_core::comms_page::CommsEvent;
+use cac_core::{ActivityState, ActivityView, Announcement, CallListsState, CommsState, Config, Core, FileStorage, InboxState, InvitationsState, Listener, MyWorkState, OpenListState, OrgSkillsState, OrgsState};
+use cac_core::{RequestsState, Session, TaskState, ThreadState, TreeState, UsersState, VoiceState, WallState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::calls_bridge;
+use crate::comms_bridge::tell;
+use crate::org_bridge;
+use crate::tasks_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
 pub const SESSION_EVENT: &str = "core://session";
@@ -68,12 +75,82 @@ impl Listener for Forward {
         // Se vuelve a leer del core en vez de usar el argumento: el evento
         // lleva también el token, y así los dos salen de la misma foto.
         if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            // What may be done in each organization depends on who it is. Before
+            // the session, which is told last.
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
             let _ = self.app.emit(SESSION_EVENT, view(core));
         }
     }
 
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
+    }
+
+    fn library_changed(&self, state: cac_core::LibraryChange) {
+        let _ = self.app.emit(crate::library_bridge::LIBRARY_EVENT, state);
+    }
+
+    fn tree_changed(&self, state: TreeState) {
+        let _ = self.app.emit(tasks_bridge::TREE_EVENT, state);
+    }
+
+    fn open_list_changed(&self, state: OpenListState) {
+        let _ = self.app.emit(tasks_bridge::OPEN_LIST_EVENT, state);
+    }
+
+    fn task_changed(&self, state: TaskState) {
+        let _ = self.app.emit(tasks_bridge::TASK_EVENT, state);
+    }
+
+    fn activity_changed(&self, state: Option<ActivityState>) {
+        let _ = self.app.emit(tasks_bridge::ACTIVITY_EVENT, state.map(ActivityView::from));
+    }
+
+    fn comms_changed(&self, _: CommsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            tell(&self.app, CommsEvent::Lists(core.comms().view()));
+        }
+    }
+    fn thread_changed(&self, state: ThreadState) {
+        tell(&self.app, CommsEvent::Thread(state));
+    }
+    fn inbox_changed(&self, state: InboxState) {
+        tell(&self.app, CommsEvent::Inbox(state));
+    }
+    fn wall_changed(&self, state: WallState) {
+        tell(&self.app, CommsEvent::Wall(state));
+    }
+    fn requests_changed(&self, state: RequestsState) {
+        tell(&self.app, CommsEvent::Requests(state.into()));
+    }
+    fn announce(&self, announcement: Announcement) {
+        tell(&self.app, CommsEvent::Announce(announcement.into()));
+    }
+
+    fn voice_changed(&self, state: VoiceState) {
+        let _ = self.app.emit(calls_bridge::VOICE_EVENT, state);
+    }
+
+    fn call_lists_changed(&self, state: CallListsState) {
+        let _ = self.app.emit(calls_bridge::LISTS_EVENT, state);
+    }
+
+    fn orgs_changed(&self, _: OrgsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            let _ = self.app.emit(org_bridge::ORGS_EVENT, core.orgs_view());
+        }
+    }
+
+    fn users_changed(&self, state: UsersState) {
+        let _ = self.app.emit(org_bridge::USERS_EVENT, state);
+    }
+
+    fn invitations_changed(&self, state: InvitationsState) {
+        let _ = self.app.emit(org_bridge::INVITATIONS_EVENT, state);
+    }
+
+    fn org_skills_changed(&self, state: OrgSkillsState) {
+        let _ = self.app.emit(org_bridge::ORG_SKILLS_EVENT, state);
     }
 }
 
@@ -85,7 +162,7 @@ impl Listener for Forward {
 pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) -> Result<SessionView, String> {
     if slot.0.get().is_none() {
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let mut config = Config::new(base_url);
+        let mut config = Config::for_page(base_url);
         config.client = Some("desktop".to_string());
         config.device = Some(cac_core::Device {
             kind: "desktop".into(),
@@ -100,7 +177,9 @@ pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) ->
         )
         .map_err(|e| e.to_string())?;
         // Si otro `core_init` llegó antes, gana el suyo: son la misma cosa.
-        let _ = slot.0.set(core);
+        if slot.0.set(core).is_ok() {
+            calls_bridge::attach(slot.get()?);
+        }
     }
     Ok(view(slot.get()?))
 }
@@ -167,6 +246,22 @@ pub async fn core_logout(slot: State<'_, CoreSlot>) -> Result<(), String> {
     Ok(())
 }
 
+// The stream of this app is not the core's. Everything it hears goes in by the
+// same place as in the browser: what each event changes is decided there.
+
+#[tauri::command]
+pub async fn core_heard(slot: State<'_, CoreSlot>, event: String, data: String) -> Result<(), String> {
+    slot.get()?.stream().deliver(cac_core::ServerEvent { event, data });
+    Ok(())
+}
+
+/// It is back after a cut: what was missed is asked for.
+#[tauri::command]
+pub async fn core_caught_up(slot: State<'_, CoreSlot>) -> Result<(), String> {
+    slot.get()?.stream().catch_up();
+    Ok(())
+}
+
 // ── «Mi trabajo» ────────────────────────────────────────────────────────────
 //
 // Uno por intención de la pantalla. El estado no se devuelve: llega por
@@ -213,27 +308,4 @@ pub async fn mywork_ensure_loaded(slot: State<'_, CoreSlot>, org_id: Option<Stri
 pub async fn mywork_set_watching(slot: State<'_, CoreSlot>, task_id: String, on: bool) -> Result<(), String> {
     let core = slot.get()?.clone();
     core.my_work().set_watching(&task_id, on).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn mywork_forget(slot: State<'_, CoreSlot>, task_id: String) -> Result<(), String> {
-    slot.get()?.my_work().forget(&task_id);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn mywork_set_due_local(
-    slot: State<'_, CoreSlot>,
-    task_id: String,
-    due_at: Option<String>,
-) -> Result<Option<String>, String> {
-    Ok(slot.get()?.my_work().set_due_local(&task_id, due_at))
-}
-
-/// `async` aunque no espere nada: la recarga con respiro se lanza con
-/// `tokio::spawn`, y un comando síncrono corre fuera del runtime de tokio.
-#[tauri::command]
-pub async fn mywork_task_event(slot: State<'_, CoreSlot>, task_id: String, new: bool) -> Result<(), String> {
-    slot.get()?.my_work().task_event(&task_id, new);
-    Ok(())
 }

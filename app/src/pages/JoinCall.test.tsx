@@ -32,6 +32,21 @@ afterEach(cleanup);
 
 const espera = { success: true, data: { status: "waiting", name: "Carla", pass: "g1.9.x", title: "Con el cliente" } };
 
+// The call of a guest runs in the core, and an engine before Safari 17.4
+// corrupts it: it is said before anybody inside is asked to let them in.
+describe("a browser where the call would break", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is told so before asking to come in", () => {
+    vi.stubGlobal("Promise", new Proxy(Promise, { has: (target, key) => key !== "withResolvers" && key in target }));
+    post.mockResolvedValue(info());
+    render(<JoinCall />);
+    expect(screen.getByRole("alert").textContent).toMatch(/Safari 17\.4/);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  });
+});
+
 describe("la sala de espera", () => {
   // **Pedir entrar no es entrar.** Mientras nadie de dentro decide, la página
   // espera y no toca la sala. El mutante que mata: entrar con la respuesta de

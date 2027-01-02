@@ -1,84 +1,48 @@
 import { useCallback, useEffect, useState } from "react";
+import type { DeviceRow } from "cac-web";
 import { CircleHelp, Globe, Monitor, Smartphone } from "lucide-react";
 import { toast } from "sonner";
 
 import { useConfirm } from "@/components/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { api } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 import { fecha, fechaYHora } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
 import { isWebBuild } from "@/lib/platform";
 import { renewPush } from "@/lib/push";
 import { useAuthStore } from "@/store/auth.store";
-import type { APIResponse } from "@/types/auth";
+import { useLocaleStore } from "@/store/locale.store";
 
-const ROUTE = "/api/v1/auth/sessions";
-
-interface DeviceSession {
-  id: string;
-  kind: string;
-  deviceName: string;
-  deviceOs: string;
-  version: string;
-  signedInAt: string;
-  lastUsedAt: string;
-  current: boolean;
-}
-
-const KINDS = ["web", "desktop", "android", "ios"] as const;
-const SYSTEMS: Record<string, string> = {
-  linux: "Linux",
-  macos: "macOS",
-  windows: "Windows",
-  android: "Android",
-  ios: "iOS",
-};
-
-/**
- * Where the account is signed in. The naming rules are the ones in
- * `core/src/device_sessions.rs`, which the native apps use: change both.
- */
+/** Where the account is signed in. What each one is called comes from the core. */
 export default function Devices() {
   const { t } = useT();
   const confirm = useConfirm();
+  const locale = useLocaleStore((s) => s.resolved);
   const userId = useAuthStore((s) => s.session?.id);
-  const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
+  const [sessions, setSessions] = useState<DeviceRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     setFailed(false);
     try {
-      const res = await api.get<APIResponse<DeviceSession[]>>(ROUTE);
-      setSessions(res.data ?? []);
+      setSessions(await askOrg<DeviceRow[]>({ ask: "devices", locale }));
     } catch {
       setFailed(true);
     }
-  }, []);
+  }, [locale]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const kindLabel = (kind: string) => {
-    const known = KINDS.find((k) => k === kind);
-    return known ? t(`nav:devices.kind.${known}`) : "";
-  };
-  const title = (s: DeviceSession) => s.deviceName || kindLabel(s.kind) || t("nav:devices.unknown");
-  const details = (s: DeviceSession) => {
-    const kind = s.deviceName ? kindLabel(s.kind) : "";
-    const os = SYSTEMS[s.deviceOs] ?? s.deviceOs;
-    // An Android phone would read «Android · Android».
-    return [kind, os === kind ? "" : os, s.version].filter(Boolean).join(" · ");
-  };
-
   /** Closes one device, or with none every device but this one. */
-  const close = async (session?: DeviceSession) => {
+  const close = async (session?: DeviceRow) => {
     const ok = await confirm({
       title: t(session ? "nav:devices.closeTitle" : "nav:devices.closeOthersTitle"),
       description: session
-        ? t("nav:devices.closeBody", { name: title(session) })
+        ? t("nav:devices.closeBody", { name: session.title })
         : t("nav:devices.closeOthersBody"),
       confirmText: t(session ? "nav:devices.close" : "nav:devices.closeOthers"),
       destructive: true,
@@ -86,7 +50,7 @@ export default function Devices() {
     if (!ok) return;
     setBusy(true);
     try {
-      await api.delete<APIResponse<unknown>>(session ? `${ROUTE}/${session.id}` : ROUTE);
+      await askOrg(session ? { ask: "closeDevice", id: session.id } : { ask: "closeOtherDevices" });
       // Closing also drops subscriptions the server cannot tie to a session,
       // and this browser's may be one of them.
       if (isWebBuild && userId) void renewPush(userId);
@@ -133,10 +97,10 @@ export default function Devices() {
                 <Icon className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
                 <div className="min-w-0 flex-1 basis-48 space-y-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-sm font-medium">{title(s)}</span>
+                    <span className="truncate text-sm font-medium">{s.title}</span>
                     {s.current && <Badge variant="secondary">{t("nav:devices.current")}</Badge>}
                   </div>
-                  {details(s) && <p className="text-xs text-muted-foreground">{details(s)}</p>}
+                  {s.details && <p className="text-xs text-muted-foreground">{s.details}</p>}
                   <p className="text-xs text-muted-foreground">
                     {t("nav:devices.signedIn", { date: fecha(s.signedInAt) })}
                   </p>

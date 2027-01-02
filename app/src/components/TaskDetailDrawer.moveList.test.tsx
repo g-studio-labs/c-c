@@ -12,10 +12,10 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * sin preguntar dentro del espacio, mover aunque se cancele, no decir a qué
  * lista va, y avisar del cambio de ref cuando no cambia o callarlo cuando sí.
  */
-const get = vi.fn();
-const patch = vi.fn();
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 vi.mock("@/lib/api", () => ({
-  api: { get, post: vi.fn(), patch, delete: vi.fn(), postForm: vi.fn() },
+  api: { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
   apiUrl: (p: string) => `http://localhost${p}`,
 }));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({ default: () => null }));
@@ -58,16 +58,14 @@ function montar(parentId?: string) {
 
 beforeEach(() => {
   useOrgsStore.setState({ currentOrgId: "org-1" });
-  get.mockResolvedValue({ success: true, data: [] });
-  patch.mockResolvedValue({ success: true, data: detalle() });
+  ask.mockResolvedValue([]);
 });
 afterEach(() => {
-  get.mockReset();
-  patch.mockReset();
+  ask.mockReset();
   cleanup();
 });
 
-const patchedLists = () => patch.mock.calls.map((c) => (c[1] as { listId?: string }).listId).filter(Boolean);
+const patchedLists = () => ask.mock.calls.map(([question]) => question.patch?.listId).filter(Boolean);
 
 describe("mover la tarea a otra lista", () => {
   it("dentro del espacio también pregunta, dice a qué lista va y manda el listId", async () => {

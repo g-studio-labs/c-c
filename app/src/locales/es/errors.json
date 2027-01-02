@@ -194,6 +194,7 @@
   "voice-mic-denied-web": "El navegador no dio permiso para el micrófono. Permítelo desde la barra de direcciones y vuelve a entrar.",
   "voice-camera-denied-web": "El navegador no dio permiso para la cámara. Permítela desde la barra de direcciones y vuelve a intentarlo.",
   "voice-share-cancelled": "Se canceló compartir pantalla.",
+  "voice-share-refused-web": "Se canceló compartir pantalla.",
   "voice-no-camera": "No se encontró ninguna cámara.",
   "voice-mic-busy": "Otro programa está usando el micrófono.",
   "voice-camera-busy": "Otro programa está usando la cámara.",
@@ -432,5 +433,19 @@
   "member-not-found": "Esa persona ya no está en el grupo.",
   "group-in-person": "Quién está en un grupo privado se decide en persona, no con un token.",
   "attachment-unavailable": "Este archivo no está disponible.",
-  "not-in-group": "Ya no estás en ese grupo."
+  "not-in-group": "Ya no estás en ese grupo.",
+  "empty-name": "Escribe un nombre.",
+  "name-too-long": "Ese nombre es demasiado largo.",
+  "invalid-space-key": "Usa minúsculas, números y guiones, y empieza cada palabra con una letra. «cac» no se puede.",
+  "no-organization": "Elige antes una organización.",
+  "node-gone": "Eso ya no está en el árbol.",
+  "folder-has-folders": "Esta carpeta tiene carpetas dentro. Borrarla las dejaría fuera del árbol, con sus listas y sus tareas: borra antes las de dentro.",
+  "column-missing": "Esa lista no tiene una columna para ese estado.",
+  "invalid-due-day": "Esa fecha no es válida.",
+  "empty-comment": "Escribe algo en el comentario.",
+  "empty-title": "Escribe un título.",
+  "title-too-long": "Ese título es demasiado largo: 300 caracteres como máximo.",
+  "no-task-open": "Abre antes la tarea.",
+  "no-such-column": "Esa lista no tiene una columna para ese estado.",
+  "attachment-not-found": "Ese archivo ya no está en la tarea."
 }

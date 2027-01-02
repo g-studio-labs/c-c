@@ -16,9 +16,11 @@ export interface CreateUserPayload {
   isSuperadmin?: boolean;
 }
 
+/** The whole form: what it leaves out is emptied or taken away. */
 export interface UpdateUserPayload {
+  /** Empty or missing, the one there was stays. */
   password?: string;
-  email?: string;
-  name?: string;
-  isSuperadmin?: boolean;
+  email: string;
+  name: string;
+  isSuperadmin: boolean;
 }

@@ -4,14 +4,7 @@
 
 use serde::{Deserialize, Deserializer, Serialize};
 
-/// Go escribe `null` donde una lista está sin crear. Aquí es una lista vacía.
-fn or_empty<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Ok(Option::<Vec<T>>::deserialize(deserializer)?.unwrap_or_default())
-}
+use crate::omitted::or_empty;
 
 /// Un JSON cualquiera, guardado como su texto; `null` es nada.
 fn raw_json<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
@@ -25,6 +18,7 @@ fn raw_json_out<S: serde::Serializer>(raw: &Option<String>, serializer: S) -> Re
 
 /// La tarea en sí. Espejo de `domain.Item`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Task {
@@ -103,6 +97,7 @@ pub struct Task {
     pub goal_id: Option<String>,
     /// Las rutas o módulos que la pieza declara tocar.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub touches: Vec<String>,
     /// Quién fusionará su PR.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -115,6 +110,7 @@ pub struct Task {
 
 /// Una columna de una lista. Espejo de `domain.TaskStatus`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskStatus {
@@ -139,6 +135,7 @@ pub struct TaskStatus {
 
 /// Espejo de `domain.TaskTag`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskTag {
@@ -156,6 +153,7 @@ pub struct TaskTag {
 
 /// Una persona, lo justo para enseñarla. Espejo de `domain.UserSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct UserSummary {
@@ -170,6 +168,7 @@ pub struct UserSummary {
 /// Una identidad de token en una tarea (`domain.TaskAgent`): el nombre del
 /// agente y de quién es el token.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAgent {
@@ -185,6 +184,7 @@ pub struct TaskAgent {
 /// Espejo de `domain.AgentSignature`: lo escribió un agente con el token de
 /// `of`, y cuál, si lo dijo (command-and-control-522).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSignature {
@@ -203,6 +203,7 @@ pub struct AgentSignature {
 
 /// Espejo de `domain.CommentAuthor`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CommentAuthor {
@@ -221,6 +222,7 @@ pub struct CommentAuthor {
 
 /// Espejo de `domain.ItemAttachment`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskAttachment {
@@ -249,6 +251,7 @@ pub struct TaskAttachment {
 
 /// Espejo de `domain.TaskCommentResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskComment {
@@ -289,6 +292,7 @@ pub struct TaskComment {
 
 /// Espejo de `domain.GitSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct GitSummary {
@@ -304,6 +308,7 @@ pub struct GitSummary {
 
 /// Una tarjeta: una subtarea, o la tarea madre. Espejo de `domain.TaskCard`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskCard {
@@ -346,10 +351,14 @@ pub struct TaskCard {
     pub git: Option<GitSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<Vec<String>>,
+    /// Who its open requests wait for: the «waiting on…» mark of the card.
+    #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
+    pub waiting_on: Vec<String>,
 }
 
 /// De qué tarea depende otra. Espejo de `domain.TaskBlocker`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskBlocker {
@@ -366,6 +375,7 @@ pub struct TaskBlocker {
 
 /// Una decisión enlazada. Espejo de `domain.DecisionRef`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DecisionRef {
@@ -384,6 +394,7 @@ pub struct DecisionRef {
 
 /// Espejo de `domain.ReleaseRef`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseRef {
@@ -396,6 +407,7 @@ pub struct ReleaseRef {
 
 /// Una rama, una PR o un commit enlazado. Espejo de `domain.TaskGitLink`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGitLink {
@@ -444,6 +456,7 @@ pub struct TaskGitLink {
 
 /// Espejo de `domain.TaskGitLinks`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGitLinks {
@@ -459,6 +472,7 @@ pub struct TaskGitLinks {
 
 /// Live metadata for a documentation page linked from a task.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDocPage {
@@ -477,6 +491,7 @@ pub struct TaskDocPage {
 
 /// Live documentation page returned by `GET /api/v1/docs/pages`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DocPageHit {
@@ -501,6 +516,7 @@ fn is_false(b: &bool) -> bool {
 
 /// Recorded outbound message tied to an approved `approve_message` request on a task.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct OutboundMessage {
@@ -532,6 +548,7 @@ pub struct OutboundMessage {
 /// `telemetry` es el rastro de un reporte de fallo: un JSON sin forma fija,
 /// que aquí se guarda como texto y `telemetry_view` lee.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDetail {
@@ -586,6 +603,7 @@ pub struct TaskDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git: Option<TaskGitLinks>,
     #[serde(default, deserialize_with = "raw_json", serialize_with = "raw_json_out", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", tsify(type = "unknown"))]
     pub telemetry: Option<String>,
     #[serde(default, deserialize_with = "or_empty", skip_serializing_if = "Vec::is_empty")]
     pub pages: Vec<TaskDocPage>,
@@ -601,6 +619,7 @@ pub struct TaskDetail {
 
 /// One typed link of a task. `rel` is `satisfies`, `planned_in` or `documents`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TaskDocLink {
@@ -652,6 +671,7 @@ pub struct TaskDocLink {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageTask {
@@ -669,6 +689,7 @@ pub struct CoverageTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageSection {
@@ -684,6 +705,7 @@ pub struct CoverageSection {
 /// Which tasks point at a page or tab, section by section. A section with an
 /// empty list is one no task covers.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DocCoverage {

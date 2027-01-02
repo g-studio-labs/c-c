@@ -118,43 +118,6 @@ describe("«Mi trabajo» en el escritorio", () => {
     );
   });
 
-  it("un evento de tarea se le pasa al core, que decide si recarga", async () => {
-    core();
-    const { useMyWorkStore } = await desktopStore();
-
-    useMyWorkStore.getState().refrescarSiEsNuestra("t9", true);
-
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("mywork_task_event", { taskId: "t9", new: true }));
-    // El store no recarga por su cuenta.
-    await new Promise((r) => setTimeout(r, 500));
-    expect(commands()).not.toContain("mywork_load");
-  });
-
-  it("mover un vencimiento se ve ya, devuelve el anterior y se le dice al core", async () => {
-    core();
-    const { useMyWorkStore } = await desktopStore();
-    useMyWorkStore.setState({ tasks: [task("a", "2026-09-30T00:00:00Z")] as never });
-
-    const previous = useMyWorkStore.getState().setDueLocal("a", "2026-10-02T00:00:00Z");
-
-    expect(previous).toBe("2026-09-30T00:00:00Z");
-    expect(useMyWorkStore.getState().tasks[0].dueAt).toBe("2026-10-02T00:00:00Z");
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith("mywork_set_due_local", { taskId: "a", dueAt: "2026-10-02T00:00:00Z" }),
-    );
-  });
-
-  it("quitar una tarea se ve ya y se le dice al core", async () => {
-    core();
-    const { useMyWorkStore } = await desktopStore();
-    useMyWorkStore.setState({ tasks: [task("a"), task("b")] as never });
-
-    useMyWorkStore.getState().olvidar("a");
-
-    expect(useMyWorkStore.getState().tasks.map((t) => t.id)).toEqual(["b"]);
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith("mywork_forget", { taskId: "a" }));
-  });
-
   it("seguir se le pide al core, y su rechazo llega a quien lo pidió", async () => {
     invoke.mockImplementation((command: string) =>
       command === "mywork_set_watching" ? Promise.reject("Task not found") : Promise.resolve(null),

@@ -579,7 +579,7 @@ impl Platform {
         });
         let core = self.core.clone();
         let route = format!("/api/v1/telemetry/devices/{}/{}", crate::chat::query_escaped(&device.project_id), crate::chat::query_escaped(&device.device_id));
-        let detail = tokio::spawn(async move { core.get::<DeviceDetail>(&route).await });
+        let detail = crate::rt::spawn(async move { core.get::<DeviceDetail>(&route).await });
         self.load_timeline(false).await;
         let detail = detail.await.map_err(|error| error.to_string()).and_then(|answer| answer.map_err(|error| error.to_string()));
         self.change(|data| {

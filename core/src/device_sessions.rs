@@ -20,8 +20,9 @@ pub struct Device {
 }
 
 /// One signed-in device.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceSession {
     pub id: String,
@@ -37,6 +38,17 @@ pub struct DeviceSession {
     pub last_used_at: String,
     #[serde(default)]
     pub current: bool,
+}
+
+/// The same, with what is said of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceRow {
+    #[serde(flatten)]
+    pub session: DeviceSession,
+    pub title: String,
+    pub details: String,
 }
 
 fn kind_label(locale: Locale, kind: &str) -> Option<String> {
@@ -106,6 +118,11 @@ impl Core {
     /// My signed-in devices, the last used first.
     pub async fn device_sessions(&self) -> Result<Vec<DeviceSession>, ApiError> {
         self.get_list("/api/v1/auth/sessions").await
+    }
+
+    pub async fn device_rows(&self, locale: Locale) -> Result<Vec<DeviceRow>, ApiError> {
+        let sessions = self.device_sessions().await?;
+        Ok(sessions.into_iter().map(|session| DeviceRow { title: device_title(locale, &session), details: device_details(locale, &session), session }).collect())
     }
 
     /// Signs one of my devices out.

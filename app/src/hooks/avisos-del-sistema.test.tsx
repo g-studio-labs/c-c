@@ -15,7 +15,7 @@ import { resolve } from "node:path";
  * comprobó en el historial de dunst: veintiún avisos del navegador y cero de
  * cac. Quien lo sufre no ve una regla, ve que la app no avisa.
  *
- * Quién decide sigue estando, y con más precisión: cada rama se salta el aviso
+ * Quién decide sigue estando, y con más precisión: el core (`notice.rs`) calla
  * si estás mirando **ese** canal o **esa** conversación, y las menciones se
  * saltan incluso eso.
  */
@@ -55,12 +55,37 @@ describe("la puerta del foco", () => {
     expect(s).not.toMatch(/delivery:\s*"focused"/);
   });
 
-  // Lo que sí decide, y es lo que hay que conservar: cada superficie se salta el
-  // aviso si ya estás mirando esa cosa.
-  it("pero sí a si estás mirando esa conversación", async () => {
-    const s = fuente();
-    expect(s).toMatch(/chat\.panelOpen && chat\.spaceId === p\.spaceId/);
-    expect(s).toMatch(/dm\.conversationId === p\.conversationId/);
+});
+
+/**
+ * Whether it is worth interrupting for is the core's to say (`notice.rs`).
+ * Catches: the text of the other language; the sound of a message for a
+ * mention; a direct whose toast reads as a channel's.
+ */
+describe("a message worth announcing", () => {
+  const view = (kind: "Mention" | "Direct" | "ChannelMessage", en: string) =>
+    ({ announcement: { kind }, en: { title: en, body: "b" }, es: { title: "x", body: "y" } }) as never;
+
+  it("is said in the language of whoever reads, with the sound of its kind", async () => {
+    const { toast } = await import("sonner");
+    const { announce } = await import("./use-report-events");
+    const message = vi.spyOn(toast, "message").mockReturnValue("");
+    const notify = vi.fn();
+    announce(view("Mention", "Ana mentioned you in #a"), notify);
+    announce(view("Direct", "Ana wrote to you"), notify);
+    announce(view("ChannelMessage", "#a"), notify);
+    expect(notify.mock.calls).toEqual([
+      ["chat:mention", "Ana mentioned you in #a", "b"],
+      ["dm:message", "Ana wrote to you", "b"],
+      ["chat:message", "#a", "b"],
+    ]);
+    expect(message.mock.calls.map(([said]) => said)).toEqual(["Ana mentioned you in #a", "Ana wrote to you", "New message in #a"]);
+    const { default: i18next } = await import("i18next");
+    const before = i18next.language;
+    await i18next.changeLanguage("es");
+    announce(view("Direct", "Ana wrote to you"), notify);
+    await i18next.changeLanguage(before);
+    expect(notify).toHaveBeenLastCalledWith("dm:message", "x", "y");
   });
 });
 

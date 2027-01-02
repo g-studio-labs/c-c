@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useInvitationsStore } from "@/store/invitations.store";
-import { useOrgsStore } from "@/store/orgs.store";
 
 export default function Invitations() {
   const { t } = useT();
@@ -15,7 +14,6 @@ export default function Invitations() {
   const fetchMine = useInvitationsStore((s) => s.fetchMine);
   const accept = useInvitationsStore((s) => s.accept);
   const decline = useInvitationsStore((s) => s.decline);
-  const fetchOrgs = useOrgsStore((s) => s.fetchOrgs);
 
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -26,19 +24,18 @@ export default function Invitations() {
   const onAccept = async (id: string, orgName: string) => {
     setBusy(id);
     try {
-      const { renovado } = await accept(id);
+      const { renewed } = await accept(id);
       // Si no se pudo renovar la sesión, la invitación **sí** quedó aceptada —
       // decir «no se pudo» sería mentir y llevaría a reintentar sobre una
       // invitación ya gastada. Lo que falta es la credencial nueva, y eso se
       // arregla volviendo a entrar.
-      if (renovado) {
+      if (renewed) {
         toast.success(t("common:last.joinedOrg", { name: orgName }));
       } else {
         toast.warning(t("common:last.joinedOrg", { name: orgName }), {
           description: t("common:misc.signOutToFinish"),
         });
       }
-      await fetchOrgs(); // the new org appears in the switcher immediately
     } catch (e) {
       toast.error(t("common:misc.errAccept"), {
         description: e instanceof Error ? e.message : String(e),

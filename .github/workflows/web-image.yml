@@ -1,0 +1,47 @@
+name: web-image
+
+# Builds the web image on every pull request without publishing it: web.yml
+# only runs on main, and there a broken Dockerfile is found while deploying.
+on:
+  pull_request:
+    paths:
+      - "app/src/**"
+      - "app/web/**"
+      - "app/public/**"
+      - "app/index.html"
+      - "app/package.json"
+      - "app/bun.lock"
+      - "app/vite.config.ts"
+      - "app/.env.web"
+      - "core/**"
+      - "wasm/**"
+      - ".dockerignore"
+      - ".github/workflows/web.yml"
+      - ".github/workflows/web-image.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./app/web/Dockerfile
+          push: false
+          load: true
+          tags: cac-web:pr
+      # The backend names in nginx.conf only resolve inside the cluster.
+      - name: The core travels in the image
+        run: |
+          docker run --rm --entrypoint sh cac-web:pr -c 'find / -name "cac_web_bg-*.wasm" -not -path "/proc/*" 2>/dev/null' | tee found.txt
+          test -s found.txt

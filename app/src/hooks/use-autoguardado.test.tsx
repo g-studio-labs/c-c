@@ -283,4 +283,69 @@ describe("el autoguardado", () => {
     });
     expect(guardar).not.toHaveBeenCalled();
   });
+
+  /** El reloj saltó con uno en el aire, y ése falló: nadie más lo mandaría. */
+  it("lo escrito mientras viajaba uno que falla sale detrás, una vez", async () => {
+    const { guardar, enviados, fallar } = guardadoControlado();
+    const { rerender } = renderHook(({ t }) => useAutoguardado(t, guardar, true), { initialProps: { t: "" } });
+    rerender({ t: "uno" });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    rerender({ t: "uno y dos" });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(enviados).toEqual(["uno"]);
+    await act(async () => fallar());
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    expect(enviados).toEqual(["uno", "uno y dos"]);
+    await act(async () => fallar());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(enviados).toHaveLength(2);
+  });
+
+  /** «Listo» con uno en el aire y algo escrito después: cerrar ahí lo tiraba. */
+  it("cerrar espera a que entre todo, y dice si no entró", async () => {
+    const { guardar, enviados, terminar, fallar } = guardadoControlado();
+    const { rerender, result } = renderHook(({ t }) => useAutoguardado(t, guardar, true), { initialProps: { t: "" } });
+    expect(await result.current.flush()).toBe(true);
+    rerender({ t: "uno" });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    rerender({ t: "uno y dos" });
+    let closed: boolean | null = null;
+    void result.current.flush().then((wentIn) => (closed = wentIn));
+    await act(async () => terminar());
+    expect([enviados, closed]).toEqual([["uno", "uno y dos"], null]);
+    await act(async () => terminar());
+    expect(closed).toBe(true);
+
+    rerender({ t: "sin red" });
+    void result.current.flush().then((wentIn) => (closed = wentIn));
+    await act(async () => fallar());
+    expect(closed).toBe(false);
+  });
+
+  it("lo escrito con uno en el aire no se pierde al llegar otro texto", async () => {
+    const { guardar, enviados, terminar } = guardadoControlado();
+    const { rerender, result } = renderHook(({ t }) => useAutoguardado(t, guardar, true), { initialProps: { t: "" } });
+    rerender({ t: "uno" });
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+    act(() => result.current.adoptar("uno"));
+    rerender({ t: "uno" });
+    expect(enviados).toEqual(["uno"]);
+    rerender({ t: "uno y dos" });
+    act(() => result.current.adoptar("otra sección"));
+    rerender({ t: "otra sección" });
+    await act(async () => terminar());
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(enviados).toEqual(["uno", "uno y dos"]);
+  });
+
+  /** Irse a otra pantalla con el editor abierto: no hay nadie que lo apague. */
+  it("al irse la pantalla manda lo que quedaba, y nada si no quedaba", () => {
+    const guardar = vi.fn(async () => {});
+    const { rerender, unmount } = renderHook(({ t }) => useAutoguardado(t, guardar, true), { initialProps: { t: "uno" } });
+    rerender({ t: "uno y med" });
+    unmount();
+    expect(guardar).toHaveBeenCalledWith("uno y med");
+    renderHook(() => useAutoguardado("igual", guardar, true)).unmount();
+    expect(guardar).toHaveBeenCalledTimes(1);
+  });
 });

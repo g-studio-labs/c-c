@@ -216,7 +216,7 @@ describe("abrir la sala general es del admin", () => {
     asRole("admin");
     mount();
     fireEvent.click(screen.getByText("Open a general room"));
-    await vi.waitFor(() => expect(abrirSalaGeneral).toHaveBeenCalledWith("org-1"));
+    await vi.waitFor(() => expect(abrirSalaGeneral).toHaveBeenCalledWith());
   });
 });
 

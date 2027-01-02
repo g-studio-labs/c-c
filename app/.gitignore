@@ -34,3 +34,6 @@ ds-bundle/
 # What this is actually for is the design-sync .d.ts bundle at app/types/.
 /types/
 dist-web
+
+# What browsers/journey.mjs leaves
+browser-results

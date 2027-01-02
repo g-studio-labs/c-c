@@ -25,7 +25,6 @@ export type RunConclusion =
 export interface WorkflowRun {
   id: string;
   orgId: string;
-  repoId: number;
   repoFullName: string;
   runId: number;
   runAttempt: number;
@@ -43,8 +42,6 @@ export interface WorkflowRun {
   htmlUrl: string;
   /** El `created_at` del run en GitHub: lo que ordena el feed, y no se mueve. */
   occurredAt: string;
-  runStartedAt?: string;
-  eventUpdatedAt?: string;
 }
 
 /** Un deploy tal como lo enseña la actividad: con el servicio al que pertenece. */
@@ -58,16 +55,18 @@ export interface ActivityDeployment extends Deployment {
 
 /** Una línea del feed: o es un run o es un deploy. `at` es por lo que van ordenadas. */
 export type ActivityEntry =
-  | { kind: "run"; at: string; run: WorkflowRun; deployments?: ActivityDeployment[] }
+  | { kind: "run"; at: string; run: WorkflowRun; deployments: ActivityDeployment[] }
   | { kind: "deployment"; at: string; deployment: ActivityDeployment };
 
-export interface ActivityPage {
-  items: ActivityEntry[];
-  hasMore: boolean;
+/** Una fila: los intentos de un mismo run van juntos, en la del último. */
+export interface ActivityRow {
+  entry: ActivityEntry;
+  /** Los intentos anteriores, del primero al penúltimo. */
+  earlier: WorkflowRun[];
 }
 
 /** Qué parte de la actividad se pide. Vacío = toda la org. */
 export interface ActivityFilter {
-  repo?: string;
-  deployableId?: string;
+  repo: string;
+  deployableId: string;
 }

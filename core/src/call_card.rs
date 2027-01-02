@@ -27,6 +27,7 @@ pub struct CallSession {
     #[serde(default)]
     pub messages: i64,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub participants: Vec<CallParticipant>,
     #[serde(default)]
     pub recording_id: Option<String>,

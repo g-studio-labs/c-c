@@ -42,16 +42,9 @@ beforeEach(() => {
   useCalls.setState({
     kick,
     admit,
-    loadWaiting: vi.fn(async () => {}),
     waiting: { "inv-1": [{ id: "g7", name: "Dora", createdAt: "2026-10-08T00:00:00Z" }] },
   });
-  useRecordings.setState({
-    policy: {
-      "meet:inv-1": { enabled: true, active: null },
-      "esp-1": { enabled: true, active: null },
-    },
-    loadPolicy: vi.fn(async () => {}),
-  });
+  useRecordings.setState({ enabled: true });
 });
 
 function comoMiembroEnReunion() {
@@ -122,7 +115,7 @@ describe("la pantalla de una reunión, vista por un miembro", () => {
     const botones = screen.getAllByRole("button", { name: /Remove .* from the call/ });
     expect(botones).toHaveLength(1);
     fireEvent.click(botones[0]);
-    await vi.waitFor(() => expect(kick).toHaveBeenCalledWith("inv-1", "guest:g1"));
+    await vi.waitFor(() => expect(kick).toHaveBeenCalledWith("guest:g1"));
     expect(confirm).toHaveBeenCalled();
   });
 
@@ -146,12 +139,10 @@ describe("la pantalla de una reunión, vista por un miembro", () => {
     await vi.waitFor(() => expect(admit).toHaveBeenCalledWith("inv-1", "g7"));
   });
 
-  // La grabación de la reunión va por la sala de la reunión, no la del canal.
-  it("graba la sala de la reunión", () => {
+  it("sin poder grabar esta sala, no hay botón", () => {
     comoMiembroEnReunion();
-    useRecordings.setState({ policy: { "esp-1": { enabled: true, active: null } } });
+    useRecordings.setState({ enabled: false });
     render(<VoiceStage />);
-    // Con política sólo para el canal, la reunión no tiene botón.
     expect(screen.queryByRole("button", { name: /^(Record|Stop recording)$/ })).toBeNull();
   });
 });

@@ -5,8 +5,8 @@ import { MemoryRouter } from "react-router-dom";
 
 /**
  * El muro en pantalla. Lo que se fija:
- * 1. Al abrirlo se pide y se marca visto (después de pedirlo, o el «nuevo» se
- *    perdería en esta misma visita).
+ * 1. Al abrirlo se dice que está delante y se abre; que se pida antes de
+ *    marcarlo visto lo guarda el core (`core/tests/wall.rs`).
  * 2. Publicar: un member manda feedback de su org con la audiencia que elige;
  *    un viewer no ve el botón; un superadmin puede publicar comunicados, y si
  *    no es de la org sólo eso.
@@ -14,13 +14,8 @@ import { MemoryRouter } from "react-router-dom";
  *    preguntando.
  * 4. `?post=<id>` (el enlace de un aviso) abre esa publicación.
  */
-const { get, post, del, patch, confirm } = vi.hoisted(() => ({
-  get: vi.fn(), post: vi.fn(), del: vi.fn(), patch: vi.fn(), confirm: vi.fn(),
-}));
-vi.mock("@/lib/api", () => ({
-  api: { get, post, delete: del, patch, postForm: vi.fn() },
-  codigoDe: (e: unknown) => (e as { code?: string })?.code ?? "",
-}));
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/core/comms", () => import("@/test-comms"));
 vi.mock("@/components/ConfirmDialog", () => ({ useConfirm: () => confirm }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/markdown/Markdown", () => ({ default: ({ children }: { children: string }) => <div>{children}</div> }));
@@ -40,6 +35,7 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({
   }),
 }));
 
+const { done, doneOf, forget, replies, sayComms } = await import("@/test-comms");
 const { default: Feedback } = await import("@/pages/Feedback");
 const { usePostsStore } = await import("@/store/posts.store");
 const { useAuthStore } = await import("@/store/auth.store");
@@ -68,32 +64,31 @@ const montar = (path = "/feedback") =>
     </MemoryRouter>,
   );
 
+const detail = (id: string, over: Record<string, unknown> = {}) => ({ ...card(id, over), commentList: [] as unknown[] });
+const wall = (posts: unknown[], open: unknown = null) =>
+  sayComms("wall", { posts, nextCursor: null, loaded: true, loading: false, failed: false, open, hasNew: false } as never);
+/** El muro que tiene el core: lo que lista, y la que se abre. */
+function holds(posts: unknown[], opened: (id: string) => unknown = (id) => detail(id, { canDelete: true })) {
+  replies.openWall = () => wall(posts);
+  replies.openPost = ({ id }) => wall(posts, opened(id));
+}
+
 beforeEach(() => {
-  get.mockReset();
-  // Lo que contesta el servidor al publicar o comentar: la publicación, con
-  // permiso de borrarla (la de la URL, si es un comentario).
-  post.mockReset().mockImplementation(async (url: string) => {
-    const id = url.match(/^\/api\/v1\/posts\/([^/]+)\/comments$/)?.[1] ?? "n";
-    return { success: true, data: { ...card(id, { canDelete: true }), commentList: [] } };
-  });
-  del.mockReset();
+  forget();
   confirm.mockReset();
   usePostsStore.getState().reset();
-  get.mockImplementation(async (url: string) =>
-    url.startsWith("/api/v1/posts/")
-      ? { success: true, data: { ...card(url.split("/").pop()!, { canDelete: true }), commentList: [] } }
-      : { success: true, data: { posts: [card("a", { kind: "announcement" }), card("b")] } },
-  );
+  holds([card("a", { kind: "announcement" }), card("b")]);
 });
 afterEach(cleanup);
 
 describe("el muro", () => {
-  it("se pide y se marca visto al abrirlo", async () => {
+  it("se abre estando delante, y al salir deja de estarlo", async () => {
     setup();
-    montar();
+    const { unmount } = montar();
     expect(await screen.findByText("t-a")).toBeTruthy();
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/posts/seen", {}, true));
-    expect(get.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]);
+    expect(done.slice(0, 2)).toEqual([{ do: "look", at: { on: "wall" } }, { do: "openWall" }]);
+    unmount();
+    expect(last(done)).toEqual({ do: "look", at: { on: "elsewhere" } });
   });
 
   it("un member publica feedback de su org con la audiencia que elige", async () => {
@@ -107,11 +102,9 @@ describe("el muro", () => {
     fireEvent.click(screen.getByRole("radio", { name: /Everyone/ }));
     fireEvent.click(last(screen.getAllByRole("button", { name: /^Post$/ })));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        "/api/v1/posts",
-        { kind: "feedback", orgId: "org-1", audience: "everyone", title: "", body: "que el muro tenga encuestas" },
-        true,
-      ),
+      expect(doneOf("createPost").map(({ post }) => post)).toEqual([
+        { announce: false, audience: "everyone", title: "", body: "que el muro tenga encuestas" },
+      ]),
     );
   });
 
@@ -131,7 +124,7 @@ describe("el muro", () => {
     fireEvent.change(screen.getByLabelText(/Share your idea/), { target: { value: "mantenimiento el sábado" } });
     fireEvent.click(last(screen.getAllByRole("button", { name: /^Post$/ })));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/api/v1/posts", { kind: "announcement", title: "", body: "mantenimiento el sábado" }, true),
+      expect(doneOf("createPost").map(({ post }) => post)).toEqual([expect.objectContaining({ announce: true, title: "", body: "mantenimiento el sábado" })]),
     );
   });
 
@@ -146,7 +139,7 @@ describe("el muro", () => {
     fireEvent.change(screen.getByLabelText(/Share your idea/), { target: { value: "aviso" } });
     fireEvent.click(last(screen.getAllByRole("button", { name: /^Post$/ })));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/api/v1/posts", { kind: "announcement", title: "", body: "aviso" }, true),
+      expect(doneOf("createPost").map(({ post }) => post)).toEqual([expect.objectContaining({ announce: true, title: "", body: "aviso" })]),
     );
   });
 
@@ -156,28 +149,23 @@ describe("el muro", () => {
     fireEvent.click(await screen.findByRole("button", { name: "t-b" }));
     fireEvent.change(await screen.findByLabelText("Write a comment…"), { target: { value: "+1" } });
     fireEvent.keyDown(screen.getByLabelText("Write a comment…"), { key: "Enter" });
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/posts/b/comments", { body: "+1" }, true));
+    await waitFor(() => expect(doneOf("commentPost")).toEqual([{ do: "commentPost", id: "b", body: "+1" }]));
 
     confirm.mockResolvedValue(false);
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(del).not.toHaveBeenCalled();
+    expect(doneOf("removePost")).toEqual([]);
     confirm.mockResolvedValue(true);
-    del.mockResolvedValue({ success: true });
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/posts/b"));
+    await waitFor(() => expect(doneOf("removePost")).toEqual([{ do: "removePost", id: "b" }]));
   });
 
   it("sin poder borrar, no hay «Borrar»; y ?post= la abre", async () => {
     setup();
-    get.mockImplementation(async (url: string) =>
-      url.startsWith("/api/v1/posts/")
-        ? { success: true, data: { ...card("z"), commentList: [] } }
-        : { success: true, data: { posts: [] } },
-    );
+    holds([], (id) => detail(id));
     montar("/feedback?post=z");
     expect(await screen.findByLabelText("Write a comment…")).toBeTruthy();
-    expect(get).toHaveBeenCalledWith("/api/v1/posts/z", true);
+    expect(doneOf("openPost")).toEqual([{ do: "openPost", id: "z" }]);
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
   });
 });
@@ -191,10 +179,8 @@ describe("editar, fijar y reaccionar a un comentario", () => {
 
   it("su autor la edita: título, texto y audiencia", async () => {
     setup();
-    get.mockImplementation(async (url: string) =>
-      url === "/api/v1/posts/b" ? { success: true, data: conComentario({ canEdit: true }) } : { success: true, data: { posts: [card("b")] } },
-    );
-    patch.mockResolvedValue({ success: true, data: conComentario({ canEdit: true, title: "nuevo", editedAt: "2026-10-19T12:00:00Z" }) });
+    holds([card("b")], () => conComentario({ canEdit: true }));
+    replies.updatePost = () => wall([card("b")], conComentario({ canEdit: true, title: "nuevo", editedAt: "2026-10-19T12:00:00Z" }));
     montar();
     fireEvent.click(await screen.findByRole("button", { name: "t-b" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
@@ -202,16 +188,14 @@ describe("editar, fijar y reaccionar a un comentario", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Everyone" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith("/api/v1/posts/b", { title: "nuevo", body: "cuerpo", audience: "everyone" }, true),
+      expect(doneOf("updatePost")).toEqual([{ do: "updatePost", id: "b", title: "nuevo", body: "cuerpo", audience: "everyone" }]),
     );
     expect((await screen.findAllByText(/edited/)).length).toBeGreaterThan(0);
   });
 
   it("sin poder editar ni fijar, no se ofrece", async () => {
     setup();
-    get.mockImplementation(async (url: string) =>
-      url === "/api/v1/posts/b" ? { success: true, data: conComentario() } : { success: true, data: { posts: [card("b")] } },
-    );
+    holds([card("b")], () => conComentario());
     montar();
     fireEvent.click(await screen.findByRole("button", { name: "t-b" }));
     await screen.findByText("de acuerdo");
@@ -221,22 +205,18 @@ describe("editar, fijar y reaccionar a un comentario", () => {
 
   it("un superadmin la fija, y se reacciona a un comentario", async () => {
     setup({ superadmin: true });
-    get.mockImplementation(async (url: string) =>
-      url === "/api/v1/posts/b" ? { success: true, data: conComentario({ canPin: true }) } : { success: true, data: { posts: [card("b")] } },
-    );
-    post.mockImplementation(async (url: string, body: { pinned?: boolean }) =>
-      url.endsWith("/pin") ? { success: true, data: conComentario({ canPin: true, pinned: !!body.pinned }) } : { success: true },
-    );
+    holds([card("b")], () => conComentario({ canPin: true }));
+    replies.pinPost = ({ pinned }) => wall([card("b")], conComentario({ canPin: true, pinned }));
     montar();
     fireEvent.click(await screen.findByRole("button", { name: "t-b" }));
     fireEvent.click(await screen.findByRole("button", { name: "Pin to top" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/posts/b/pin", { pinned: true }, true));
+    await waitFor(() => expect(doneOf("pinPost")).toContainEqual({ do: "pinPost", id: "b", pinned: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Unpin" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/posts/b/pin", { pinned: false }, true));
+    await waitFor(() => expect(doneOf("pinPost")).toContainEqual({ do: "pinPost", id: "b", pinned: false }));
 
     fireEvent.click(screen.getByRole("button", { name: /👍/ }));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/api/v1/posts/b/comments/c1/reactions", { emoji: "👍", on: true }, true),
+      expect(doneOf("reactComment")).toEqual([{ do: "reactComment", postId: "b", commentId: "c1", emoji: "👍", on: true }]),
     );
   });
 });
@@ -248,27 +228,21 @@ describe("lo que hace un agente", () => {
   it("se marca «vía agente», y el borrador se publica desde el modal sólo si se puede", async () => {
     setup({ superadmin: true });
     const draft = card("d", { kind: "announcement", draft: true, via: "mcp", canPublish: true });
-    get.mockImplementation(async (url: string) =>
-      url === "/api/v1/posts/d" ? { success: true, data: { ...draft, commentList: [] } } : { success: true, data: { posts: [draft] } },
-    );
-    post.mockImplementation(async (url: string) =>
-      url.endsWith("/publish") ? { success: true, data: { ...draft, draft: false, canPublish: false, commentList: [] } } : { success: true },
-    );
+    holds([draft], () => ({ ...draft, commentList: [] }));
+    replies.publishPost = () => wall([draft], { ...draft, draft: false, canPublish: false, commentList: [] });
     montar();
     expect(await screen.findByText("Draft")).toBeTruthy();
     expect(screen.getAllByText(/via agent/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "t-d" }));
     fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/posts/d/publish", {}, true));
+    await waitFor(() => expect(doneOf("publishPost")).toEqual([{ do: "publishPost", id: "d" }]));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Publish" })).toBeNull());
   });
 
   it("sin poder publicar, no se ofrece", async () => {
     setup({ superadmin: true });
     const draft = card("d", { kind: "announcement", draft: true, canPublish: false });
-    get.mockImplementation(async (url: string) =>
-      url === "/api/v1/posts/d" ? { success: true, data: { ...draft, commentList: [] } } : { success: true, data: { posts: [draft] } },
-    );
+    holds([draft], () => ({ ...draft, commentList: [] }));
     montar();
     fireEvent.click(await screen.findByRole("button", { name: "t-d" }));
     await screen.findByLabelText("Write a comment…");

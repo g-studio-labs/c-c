@@ -757,7 +757,7 @@ impl TaskView {
             // Mientras llega, o si no se pudo pintar: su hueco con su
             // nombre, que la abre igual.
             other => {
-                let state = if matches!(other, Some(Thumb::Failed)) { "missing" } else { "wait" };
+                let state = if matches!(other, Some(Thumb::Failed | Thumb::Unavailable)) { "missing" } else { "wait" };
                 div()
                     .id(SharedString::from(format!("task-thumb-{state}-{}", file.id)))
                     .test_support()
@@ -1727,8 +1727,8 @@ impl TaskView {
             return;
         }
         let internal = self.internal;
-        self.save(
-            "work:task.errComment",
+        self.save_saying(
+            |cx, error| cac_core::send_phrase(crate::lang::locale(cx), error, "work:task.errComment"),
             move |core| async move { core.tasks().say(&body, internal).await },
             |this, window, cx| this.comment.update(cx, |comment, cx| comment.set_value("", window, cx)),
             window,

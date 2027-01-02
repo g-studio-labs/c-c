@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use livekit::track::TrackSource;
 use serde::Serialize;
 
 use crate::recording::recording_event;
@@ -61,8 +62,8 @@ pub type EventSink = Arc<dyn Fn(EngineEvent) + Send + Sync>;
 pub(crate) struct Peer {
     pub identity: String,
     pub name: String,
-    /// `None` si todavía no publica micrófono: no se sabe si está abierto, y
-    /// no se afirma ni una cosa ni la otra.
+    /// `None` si no publica micrófono: no hay nada que contar, y el core lo
+    /// enseña silenciado.
     pub mic_muted: Option<bool>,
 }
 
@@ -82,6 +83,13 @@ pub(crate) fn arrival_events(peers: &[Peer], metadata: &str) -> Vec<EngineEvent>
     }
     events.push(recording_event(metadata));
     events
+}
+
+/// Cómo está el micrófono de alguien, si la pista **es** su micrófono: el audio
+/// de una pantalla compartida también es audio, y contarlo pintaba abierto a
+/// quien estaba silenciado.
+pub(crate) fn mic_event(source: TrackSource, identity: &str, muted: bool) -> Option<EngineEvent> {
+    (source == TrackSource::Microphone).then(|| EngineEvent::Muted { identity: identity.into(), muted })
 }
 
 #[cfg(test)]
@@ -121,5 +129,11 @@ mod tests {
         assert_eq!(json, r#"{"kind":"selfSpeaking","speaking":true}"#);
         let json = serde_json::to_string(&EngineEvent::Video { identity: "u-ana".into(), source: VideoSource::Screen, enabled: true }).unwrap();
         assert_eq!(json, r#"{"kind":"video","identity":"u-ana","source":"screen","enabled":true}"#);
+    }
+    /// Rotura que atrapa: contar como micrófono el audio de una pantalla.
+    #[test]
+    fn only_the_microphone_says_whether_someone_is_muted() {
+        assert_eq!(mic_event(TrackSource::Microphone, "u-ana", true), Some(EngineEvent::Muted { identity: "u-ana".into(), muted: true }));
+        assert_eq!(mic_event(TrackSource::ScreenshareAudio, "u-ana", false), None);
     }
 }

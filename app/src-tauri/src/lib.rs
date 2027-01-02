@@ -1,11 +1,15 @@
 mod agent_install;
 mod host;
 mod ansible;
+mod calls_bridge;
 mod secrets;
 mod op_env;
 mod paste_guard;
 mod api_client;
+mod comms_bridge;
 mod core_bridge;
+mod library_bridge;
+mod org_bridge;
 mod download;
 mod http_client;
 mod notify;
@@ -15,6 +19,7 @@ mod pty;
 pub mod icu_tz;
 mod relaunch;
 mod sse;
+mod tasks_bridge;
 mod video_frames;
 mod voice;
 mod webview_crash;
@@ -745,6 +750,8 @@ pub fn run() {
             core_bridge::core_update_session,
             core_bridge::core_refresh,
             core_bridge::core_logout,
+            core_bridge::core_heard,
+            core_bridge::core_caught_up,
             core_bridge::mywork_state,
             core_bridge::mywork_set_lens,
             core_bridge::mywork_set_include_closed,
@@ -752,9 +759,13 @@ pub fn run() {
             core_bridge::mywork_load,
             core_bridge::mywork_ensure_loaded,
             core_bridge::mywork_set_watching,
-            core_bridge::mywork_forget,
-            core_bridge::mywork_set_due_local,
-            core_bridge::mywork_task_event,
+            library_bridge::library_ask,
+            library_bridge::library_state,
+            tasks_bridge::tasks_ask,
+            tasks_bridge::tasks_state,
+            comms_bridge::comms,
+            org_bridge::org_ask,
+            org_bridge::org_state,
             open_attachment,
             save_attachment,
             read_dropped_file,
@@ -789,17 +800,9 @@ pub fn run() {
             pty::pty_resize,
             pty::pty_close,
             pty::pty_close_all,
-            voice::voice_join,
-            voice::voice_attach,
-            voice::voice_leave,
-            voice::voice_set_mic,
-            voice::voice_set_noise_suppression,
+            calls_bridge::calls_ask,
+            calls_bridge::calls_state,
             webview_crash::take_webview_crash,
-            voice::voice_set_deaf,
-            voice::voice_set_camera,
-            voice::voice_share_screen,
-            voice::voice_screen_sources,
-            voice::voice_stop_share,
             voice::voice_diagnostics,
             voice::voice_test_camera,
             voice::voice_report,

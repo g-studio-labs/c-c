@@ -53,6 +53,7 @@ beforeEach(() => {
   useOrgsStore.setState({
     orgs: [{ id: "org-1", name: "Uno", slug: "uno", role: "admin", memberCount: 3 }],
     currentOrgId: "org-1",
+    rights: { "org-1": { manage: true, writeSkills: true, delete: false, tabs: ["members", "invites", "general"] } },
   } as never);
   useAuthStore.setState({
     session: { id: "u-1", username: "ana", superadmin: false },
@@ -134,6 +135,8 @@ describe("las pantallas nuevas se montan sin renderizar en bucle", () => {
 
 describe("el sidebar", () => {
   it("la organización va en el riel, y se nombra una sola vez en el panel", async () => {
+    // Sin espacios: el del fixture se llama como la organización.
+    useTasksStore.setState({ tree: [] });
     const { default: AppSidebar } = await import("@/components/AppSidebar");
     const { container } = montar(
       <SidebarProvider>
@@ -150,8 +153,7 @@ describe("el sidebar", () => {
     // La organización se nombra **una** vez: el selector de la cabecera del
     // panel. El botón del riel no lleva texto visible, sólo su nombre.
     expect(container.textContent!.match(/Uno/g)?.length).toBe(1);
-    // Y esa única fila lleva la seña. Sin espacios en la cuenta: el sidebar
-    // vuelve a pedir el árbol al montarse y aquí la api contesta vacío.
+    // Y esa única fila lleva la seña.
     expect(container.textContent).toContain("admin · 3 members");
   });
 });

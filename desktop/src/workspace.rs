@@ -726,7 +726,7 @@ impl Workspace {
             let tree = core.tree();
             match sent {
                 Naming::NewSpace => tree.create_space(&name).await,
-                Naming::NewChild { parent, parent_id, child } => tree.create_in(parent, &parent_id, child, &name).await,
+                Naming::NewChild { parent, parent_id, child } => tree.create_in(parent, &parent_id, child, &name).await.map(drop),
                 Naming::Rename { kind, id } => tree.rename(kind, &id, &name).await,
                 Naming::SpaceKey { id } => tree.set_space_key(&id, &name).await,
             }
@@ -2753,7 +2753,7 @@ impl Render for Workspace {
             }
         }
         let snapshot = Backend::snapshot(cx).read(cx);
-        let lasting = snapshot.connection.lasting || snapshot.connection.requests_failing();
+        let lasting = snapshot.connection.needs_notice();
         // Con un documento abierto se lee documentación; si no, las tareas.
         // En comunicación, la conversación —o la sala, si está abierta—;
         // volver a «Trabajo» deja lo que se estuviera mirando allí.
@@ -2770,7 +2770,7 @@ impl Render for Workspace {
         } else if snapshot.comms.on_screen && snapshot.comms.on_wall {
             self.wall.clone().into_any_element()
         } else if snapshot.comms.on_screen {
-            crate::comms::conversation(&self.chat, &self.channel_tabs, cx)
+            crate::comms::conversation(&self.comms, &self.chat, &self.channel_tabs, cx)
         } else if snapshot.platform.on_screen {
             self.servers.clone().into_any_element()
         } else if snapshot.docs.repo_target.is_some() {
@@ -2788,8 +2788,8 @@ impl Render for Workspace {
         } else {
             self.my_work.clone().into_any_element()
         };
-        // «Nueva conversación», abierta desde la lista de comunicación.
-        let picker = self.comms.read(cx).picker.clone();
+        // «Nueva conversación», «Nuevo grupo» or a group's sheet.
+        let dialog = self.comms.read(cx).dialog.clone();
         let guest = snapshot.comms.on_screen.then(|| self.channel_tabs.read(cx).guest.clone()).flatten();
         // La tarea abierta, sobre lo que se estuviera mirando.
         let task = snapshot.task.task_id.is_some().then(|| self.task.clone());
@@ -2921,12 +2921,13 @@ impl Render for Workspace {
                     // esquina, debajo de lo que se abre encima.
                     .child(self.updater.clone())
                     .children(self.render_account_notice(cx))
+                    .children(crate::groups::failure_notice(&self.comms.read(cx).group_work, cx))
                     .children(password.map(|dialog| div().id("password-over").absolute().inset_0().child(dialog)))
                     .children(create_org.map(|dialog| div().id("create-org-over").absolute().inset_0().child(dialog)))
                     .children(notice_prefs.map(|dialog| div().id("notice-prefs-over").absolute().inset_0().child(dialog)))
                     .children(channel_dialog.map(|dialog| div().id("channel-dialog-over").absolute().inset_0().child(dialog)))
                     .children(audio_report.map(|dialog| div().id("voice-report-over").absolute().inset_0().child(dialog)))
-                    .children(picker.map(|picker| div().id("new-conversation-over").absolute().inset_0().child(picker)))
+                    .children(dialog.map(|dialog| div().id("new-conversation-over").absolute().inset_0().child(dialog)))
                     .children(guest.map(|guest| div().id("guest-call-over").absolute().inset_0().child(guest)))
                     // Quien espera para entrar a una reunión que te toca,
                     // fuera de la sala: en la esquina, sin tapar nada más.
@@ -3892,7 +3893,7 @@ mod tests {
         wait_until(cx, "el árbol llega", |cx| on_screen(window, "tree-a", cx));
         let lasting = cx.update(|cx| {
             let connection = &Backend::snapshot(cx).read(cx).connection;
-            connection.lasting || connection.requests_failing()
+            connection.needs_notice()
         });
         assert_eq!(on_screen(window, "connection-banner", cx), lasting);
 

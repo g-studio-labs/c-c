@@ -2,17 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 /** The person's passkeys on their profile: what each action asks and sends. */
-const { post, get, patch, create, assert } = vi.hoisted(() => ({
-  post: vi.fn(),
-  get: vi.fn(),
-  patch: vi.fn(),
-  create: vi.fn(),
-  assert: vi.fn(),
-}));
-vi.mock("@/lib/api", async (original) => ({
-  ...(await original<typeof import("@/lib/api")>()),
-  api: { post, get, patch },
-}));
+const { ask, create, assert } = vi.hoisted(() => ({ ask: vi.fn(), create: vi.fn(), assert: vi.fn() }));
+vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
 
 const { PasskeysSection } = await import("./PasskeysSection");
 
@@ -42,12 +33,8 @@ const proof = { ceremonyId: "p1", options: { publicKey: { challenge: "Bwg", allo
 const mine = [{ id: "k1", name: "Laptop", createdAt: "2026-01-02T12:00:00Z" }];
 
 beforeEach(() => {
-  post.mockReset().mockImplementation(async (path: string) => ({
-    success: true,
-    data: path.endsWith("proof-options") ? proof : path.endsWith("passkeys/options") ? registration : {},
-  }));
-  get.mockReset().mockResolvedValue({ success: true, data: mine });
-  patch.mockReset().mockResolvedValue({ success: true });
+  const answers: Record<string, unknown> = { passkeys: mine, passkeyProofOptions: proof, passkeyAddOptions: registration };
+  ask.mockReset().mockImplementation(async (question: { ask: string }) => answers[question.ask] ?? null);
   create.mockReset().mockResolvedValue(attestation);
   assert.mockReset().mockResolvedValue(assertion);
   vi.stubGlobal("PublicKeyCredential", {});
@@ -72,7 +59,7 @@ describe("my passkeys", () => {
     render(<PasskeysSection />);
     await screen.findByText("Laptop");
     expect(screen.getByText(/Not used yet/)).toBeTruthy();
-    expect(get).toHaveBeenCalledWith("/api/v1/auth/passkeys", true);
+    expect(ask).toHaveBeenCalledWith({ ask: "passkeys" });
   });
 
   it("adds one after the password, under the name given", async () => {
@@ -84,16 +71,15 @@ describe("my passkeys", () => {
     fireEvent.click(submit);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
-    expect(post).toHaveBeenNthCalledWith(1, "/api/v1/auth/passkeys/options", { password: "secret-password" }, true);
+    expect(ask).toHaveBeenCalledWith({ ask: "passkeyAddOptions", proof: { password: "secret-password" } });
     const asked = create.mock.calls[0][0].publicKey;
     expect(new Uint8Array(asked.user.id)).toEqual(new Uint8Array([9]));
     expect(new Uint8Array(asked.excludeCredentials[0].id)).toEqual(new Uint8Array([1, 2]));
-    expect(post).toHaveBeenNthCalledWith(
-      2,
-      "/api/v1/auth/passkeys",
-      {
+    expect(ask).toHaveBeenCalledWith({
+      ask: "addPasskey",
+      name: "1Password",
+      answer: {
         ceremonyId: "r1",
-        name: "1Password",
         credential: {
           id: "AQI",
           rawId: "AQI",
@@ -102,26 +88,21 @@ describe("my passkeys", () => {
           clientExtensionResults: {},
         },
       },
-      true,
-    );
-    expect(get).toHaveBeenCalledTimes(2);
+    });
+    expect(ask.mock.calls.filter(([question]) => question.ask === "passkeys")).toHaveLength(2);
   });
 
   it("removes one only after confirming with the password or a passkey", async () => {
     await open(/Remove Laptop/);
-    expect(post).not.toHaveBeenCalled();
+    expect(ask).toHaveBeenCalledTimes(1);
     fireEvent.click(dialog().getByRole("button", { name: /with a passkey/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(post).toHaveBeenLastCalledWith(
-      "/api/v1/auth/passkeys/k1/remove",
-      expect.objectContaining({ ceremonyId: "p1" }),
-      true,
-    );
+    expect(ask).toHaveBeenCalledWith({ ask: "removePasskey", id: "k1", proof: expect.objectContaining({ ceremonyId: "p1" }) });
   });
 
   it("keeps the dialog and says why when the proof is refused", async () => {
     await open(/Remove Laptop/);
-    post.mockRejectedValue(Object.assign(new Error("x"), { code: "reauth-failed" }));
+    ask.mockRejectedValue(Object.assign(new Error("x"), { code: "reauth-failed" }));
     type("Your password", "wrong-password");
     fireEvent.click(dialog().getByRole("button", { name: "Remove" }));
     await screen.findByText(/Could not confirm it is you/);
@@ -133,6 +114,6 @@ describe("my passkeys", () => {
     expect(dialog().queryByLabelText("Your password")).toBeNull();
     type("Name", "Phone");
     fireEvent.click(dialog().getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/auth/passkeys/k1", { name: "Phone" }, true));
+    await waitFor(() => expect(ask).toHaveBeenCalledWith({ ask: "renamePasskey", id: "k1", name: "Phone" }));
   });
 });

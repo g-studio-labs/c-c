@@ -13,7 +13,7 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { api } from "@/lib/api";
+import { ask } from "@/lib/core/tasks";
 import { isGitHubUrl } from "@/lib/github-url";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { openExternal } from "@/lib/platform";
@@ -67,12 +67,10 @@ function abrir(url: string) {
 export default function TaskGitPanel({
   git,
   taskId,
-  onLinked,
 }: {
   git?: TaskGitLinks;
   /** Con él se ofrece enlazar una PR pegando su URL. */
   taskId?: string;
-  onLinked?: () => void;
 }) {
   const { t } = useT();
   const [commitsAbiertos, setCommitsAbiertos] = useState(false);
@@ -83,7 +81,7 @@ export default function TaskGitPanel({
   const commits = git?.commits ?? [];
   const vacio = prs.length + branches.length + commits.length === 0;
   const enlazar = taskId ? (
-    <LinkPRForm taskId={taskId} onDone={() => { setPegando(false); onLinked?.(); }} onCancel={() => setPegando(false)} />
+    <LinkPRForm onDone={() => setPegando(false)} onCancel={() => setPegando(false)} />
   ) : null;
 
   // Sin nada enlazado, una línea discreta y no el panel entero: la mayoría de
@@ -246,7 +244,7 @@ export default function TaskGitPanel({
  * repo sea de la org; aquí sólo se evita mandar lo que a simple vista no es
  * una PR de GitHub.
  */
-function LinkPRForm({ taskId, onDone, onCancel }: { taskId: string; onDone: () => void; onCancel: () => void }) {
+function LinkPRForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const { t } = useT();
   const [url, setUrl] = useState("");
   const [enviando, setEnviando] = useState(false);
@@ -257,7 +255,7 @@ function LinkPRForm({ taskId, onDone, onCancel }: { taskId: string; onDone: () =
     if (!valida) return;
     setEnviando(true);
     try {
-      await api.post(`/api/v1/tasks/${taskId}/git/prs`, { url: url.trim() }, true);
+      await ask({ ask: "linkPullRequest", url });
       toast.success(t("work:task.git.linked"));
       onDone();
     } catch (err) {

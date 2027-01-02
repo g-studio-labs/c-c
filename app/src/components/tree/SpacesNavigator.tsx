@@ -403,7 +403,7 @@ export default function SpacesNavigator({ filter = "" }: { filter?: string } = {
           <InlineName
             mode="create"
             placeholder={t("work:tree.newSpace")}
-            onSubmit={(name) => reportingFailure(createSpace(currentOrgId, name))}
+            onSubmit={(name) => reportingFailure(createSpace(name))}
             onClose={() => setAddingSpace(false)}
           />
         )}
@@ -472,7 +472,7 @@ function SpaceNode({ space }: { space: ReturnType<typeof useTasksStore.getState>
     });
     if (!next || next === space.key) return;
     try {
-      await setSpaceKey(space.id, space.name, next);
+      await setSpaceKey(space.id, next);
       toast.success(t("work:tree.spaceKeySaved", { key: next }));
     } catch (e) {
       toast.error(String(e));
@@ -519,7 +519,7 @@ function SpaceNode({ space }: { space: ReturnType<typeof useTasksStore.getState>
         <ColorDot
           color={space.color || hueVar(space.id)}
           label={t("common:colors.of", { name: space.name })}
-          onChange={(hex) => void reportingFailure(setSpaceColor(space.id, space.name, hex))}
+          onChange={(hex) => void reportingFailure(setSpaceColor(space.id, hex))}
           className="size-2.5 rounded-sm"
         />
         {/* A bound space is one a client can see into. The list already said so;
@@ -789,7 +789,7 @@ function FolderNode({
               </DropdownMenuItem>
               <DropdownMenuItem
                 onClick={() =>
-                  duplicateFolder(folder.id, `${folder.name} copy`).catch((e) => toast.error(String(e)))
+                  duplicateFolder(folder.id).catch((e) => toast.error(String(e)))
                 }
               >
                 <Copy className="size-4" /> {t("work:tree.duplicate")}

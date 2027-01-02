@@ -8,15 +8,18 @@
 //! abierta antes de salir hacia la plataforma.
 
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
+use crate::rt::Instant;
+use crate::transport::{open_events, Chunks};
 
 /// En qué está la conexión con el servidor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "lowercase")]
 pub enum Connection {
     /// Nadie pidió el stream, o se paró.
@@ -31,6 +34,7 @@ pub enum Connection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionState {
     pub status: Connection,
@@ -58,11 +62,17 @@ impl ConnectionState {
     pub fn requests_failing(&self) -> bool {
         self.failures >= REQUESTS_FAILING_FROM
     }
+
+    /// Whether to show the «no connection» notice.
+    pub fn needs_notice(&self) -> bool {
+        self.lasting || self.requests_failing()
+    }
 }
 
 /// Un evento del servidor, tal como llegó.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct ServerEvent {
     /// `task:move`, `report:new`…; `message` si vino sin nombre.
@@ -142,12 +152,6 @@ pub fn backoff(base: Duration, attempt: u32) -> Duration {
     (base * (1 << attempt.min(5))).min(base * 30)
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct TaskEvent {
-    task_id: Option<String>,
-}
-
 /// El stream de este core.
 pub struct Stream {
     core: Core,
@@ -155,7 +159,7 @@ pub struct Stream {
 
 impl Core {
     pub fn stream(&self) -> Stream {
-        Stream { core: self.clone() }
+        Stream { core: self.seated() }
     }
 }
 
@@ -163,8 +167,9 @@ impl Core {
     /// Apunta cómo salió una petición. Sólo avisa a la pantalla al cruzar el
     /// umbral, en un sentido o en otro: cada petición buena no es un cambio.
     pub(crate) fn note_request(&self, error: Option<String>) {
+        let person = self.person();
         let state = {
-            let mut held = self.inner.connection.lock().expect("connection lock");
+            let mut held = person.connection.lock().expect("connection lock");
             let before = held.requests_failing();
             match error {
                 Some(error) => {
@@ -179,14 +184,14 @@ impl Core {
             (held.requests_failing() != before).then(|| held.clone())
         };
         if let Some(state) = state {
-            self.inner.listener.connection_changed(state);
+            self.tell(|to| to.connection_changed(state));
         }
     }
 }
 
 impl Stream {
     pub fn state(&self) -> ConnectionState {
-        self.core.inner.connection.lock().expect("connection lock").clone()
+        self.core.own().connection.lock().expect("connection lock").clone()
     }
 
     fn set(&self, status: Connection, detail: Option<String>) {
@@ -198,32 +203,98 @@ impl Stream {
         let grace = self.core.inner.config.stream_grace;
         let lasting = down_since.is_some_and(|since| since.elapsed() >= grace);
         let state = {
-            let mut held = self.core.inner.connection.lock().expect("connection lock");
+            let mut held = self.core.own().connection.lock().expect("connection lock");
             let state = ConnectionState { status, detail, lasting, failures: held.failures, last_error: held.last_error.clone() };
             *held = state.clone();
             state
         };
-        self.core.inner.listener.connection_changed(state);
+        self.core.tell(|to| to.connection_changed(state));
     }
 
     /// Si `turn` sigue siendo el stream vigente. Cada `start` y cada `stop`
     /// suben el contador, y el que se quedó atrás se retira solo: así no hay
     /// que cortar a nadie a media espera.
     fn current(&self, turn: u64) -> bool {
-        self.core.inner.stream_turn.load(Ordering::SeqCst) == turn
+        *self.core.own().stream_turn.borrow() == turn
+    }
+
+    /// Waits for `work` only while `turn` is the current one: `None` as soon
+    /// as it is not, and dropping `work` lets the connection go. Without it a
+    /// stream that was stopped stayed open until its next ping. Never around a
+    /// refresh: cut halfway, the new pair would be lost.
+    async fn while_current<T>(&self, turn: u64, work: impl std::future::Future<Output = T>) -> Option<T> {
+        let mut turns = self.core.own().stream_turn.subscribe();
+        tokio::select! {
+            biased;
+            _ = turns.wait_for(|now| *now != turn) => None,
+            done = work => Some(done),
+        }
+    }
+
+    fn next_turn(&self) -> u64 {
+        let mut turn = 0;
+        self.core.own().stream_turn.send_modify(|now| {
+            *now += 1;
+            turn = *now;
+        });
+        turn
+    }
+
+    /// Whoever was in left.
+    pub(crate) fn retire(&self) {
+        self.next_turn();
     }
 
     /// Abre el stream y lo mantiene abierto hasta `stop` o hasta que no haya
     /// sesión. Llamarlo otra vez sustituye al anterior.
     pub fn start(&self) {
-        let turn = self.core.inner.stream_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.next_turn();
         let stream = self.core.stream();
-        tokio::spawn(async move { stream.run(turn).await });
+        crate::rt::spawn(async move { stream.run(turn).await });
     }
 
     pub fn stop(&self) {
-        self.core.inner.stream_turn.fetch_add(1, Ordering::SeqCst);
+        // Es lo que un teléfono llama al pasar a segundo plano.
+        self.core.flush_drafts();
+        self.next_turn();
         self.set(Connection::Idle, None);
+    }
+
+    /// Con el stream en marcha nada más va a volver a pedir las organizaciones
+    /// que fallaron: se piden solas, cada vez esperando más, hasta que llegan
+    /// o se para el stream.
+    pub(crate) fn heal_orgs(&self) {
+        if self.state().status == Connection::Idle || self.core.own().healing_orgs.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let stream = self.core.stream();
+        let turn = *self.core.own().stream_turn.borrow();
+        crate::rt::spawn(async move {
+            let core = stream.core.clone();
+            let base = core.inner.config.stream_backoff;
+            let mut attempt = 0;
+            loop {
+                let slept = stream.while_current(turn, crate::rt::sleep(backoff(base, attempt))).await;
+                if slept.is_none() || core.is_gone() {
+                    break;
+                }
+                let orgs = core.orgs().state();
+                // Las está pidiendo otro: a ver cómo le va.
+                if orgs.loading {
+                    continue;
+                }
+                if orgs.error.is_none() {
+                    break;
+                }
+                core.orgs().load().await;
+                if core.orgs().state().error.is_none() {
+                    core.load_current_org().await;
+                    break;
+                }
+                attempt = attempt.saturating_add(1);
+            }
+            core.own().healing_orgs.store(false, Ordering::SeqCst);
+        });
     }
 
     async fn run(&self, turn: u64) {
@@ -241,18 +312,9 @@ impl Stream {
             };
             self.set_since(Connection::Connecting, None, down_since);
 
-            let answer = self
-                .core
-                .inner
-                .http
-                .get(&url)
-                .header("Authorization", format!("Bearer {token}"))
-                .header("Accept", "text/event-stream")
-                .send()
-                .await;
-            if !self.current(turn) {
-                return;
-            }
+            let inner = &self.core.inner;
+            let opening = open_events(&inner.http, &url, &token, inner.config.request_timeout);
+            let Some(answer) = self.while_current(turn, opening).await else { return };
 
             match answer {
                 Ok(response) if response.status().is_success() => {
@@ -287,26 +349,26 @@ impl Stream {
                 }
                 Err(error) => {
                     let since = *down_since.get_or_insert_with(Instant::now);
-                    self.set_since(Connection::Down, Some(error.to_string()), Some(since));
+                    self.set_since(Connection::Down, Some(error), Some(since));
                 }
             }
 
             was_down = true;
-            tokio::time::sleep(backoff(base, attempt)).await;
+            if self.while_current(turn, crate::rt::sleep(backoff(base, attempt))).await.is_none() {
+                return;
+            }
             attempt = attempt.saturating_add(1);
         }
     }
 
     /// Lee hasta que el stream acaba, se queda callado demasiado, o deja de
     /// ser el vigente (`None`).
-    async fn read(&self, mut response: reqwest::Response, turn: u64) -> Option<String> {
+    async fn read(&self, response: reqwest::Response, turn: u64) -> Option<String> {
         let silence = self.core.inner.config.stream_silence;
+        let mut chunks = Chunks::of(response);
         let mut buffer = FrameBuffer::default();
         loop {
-            let next = tokio::time::timeout(silence, response.chunk()).await;
-            if !self.current(turn) {
-                return None;
-            }
+            let next = self.while_current(turn, crate::rt::timeout(silence, chunks.next())).await?;
             let chunk = match next {
                 // El servidor manda un ping cada 25 s. Tanto silencio es una
                 // conexión muerta aunque el socket parezca abierto: soltarla
@@ -316,7 +378,7 @@ impl Stream {
                 Ok(Err(error)) => return Some(error.to_string()),
                 Ok(Ok(Some(chunk))) => chunk,
             };
-            for event in buffer.push(&chunk) {
+            for event in buffer.push(chunk.as_ref()) {
                 self.dispatch(event);
             }
         }
@@ -324,64 +386,83 @@ impl Stream {
 
     /// Lo que pasó mientras no había stream no llegó: al volver se pide de
     /// nuevo lo que hay en pantalla.
-    fn catch_up(&self) {
+    pub fn catch_up(&self) {
         let core = self.core.clone();
-        tokio::spawn(async move {
-            let work = core.my_work();
-            let state = work.state();
-            if state.loaded_key.is_some() {
-                work.load(state.org_id).await;
+        crate::rt::spawn(async move {
+            // Arrancar sin red deja sin traer las organizaciones y lo suyo:
+            // no hay nada «en pantalla» que repetir, se pide todo.
+            if core.orgs().state().error.is_some() {
+                core.orgs().load().await;
+                core.load_current_org().await;
+            } else {
+                let work = core.my_work();
+                let state = work.state();
+                if state.loaded_key.is_some() || state.error.is_some() {
+                    work.load(state.org_id).await;
+                }
             }
-            core.tasks().refresh().await;
+            core.task_module_caught_up().await;
             // El documento abierto también: lo que se escriba en él no se
             // toca (`Docs::refresh`).
             core.docs().refresh().await;
         });
-        // Los contadores aparte, para que no esperen a «Mi trabajo».
-        let core = self.core.clone();
-        tokio::spawn(async move { core.counters().refresh().await });
-        // Y las últimas líneas de los canales: lo que se dijo durante el
-        // corte no llegó por evento.
-        let core = self.core.clone();
-        tokio::spawn(async move { core.comms().load().await });
-        // Y la conversación que se tiene delante: el stream no repite lo que
-        // se dijo mientras no estaba.
-        let core = self.core.clone();
-        tokio::spawn(async move { core.chat().refresh().await });
+        self.catch_up_comms(true);
         // Y los servidores, si se están mirando: su estado no llega por
         // evento.
         let core = self.core.clone();
-        tokio::spawn(async move {
-            if core.platform().state().on_screen {
-                core.platform().refresh().await;
-            }
+        crate::rt::spawn(async move {
+            core.platform().catch_up().await;
         });
-        // Y la bandeja, si se ha mirado.
+        // Y el resumen: lo cambiado durante el corte no llegó por evento.
         let core = self.core.clone();
-        tokio::spawn(async move { core.inbox().refresh().await });
-        // Y los pedidos de los agentes: un pedido nuevo sólo llega por evento.
-        let core = self.core.clone();
-        tokio::spawn(async move { core.requests().refresh().await });
-        // Y el muro y el resumen: lo publicado y lo cambiado durante el corte
-        // no llegó por evento.
-        let core = self.core.clone();
-        tokio::spawn(async move { core.wall().refresh().await });
-        let core = self.core.clone();
-        tokio::spawn(async move { core.overview().refresh().await });
+        crate::rt::spawn(async move { core.overview().refresh().await });
         // A brief built during the gap only came as an event.
         let core = self.core.clone();
-        tokio::spawn(async move { core.my_work().reload_brief().await });
+        crate::rt::spawn(async move { core.my_work().reload_brief().await });
         // Y quien llamó a la puerta de la reunión en la que estás.
         let core = self.core.clone();
-        tokio::spawn(async move { core.voice().load_lobby().await });
+        crate::rt::spawn(async move { core.voice().load_lobby().await });
         // Y lo que se dijo en el chat de la llamada mientras no estaba.
         let core = self.core.clone();
-        tokio::spawn(async move { core.voice().load_chat().await });
+        crate::rt::spawn(async move { core.voice().load_chat().await });
+    }
+
+    /// The part of it that is Communication, the bell and «Por atender».
+    /// Without a cut (the window came back to the front) the requests and the
+    /// wall are left alone: their events did arrive.
+    pub(crate) fn catch_up_comms(&self, after_cut: bool) {
+        // Los contadores aparte, para que no esperen a «Mi trabajo».
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.counters().refresh().await });
+        // Y las últimas líneas de los canales: lo que se dijo durante el
+        // corte no llegó por evento.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.comms().load().await });
+        // Y la conversación que se tiene delante: el stream no repite lo que
+        // se dijo mientras no estaba.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.chat().refresh().await });
+        // Y la bandeja, si se ha mirado.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.inbox().refresh().await });
+        if self.core.inner.config.page {
+            let core = self.core.clone();
+            crate::rt::spawn(async move { core.page_retry().await });
+        }
+        if !after_cut {
+            return;
+        }
+        // Y los pedidos de los agentes: un pedido nuevo sólo llega por evento.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.requests().refresh().await });
+        // Y el muro: lo publicado durante el corte tampoco llegó.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.wall().refresh().await });
     }
 
     /// Un evento que llegó por otro camino que este stream: un push al
-    /// teléfono (el timbre lo manda también así), o una prueba. Se reparte
-    /// igual que si hubiera llegado aquí.
+    /// teléfono (el timbre lo manda también así), el stream propio de la app
+    /// de Tauri, o una prueba. Se reparte igual que si hubiera llegado aquí.
     pub fn deliver(&self, event: ServerEvent) {
         self.dispatch(event);
     }
@@ -393,45 +474,42 @@ impl Stream {
             let today = chrono::Local::now().date_naive();
             if self.core.my_work().day_turned(today) {
                 let core = self.core.clone();
-                tokio::spawn(async move { core.my_work().new_day(today).await });
+                crate::rt::spawn(async move { core.my_work().new_day(today).await });
             }
             return;
         }
         if event.event == "brief:ready" {
             let core = self.core.clone();
-            tokio::spawn(async move { core.my_work().reload_brief().await });
+            crate::rt::spawn(async move { core.my_work().reload_brief().await });
         }
-        if let Some(kind) = event.event.strip_prefix("task:") {
-            let task_id = serde_json::from_str::<TaskEvent>(&event.data).ok().and_then(|e| e.task_id);
-            if let Some(task_id) = task_id {
-                if kind == "delete" {
-                    self.core.my_work().forget(&task_id);
-                    self.core.tasks().task_deleted(&task_id);
-                } else {
-                    self.core.my_work().task_event(&task_id, kind == "new");
-                    let core = self.core.clone();
-                    tokio::spawn(async move { core.tasks().task_event(&task_id).await });
-                }
-            }
-        }
-        self.core.counters().server_event(&event);
+        self.core.task_module_event(&event);
         self.core.orgs().server_event(&event);
-        self.core.comms().server_event(&event);
-        // Después de la lista: es ella quien apunta hasta dónde leyó el otro.
-        self.core.chat().server_event(&event);
-        // Después de la lista: decide con la conversación que se tiene delante
-        // y con lo que se sigue.
-        self.core.notices().server_event(&event);
-        self.core.inbox().server_event(&event);
+        self.comms_event(&event);
         self.core.alert_event(&event);
-        self.core.requests().server_event(&event);
-        self.core.wall().server_event(&event);
+        self.core.library().server_event(&event);
         self.core.overview().server_event(&event);
         self.core.voice().server_event(&event);
+        self.core.call_lists().server_event(&event);
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
-        self.core.platform().activity_event(&event);
-        self.core.inner.listener.server_event(event);
+        self.core.tell(|to| to.server_event(event));
+    }
+
+    /// What an event moves in Communication, the bell and «Por atender».
+    pub(crate) fn comms_event(&self, event: &ServerEvent) {
+        if self.core.inner.config.page && event.event.starts_with("dm-group:") {
+            return;
+        }
+        self.core.counters().server_event(event);
+        self.core.comms().server_event(event);
+        // Después de la lista: es ella quien apunta hasta dónde leyó el otro.
+        self.core.chat().server_event(event);
+        // Después de la lista: decide con la conversación que se tiene delante
+        // y con lo que se sigue.
+        self.core.notices().server_event(event);
+        self.core.inbox().server_event(event);
+        self.core.requests().server_event(event);
+        self.core.wall().server_event(event);
     }
 }
 
@@ -512,5 +590,15 @@ mod request_health_tests {
         assert!(!state.requests_failing());
         state.failures = 2;
         assert!(state.requests_failing());
+    }
+
+    /// Breakages it catches: a notice that only looks at the stream, with the
+    /// requests failing behind an open one; or that sounds at the first drop.
+    #[test]
+    fn the_notice_shows_for_a_lasting_cut_or_for_failing_requests() {
+        let state = |lasting, failures| ConnectionState { lasting, failures, ..ConnectionState::default() }.needs_notice();
+        assert!(!state(false, REQUESTS_FAILING_FROM - 1));
+        assert!(state(true, 0));
+        assert!(state(false, REQUESTS_FAILING_FROM));
     }
 }

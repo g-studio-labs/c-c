@@ -1,4 +1,4 @@
-import { CornerUpLeft, X } from "lucide-react";
+import { Bot, CornerUpLeft, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { useT } from "@/lib/i18n";
@@ -30,7 +30,15 @@ export function ReplyQuote({ quote, className }: { quote: MessageQuote; classNam
         <span className="italic text-muted-foreground">{t("chat:quoteGone")}</span>
       ) : (
         <>
-          <span className="block font-medium text-primary">{quote.authorName || "unknown"}</span>
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate font-medium text-primary">{quote.agent?.name || quote.authorName || "unknown"}</span>
+            {quote.agent && (
+              <span className="flex shrink-0 items-center gap-1 text-muted-foreground" data-testid="via-agent">
+                <Bot className="size-3" />
+                {t("common:feedback.viaAgent")}
+              </span>
+            )}
+          </span>
           <span className="line-clamp-2 [overflow-wrap:anywhere] text-muted-foreground">{quoteText(quote.body)}</span>
         </>
       )}

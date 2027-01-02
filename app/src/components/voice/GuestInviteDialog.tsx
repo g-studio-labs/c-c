@@ -14,8 +14,7 @@ import { codigoDe } from "@/lib/api";
 import { guestLinkFor } from "@/lib/call-link";
 import { useT } from "@/lib/i18n";
 import { phraseFor } from "@/lib/server-errors";
-import { isGuestIdentity, useCalls, type CallInvite } from "@/store/calls.store";
-import { useVoice } from "@/store/voice.store";
+import { useCalls, type CallInvite } from "@/store/calls.store";
 
 /**
  * Llamar con gente de fuera desde un canal (W3).
@@ -54,8 +53,8 @@ export default function GuestInviteDialog({
   const abiertas = useCalls((s) => s.bySpace[spaceId]);
   const load = useCalls((s) => s.load);
   const create = useCalls((s) => s.create);
+  const inviteFromCall = useCalls((s) => s.inviteFromCall);
   const revoke = useCalls((s) => s.revoke);
-  const entrarEnReunion = useVoice((s) => s.entrarEnReunion);
   const [titulo, setTitulo] = useState("");
   const [horas, setHoras] = useState("24");
   const [creando, setCreando] = useState(false);
@@ -73,17 +72,15 @@ export default function GuestInviteDialog({
     if (!titulo.trim() || creando) return;
     setCreando(true);
     try {
-      // Cuántos estaban contigo, **antes** de salir del canal: al entrar a la
-      // reunión la lista de gente pasa a ser la de allí.
-      const { gente, yo } = useVoice.getState();
-      const conmigo = gente.filter((p) => p.identity !== yo && !isGuestIdentity(p.identity)).length;
       // La copia se pide **ya**, en el clic, con la promesa de la invitación:
       // esperar a crearla y copiar después pierde el gesto (ver `copyText`).
-      // `moveCall`: la llamada se muda entera. A quienes están se les lleva
-      // solos, y quien entre al canal en los próximos segundos acaba aquí
-      // también. Antes sólo te ibas tú y se les llamaba para que te siguieran:
-      // había que ir diciendo «muévanse acá» (jose, 15-oct-2026).
-      const creada = create({ orgId, spaceId, title: titulo.trim(), ttlHours: Number(horas), moveCall: fromCall });
+      // Desde la llamada, el core la muda entera: a quienes están se les lleva
+      // solos, y quien entre al canal en los próximos segundos acaba aquí.
+      const title = titulo.trim();
+      const moved = fromCall ? inviteFromCall(title, Number(horas)) : null;
+      const creada = moved
+        ? moved.then((m) => m.invite)
+        : create({ orgId, spaceId, title, ttlHours: Number(horas) });
       const copia = copiar(creada);
       const inv = await creada;
       setTitulo("");
@@ -91,9 +88,9 @@ export default function GuestInviteDialog({
       await copia.catch(() => toast.info(t("calls:copyFailed")));
       if (fromCall) {
         onOpenChange(false);
-        await entrarEnReunion(inv.id);
         navigate(`/call/${inv.id}`);
-        if (conmigo > 0) toast.info(t("calls:movedTogether", { count: conmigo }));
+        const together = (await moved)?.movedWithMe ?? 0;
+        if (together > 0) toast.info(t("calls:movedTogether", { count: together }));
       }
     } catch (e) {
       toast.error(phraseFor(codigoDe(e), String((e as Error)?.message ?? e)));

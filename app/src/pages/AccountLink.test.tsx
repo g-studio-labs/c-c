@@ -21,6 +21,7 @@ vi.mock("@/lib/api", () => ({
   codigoDe: (e: unknown) => (e as { code?: string })?.code ?? "",
 }));
 
+const coreSession = await import("@/lib/core-session");
 const { default: AccountLink } = await import("./AccountLink");
 const { useAuthStore } = await import("@/store/auth.store");
 
@@ -82,6 +83,23 @@ describe("el enlace de bienvenida", () => {
       false,
     );
     expect(useAuthStore.getState().accessToken).toBe("a");
+  });
+
+  // The link is spent once: with nobody to open the session, it would be lost.
+  it("does not spend the link if the core cannot be loaded, and lets try again", async () => {
+    vi.spyOn(coreSession, "startCore").mockRejectedValueOnce(new Error("core-timeout"));
+    post.mockImplementation(async (path: string) => (path.endsWith("/inspect") ? info("welcome") : session));
+    montar("welcome");
+    await screen.findByText("Hi, Caro García");
+    fill(/^Username$/, "caro.g");
+    fill(/^Password$/, "una-buena-8");
+    fill(/Repeat the password/, "una-buena-8");
+    fireEvent.click(guardar());
+    expect(await screen.findByText(/Check your connection/)).toBeTruthy();
+    expect(post).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(guardar());
+    expect(await screen.findByText("dentro")).toBeTruthy();
   });
 
   it("un usuario ocupado se dice y deja elegir otro; un enlace gastado lleva a «ya no vale»", async () => {

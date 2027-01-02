@@ -32,7 +32,7 @@ pub use calendar::{
     ToneCount, WeekSummary, WeekView, CALENDAR_TONES,
 };
 pub use filter::{filter_options, AssigneeOption, matches_filter, FilterOptions, TaskFilter, NOBODY, PRIORITIES};
-pub use list::{day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
+pub use list::{agenda_groups, day_and_month, due_label, empty_reason, work_groups, DueLabel, WorkGroup, WorkRow};
 pub use today::{
     today_refusal_phrase, today_sections, today_target, Brief, BriefCounts, BriefLine, BriefSections, TodayOpened, TodaySection, TodayTarget,
     TODAY_DOC_UNSAVED, TODAY_ORG_GONE,
@@ -47,7 +47,6 @@ pub use types::{MyWorkState, OpenTask, ScopeKind, WorkLens, WorkScope};
 const COALESCE: Duration = Duration::from_millis(400);
 
 const PREFERENCES_KEY: &str = "mywork";
-
 
 /// Lo que se recuerda entre arranques: la lente y el interruptor.
 ///
@@ -106,29 +105,43 @@ pub struct MyWork {
 
 impl Core {
     pub fn my_work(&self) -> MyWork {
-        MyWork { core: self.clone() }
+        MyWork { core: self.seated() }
     }
 }
 
 impl MyWork {
     pub fn state(&self) -> MyWorkState {
-        self.core.inner.my_work.lock().expect("my work lock").clone()
+        self.core.own().my_work.lock().expect("my work lock").clone()
     }
 
     /// Cambia el estado y avisa, con el cerrojo ya suelto.
     fn update(&self, change: impl FnOnce(&mut MyWorkState)) {
         let state = {
-            let mut state = self.core.inner.my_work.lock().expect("my work lock");
+            let mut state = self.core.own().my_work.lock().expect("my work lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.my_work_changed(state);
+        self.core.tell(|to| to.my_work_changed(state));
+    }
+
+    /// Ya no hay organización: fuera sus tareas. La lente y lo demás que se
+    /// eligió se quedan.
+    pub(crate) fn forget_org(&self) {
+        self.update(|state| {
+            state.org_id = None;
+            state.scope = None;
+            state.tasks = Vec::new();
+            state.loading = false;
+            state.error = None;
+            state.loaded_key = None;
+            state.brief = None;
+        });
     }
 
     pub(crate) fn restore_preferences(&self) {
         let Some(raw) = self.core.inner.storage.get(PREFERENCES_KEY) else { return };
         let Ok(saved) = serde_json::from_str::<Preferences>(&raw) else { return };
-        let mut state = self.core.inner.my_work.lock().expect("my work lock");
+        let mut state = self.core.own().my_work.lock().expect("my work lock");
         state.lens = saved.lens;
         state.include_closed = saved.include_closed;
     }
@@ -137,7 +150,7 @@ impl MyWork {
         let state = self.state();
         let saved = Preferences { lens: state.lens, include_closed: state.include_closed };
         if let Ok(raw) = serde_json::to_string(&saved) {
-            let _ = self.core.inner.storage.set(PREFERENCES_KEY, &raw);
+            self.core.remember(PREFERENCES_KEY, &raw);
         }
     }
 
@@ -219,7 +232,7 @@ impl MyWork {
     }
 
     pub async fn load(&self, org_id: Option<String>) {
-        let turn = self.core.inner.my_work_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().my_work_turn.fetch_add(1, Ordering::SeqCst) + 1;
         // Un filtro de otra organización se tira.
         //
         // Una lista es de una organización concreta, así que al cambiar se
@@ -239,7 +252,7 @@ impl MyWork {
 
         let asked = self.state();
         let asked_key = key_of(org_id.as_deref(), asked.lens, asked.include_closed, asked.scope.as_ref());
-        *self.core.inner.my_work_loading_key.lock().expect("my work loading lock") = Some((turn, asked_key.clone()));
+        *self.core.own().my_work_loading_key.lock().expect("my work loading lock") = Some((turn, asked_key.clone()));
 
         let mut parts: Vec<String> = Vec::new();
         if let Some(org) = &org_id {
@@ -261,12 +274,12 @@ impl MyWork {
 
         let result = self.fetch(&path).await;
         {
-            let mut loading_key = self.core.inner.my_work_loading_key.lock().expect("my work loading lock");
+            let mut loading_key = self.core.own().my_work_loading_key.lock().expect("my work loading lock");
             if loading_key.as_ref().is_some_and(|(t, _)| *t == turn) {
                 *loading_key = None;
             }
         }
-        if self.core.inner.my_work_turn.load(Ordering::SeqCst) != turn {
+        if self.core.own().my_work_turn.load(Ordering::SeqCst) != turn {
             return;
         }
 
@@ -311,9 +324,7 @@ impl MyWork {
     }
 
     fn is_loading_key(&self, key: &str) -> bool {
-        self.core
-            .inner
-            .my_work_loading_key
+        self.core.own().my_work_loading_key
             .lock()
             .expect("my work loading lock")
             .as_ref()
@@ -322,7 +333,7 @@ impl MyWork {
 
     pub(crate) fn has_loaded_or_loading(&self) -> bool {
         self.state().loaded_key.is_some()
-            || self.core.inner.my_work_loading_key.lock().expect("my work loading lock").is_some()
+            || self.core.own().my_work_loading_key.lock().expect("my work loading lock").is_some()
     }
 
     /// Whether a settled, error-free task list has drifted from its current
@@ -377,32 +388,16 @@ impl MyWork {
         Ok(())
     }
 
-    /// Today's brief. A failure leaves what was there only when it is this
-    /// same person's: after a change of account it would be someone else's.
+    /// Today's brief. A failure leaves what was there.
     pub async fn load_brief(&self) {
         self.load_brief_on(chrono::Local::now().date_naive()).await;
     }
 
     async fn load_brief_on(&self, today: chrono::NaiveDate) {
-        let user = self.core.session().map(|session| session.id);
-        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = Some(today);
+        *self.core.own().brief_asked_on.lock().expect("brief ask lock") = Some(today);
         let answer = self.core.get_optional::<Brief>("/api/v1/me/brief").await;
-        if self.core.session().map(|session| session.id) != user {
-            return;
-        }
-        let mut held = self.core.inner.brief_owner.lock().expect("brief owner lock");
-        match answer {
-            Ok(brief) => {
-                *held = user;
-                drop(held);
-                self.update(|state| state.brief = brief);
-            }
-            Err(_) if *held != user => {
-                *held = None;
-                drop(held);
-                self.update(|state| state.brief = None);
-            }
-            Err(_) => {}
+        if let Ok(brief) = answer {
+            self.update(|state| state.brief = brief);
         }
     }
 
@@ -416,27 +411,15 @@ impl MyWork {
     }
 
     pub(crate) fn day_turned(&self, today: chrono::NaiveDate) -> bool {
-        self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some_and(|day| day != today)
+        self.core.own().brief_asked_on.lock().expect("brief ask lock").is_some_and(|day| day != today)
     }
 
     /// The stream came back, or the server said a brief is ready: read it
     /// again, if it was ever asked for.
     pub(crate) async fn reload_brief(&self) {
-        if self.core.inner.brief_asked_on.lock().expect("brief ask lock").is_some() {
+        if self.core.own().brief_asked_on.lock().expect("brief ask lock").is_some() {
             self.load_brief().await;
         }
-    }
-
-    /// Logging out: nothing of this person's work stays for the next one.
-    /// Only the lens and the closed switch survive, which are this
-    /// machine's preferences.
-    pub(crate) fn clear(&self) {
-        *self.core.inner.brief_asked_on.lock().expect("brief ask lock") = None;
-        *self.core.inner.brief_owner.lock().expect("brief owner lock") = None;
-        self.core.inner.my_work_reloads.fetch_add(1, Ordering::SeqCst);
-        self.update(|state| {
-            *state = MyWorkState { lens: state.lens, include_closed: state.include_closed, ..MyWorkState::default() };
-        });
     }
 
     /// «Visto» on the brief of `day`, the one on screen. If another brief
@@ -535,11 +518,11 @@ impl MyWork {
         // Cada evento pide turno, y tras el respiro sólo carga el último. No
         // se aborta al anterior: si ya pasó su respiro está a media carga, y
         // cortarlo ahí dejaría la pantalla en «cargando» para siempre.
-        let turn = self.core.inner.my_work_reloads.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().my_work_reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let work = self.core.my_work();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if work.core.inner.my_work_reloads.load(Ordering::SeqCst) != turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if work.core.own().my_work_reloads.load(Ordering::SeqCst) != turn {
                 return;
             }
             let org_id = work.state().org_id;

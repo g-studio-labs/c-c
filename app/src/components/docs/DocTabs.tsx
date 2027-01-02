@@ -11,9 +11,10 @@ import IncidentList from "@/components/incidents/IncidentList";
 import DocHeader from "@/components/docs/DocHeader";
 import DocHistory from "@/components/docs/DocHistory";
 import ShareDoc from "@/components/docs/ShareDoc";
+import NotSaved from "@/components/docs/NotSaved";
 import SaveChip from "@/components/docs/SaveChip";
 import TemplatePicker from "@/components/docs/TemplatePicker";
-import { useAutoguardado } from "@/hooks/use-autoguardado";
+import { originOf, saveInOrder, useAutoguardado } from "@/hooks/use-autoguardado";
 import DocToc from "@/components/docs/DocToc";
 import { docLinks } from "@/components/docs/doc-links";
 import DocPagesSheet from "@/components/docs/DocPagesSheet";
@@ -127,27 +128,29 @@ export default function DocTabs({
    * Esta referencia sólo avanza cuando el borrador adopta un texto nuevo, que es
    * después de ese guardado — así que el guardado sale con la sección correcta.
    */
-  const draftSection = useRef<DocTabKey>(activeTab);
-  /**
-   * De qué versión salió el borrador.
-   *
-   * Va con la sección y por la misma razón: se fija cuando el borrador adopta un
-   * texto, no cuando cambia la pestaña activa. Sin él el servidor rechaza el
-   * guardado —una petición sin hash es, para él, una copia anterior a la primera
-   * versión que se hasheó— y con el de otra sección rechazaría también.
-   */
-  const draftHash = useRef<string | undefined>(undefined);
+  const origin = useRef(originOf({ owner: target, section: activeTab }));
+  const inside = useRef(true);
+  useEffect(() => {
+    inside.current = true;
+    return () => void (inside.current = false);
+  }, []);
   // Alguien guardó esta sección mientras se escribía. Ver el `catch` de abajo.
   const [conflicted, setConflicted] = useState(false);
+  /** Por qué el servidor no lo guardó: sin esto, «Sin guardar» no dice qué hacer. */
+  const [refused, setRefused] = useState<string | null>(null);
 
   // El guardado va por tiempo, no por botón. Ver `use-autoguardado`: lo delicado
   // no es el temporizador, es no perder lo que se escribe mientras uno viaja.
-  const { estado: saveState, adoptar: adopt } = useAutoguardado(
+  const { estado: saveState, adoptar: adopt, flush } = useAutoguardado(
     draft,
     async (text) => {
+      const from = origin.current;
       try {
-        draftHash.current = await saveDoc(text, draftSection.current, draftHash.current);
+        await saveInOrder(from, ({ owner, section }, hash) => saveDoc(text, section, hash, owner ?? undefined));
+        if (origin.current === from) setRefused(null);
       } catch (e) {
+        // Of a section that is not the one on the screen any more.
+        if (origin.current !== from || !inside.current) return void toast.error(t("work:docs.errSave"), { description: String((e as Error)?.message ?? e) });
         // Alguien —o un agente por MCP— guardó esta sección mientras se escribía.
         //
         // El editor **se queda abierto con el borrador dentro**. Cerrarlo sería
@@ -155,9 +158,11 @@ export default function DocTabs({
         // otra, que es cambiar una pérdida por otra. Lo que se para es el
         // autoguardado: seguir intentándolo con cada tecla es fallar en bucle.
         if (codigoDe(e) === "doc-conflict") {
+          setRefused(null);
           setConflicted(true);
-          return;
+          return false;
         }
+        setRefused(codigoDe(e) ? (e as Error).message : null);
         throw e;
       }
     },
@@ -171,6 +176,7 @@ export default function DocTabs({
   useEffect(() => {
     setEditing(false);
     setConflicted(false);
+    setRefused(null);
   }, [target?.kind, target?.id, activeTab]);
 
   // Adoptar lo guardado, pero **nunca encima de lo que se está escribiendo**.
@@ -179,13 +185,14 @@ export default function DocTabs({
   useEffect(() => {
     if (editing) return;
     setDraft(body);
-    draftSection.current = activeTab;
-    draftHash.current = sectionHash;
     // Restaurar una versión o cambiar de sección trae texto que nadie escribió
     // aquí: sin decírselo al autoguardado, lo tomaría por una edición y lo
     // volvería a mandar, escribiendo una versión idéntica en el historial.
+    //
+    // Antes de cambiar el origen: lo que quede por mandar es del de antes.
     adopt(body);
-  }, [body, editing, adopt, activeTab, sectionHash]);
+    origin.current = originOf({ owner: target, section: activeTab }, sectionHash);
+  }, [body, editing, adopt, activeTab, sectionHash, target]);
 
   // La pestaña que pidió un enlace (`&tab=`). Hasta ahora el enlace de
   // «compartir esta sección» la llevaba y nadie la leía: abría Resumen.
@@ -205,6 +212,16 @@ export default function DocTabs({
   }, [nodeKind, nodeId, enterPages]);
 
   if (!target) return null;
+
+  const discard = () => {
+    // Antes de apagar el editor, que manda lo que quede sin guardar.
+    setDraft(body);
+    adopt(body);
+    setConflicted(false);
+    setRefused(null);
+    setEditing(false);
+    void openDoc(target.kind, target.id, target.name).catch(() => {});
+  };
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -333,29 +350,24 @@ export default function DocTabs({
                     placeholder={t("work:docs.placeholder")}
                     autoFocus
                   />
-                  {conflicted && (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-xs">
-                      <p className="font-medium text-foreground">{t("work:docs.conflict")}</p>
-                      <p className="mt-0.5 text-muted-foreground">{t("work:docs.conflictWhy")}</p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-2 h-6 text-xs"
-                        onClick={() => {
-                          setConflicted(false);
-                          setEditing(false);
-                          if (target) void openDoc(target.kind, target.id, target.name).catch(() => {});
-                        }}
-                      >
-                        {t("work:docs.discardAndReload")}
-                      </Button>
-                    </div>
+                  {(conflicted || refused) && (
+                    <NotSaved
+                      title={t(conflicted ? "work:docs.conflict" : "work:docs.errSave")}
+                      why={refused ?? t("work:docs.conflictWhy")}
+                      busy={saveState === "guardando"}
+                      onDiscard={discard}
+                    />
                   )}
                   {/* Ya no hay «Guardar» ni «Cancelar»: se guarda solo, así que
                 cancelar no cancelaría nada. Para deshacer está el historial,
                 que es lo que hace soportable escribir sin botón. */}
                   <div className="flex items-center gap-2">
-                    <Button size="sm" variant="outline" onClick={() => setEditing(false)}>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={conflicted}
+                      onClick={() => void flush().then((wentIn) => wentIn && setEditing(false))}
+                    >
                       {t("work:docs.done")}
                     </Button>
                     <SaveChip estado={saveState} />

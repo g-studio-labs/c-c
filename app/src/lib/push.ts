@@ -1,5 +1,5 @@
-import { api } from "@/lib/api";
-import type { APIResponse } from "@/types/auth";
+import { codigoDe } from "@/lib/api";
+import { askOrg } from "@/lib/core/org";
 
 /**
  * La campana en este dispositivo (W2): suscribir el navegador a Web Push.
@@ -58,10 +58,10 @@ function recordar(activo: boolean) {
 }
 
 /** La llave VAPID del servidor, o vacía si el servidor no tiene push. */
-export async function serverPushKey(): Promise<string> {
-  const res = await api.get<APIResponse<{ key: string }>>("/api/v1/notifications/push/key", true);
-  return res?.success && res.data?.key ? res.data.key : "";
-}
+export const serverPushKey = (): Promise<string> => askOrg<string>({ ask: "pushKey" });
+
+/** `push-not-yours` if it is of somebody else who did not sign out. */
+const save = (subscription: PushSubscription) => askOrg({ ask: "savePush", subscription: subscription.toJSON() });
 
 /** La llave pública en el formato que pide `pushManager.subscribe`. */
 export function keyToBytes(base64url: string): Uint8Array {
@@ -97,21 +97,21 @@ export async function enablePush(): Promise<PushState> {
   const reg = (await registerServiceWorker()) ?? (await navigator.serviceWorker.ready);
   const subscribe = () =>
     reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyToBytes(key) as BufferSource });
-  const send = (s: PushSubscription) =>
-    api.post<APIResponse<unknown>>("/api/v1/notifications/push/subscriptions", s.toJSON(), true);
   let sub = await subscribe();
-  let res = await send(sub);
-  // La suscripción de este navegador es de otra persona que no salió (el
-  // servidor nunca cambia el dueño). Se tira y se pide otra: endpoint nuevo,
-  // sólo de quien la pide ahora; la vieja muere y el servidor la olvida.
-  if (res && res.success === false && res.error === "push-not-yours") {
+  try {
+    try {
+      await save(sub);
+    } catch (error) {
+      if (codigoDe(error) !== "push-not-yours") throw error;
+      // The server never changes the owner. This one is dropped and another
+      // asked for: a new endpoint, only of who asks now; the old one dies.
+      await sub.unsubscribe();
+      sub = await subscribe();
+      await save(sub);
+    }
+  } catch (error) {
     await sub.unsubscribe();
-    sub = await subscribe();
-    res = await send(sub);
-  }
-  if (res && res.success === false) {
-    await sub.unsubscribe();
-    throw new Error(res.error ?? "push-subscribe-failed");
+    throw error;
   }
   recordar(true);
   return "on";
@@ -124,9 +124,7 @@ export async function disablePush(): Promise<PushState> {
   const reg = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL);
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {
-    await api
-      .delete(`/api/v1/notifications/push/subscriptions?endpoint=${encodeURIComponent(sub.endpoint)}`, true)
-      .catch(() => {});
+    await askOrg({ ask: "dropPush", endpoint: sub.endpoint }).catch(() => {});
     await sub.unsubscribe();
   }
   return "off";
@@ -145,12 +143,7 @@ export async function renewPush(userId: string): Promise<void> {
     const reg = await navigator.serviceWorker.getRegistration(import.meta.env.BASE_URL);
     const sub = await reg?.pushManager.getSubscription();
     if (!sub) return;
-    const res = await api.post<APIResponse<unknown> | undefined>(
-      "/api/v1/notifications/push/subscriptions",
-      sub.toJSON(),
-      true,
-    );
-    if (res?.success === false) return;
+    await save(sub);
     localStorage.setItem(PUSH_OWNER_KEY, userId);
   } catch {
     // The next start tries again.

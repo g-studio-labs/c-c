@@ -1,15 +1,14 @@
 import { create } from "zustand";
-import { api } from "@/lib/api";
-import type { APIResponse } from "@/types/auth";
+
+import { act, onComms } from "@/lib/core/comms";
 
 /**
- * What happened while you were away.
+ * What happened while you were away, as the server keeps it and `cac-core`
+ * brings it (`core/src/inbox.rs`).
  *
  * Distinct from `notifications.store`, which is a delivery log: that one
  * answers "did the OS notification fire, and if not why", and only ever knows
- * about the session it lived in. This one is the server's record, so the badge
- * can finally mean "since you last read it" instead of "since you last launched
- * the app" — which is the complaint this whole feature exists to fix.
+ * about the session it lived in.
  */
 
 export interface InboxItem {
@@ -28,7 +27,7 @@ export interface InboxItem {
    * escribió ningún agente. Lo declara el cliente que hizo la petición, así que
    * dice de dónde vino, no quién tenía permiso.
    */
-  via?: string;
+  via?: string | null;
   /**
    * De qué conversación es, para plegarla con las suyas. Lo manda el servidor;
    * ver `lib/notification-groups.ts`.
@@ -37,9 +36,9 @@ export interface InboxItem {
    * supo agrupar** —un recordatorio de reunión de antes, por ejemplo—. Sin ella
    * la fila se pinta suelta, que es como estaba todo antes de plegar nada.
    */
-  groupKey?: string;
+  groupKey?: string | null;
   /** Cómo se llama esa conversación: «#portento», «Ana», el título de la tarea. */
-  groupLabel?: string;
+  groupLabel?: string | null;
 }
 
 /**
@@ -104,16 +103,8 @@ interface InboxState {
   loading: boolean;
   orgId: string | null;
 
-  load: (orgId: string | null) => Promise<void>;
   markRead: (ids: string[]) => Promise<void>;
-  /**
-   * Toda una conversación de una vez, **por clave y no por ids**.
-   *
-   * Los ids que tiene el cliente son los que cupieron en la página: con un grupo
-   * de cuarenta y siete y una página de doce, marcar por ids dejaría la fila
-   * diciendo cero y el badge en treinta y cinco. Quien sabe cuántas hay es el
-   * servidor.
-   */
+  /** Toda una conversación, por su clave: quien sabe cuántas son es el servidor. */
   markReadGroup: (key: string) => Promise<void>;
   markAllRead: () => Promise<void>;
   prefs: InboxPrefs | null;
@@ -128,91 +119,32 @@ export const useInboxStore = create<InboxState>((set, get) => ({
   loading: false,
   orgId: null,
 
-  load: async (orgId) => {
-    set({ loading: true, orgId });
-    try {
-      const q = orgId ? `?orgId=${orgId}&limit=50` : "?limit=50";
-      const res = await api.get<
-        APIResponse<{ items: InboxItem[]; unread: number; groups?: GroupTally[] }>
-      >(`/api/v1/notifications/${q}`, true);
-      set({
-        items: res.data?.items ?? [],
-        unread: res.data?.unread ?? 0,
-        groups: res.data?.groups ?? [],
-        loading: false,
-      });
-    } catch {
-      // Silent: an inbox that failed to load is a badge that doesn't update,
-      // not something to interrupt somebody with.
-      set({ loading: false });
-    }
-  },
-
-  markRead: async (ids) => {
-    if (ids.length === 0) return;
-    // Optimistic, because reading is the one action nobody wants to wait for.
-    // The count is recomputed from the rows rather than decremented, so a
-    // double click can't drive it below zero.
-    set((s) => {
-      const items = s.items.map((i) => (ids.includes(i.id) ? { ...i, readAt: "now" } : i));
-      return { items, unread: Math.max(0, s.unread - ids.filter((id) =>
-        s.items.some((i) => i.id === id && !i.readAt)).length) };
-    });
-    await api.post<APIResponse<unknown>>("/api/v1/notifications/read", { ids }, true);
-  },
-
-  markReadGroup: async (key) => {
-    if (!key) return;
-    // Optimista igual que `markRead`, y con la misma aritmética no negativa:
-    // se limpian **todas** las de esa conversación que hubiera cargadas, y el
-    // contador baja por las que estaban sin leer.
-    set((s) => {
-      const suyas = s.items.filter((i) => i.groupKey === key && !i.readAt);
-      return {
-        items: s.items.map((i) => (i.groupKey === key ? { ...i, readAt: i.readAt ?? "now" } : i)),
-        // El tally es del servidor y sabe cuántas hay de verdad; si está, manda.
-        unread: Math.max(
-          0,
-          s.unread - (s.groups.find((g) => g.key === key)?.unread ?? suyas.length),
-        ),
-        groups: s.groups.map((g) => (g.key === key ? { ...g, unread: 0 } : g)),
-      };
-    });
-    await api.post<APIResponse<unknown>>(
-      "/api/v1/notifications/read",
-      { group: key, orgId: get().orgId ?? "" },
-      true,
-    );
-  },
+  markRead: (ids) => act({ do: "markRead", ids }),
+  markReadGroup: (key) => act({ do: "markGroupRead", key }),
+  markAllRead: () => act({ do: "markAllRead" }),
 
   prefs: null,
 
-  loadPrefs: async () => {
+  loadPrefs: async () => set({ prefs: await act<InboxPrefs | null>({ do: "loadPrefs" }) }),
+
+  savePrefs: async (prefs) => {
+    const before = get().prefs;
+    set({ prefs });
     try {
-      const res = await api.get<APIResponse<InboxPrefs>>("/api/v1/notifications/preferences", true);
-      if (res.data) set({ prefs: res.data });
-    } catch {
-      // Silent: not knowing your preferences is a dialog that opens with the
-      // defaults, not something to interrupt anybody about.
+      // The server's answer wins: it forces mentions back on.
+      set({ prefs: await act<InboxPrefs>({ do: "savePrefs", prefs: { ...allOn, ...prefs } }) });
+    } catch (e) {
+      set({ prefs: before });
+      throw e;
     }
   },
-
-  savePrefs: async (p) => {
-    // Optimistic, and the server's answer wins: it forces mentions back on, so
-    // taking its reply is how the dialog stops claiming something untrue.
-    set({ prefs: p });
-    const res = await api.patch<APIResponse<InboxPrefs>>(
-      "/api/v1/notifications/preferences",
-      p,
-      true,
-    );
-    if (res.data) set({ prefs: res.data });
-  },
-
-  markAllRead: async () => {
-    const orgId = get().orgId;
-    set((s) => ({ items: s.items.map((i) => ({ ...i, readAt: i.readAt ?? "now" })), unread: 0 }));
-    const q = orgId ? `?orgId=${orgId}` : "";
-    await api.post<APIResponse<unknown>>(`/api/v1/notifications/read-all${q}`, {}, true);
-  },
 }));
+
+const allOn = {
+  workQuiet: false, meetingsQuiet: false, ciQuiet: false, telemetryQuiet: false, backupsQuiet: false,
+  pushQuiet: false, pushCi: false,
+};
+
+onComms("inbox", ({ feed, orgId }) =>
+  useInboxStore.setState({ items: feed.items, unread: feed.unread, groups: feed.groups, orgId, loading: false }),
+);

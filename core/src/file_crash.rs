@@ -17,6 +17,7 @@ pub const CRASH_LIST: &str = "ca0bfd49-0909-43eb-8135-bc8ecd0f282c";
 
 /// Cómo fue el fichado de una tarjeta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum Filed {
     /// No se intentó: sin sesión, o en una compilación de desarrollo.
@@ -51,10 +52,10 @@ pub struct CrashCard {
 /// La tarjeta de un detalle que no cargó. La clave sale del **motivo** y
 /// nunca del id de lo que falló: si mañana fallan cuarenta por lo mismo, eso
 /// es un problema, no cuarenta.
-pub fn open_failed_card(reason: &str, id: &str) -> CrashCard {
+pub fn open_failed_card(reason: &str, id: &str, client: Option<&str>) -> CrashCard {
     CrashCard {
         title: format!("No abre una tarjeta: {reason}"),
-        description: ["**El detalle de un item no cargó.**".to_string(), String::new(), format!("Motivo del servidor: `{reason}`"), format!("Item: `{id}`"), "Origen: app nativa".to_string()].join("\n"),
+        description: ["**El detalle de un item no cargó.**".to_string(), String::new(), format!("Motivo del servidor: `{reason}`"), format!("Item: `{id}`"), format!("Origen: {}", client.unwrap_or("app nativa"))].join("\n"),
         key: signature(&format!("detail-failed: {reason}")),
     }
 }
@@ -143,10 +144,10 @@ mod tests {
     /// de la web para el mismo motivo.
     #[test]
     fn the_same_reason_is_one_card_whatever_the_item() {
-        let one = open_failed_card("not-found", "task-1");
-        let other = open_failed_card("not-found", "task-2");
+        let one = open_failed_card("not-found", "task-1", None);
+        let other = open_failed_card("not-found", "task-2", Some("web"));
         assert_eq!(one.key, other.key);
-        assert_ne!(one.key, open_failed_card("forbidden", "task-1").key);
+        assert_ne!(one.key, open_failed_card("forbidden", "task-1", None).key);
         assert_eq!(one.key, signature("detail-failed: not-found"));
         let body = payload(&one);
         assert_eq!(body["visibility"], "internal");

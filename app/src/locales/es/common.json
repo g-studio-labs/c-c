@@ -52,6 +52,7 @@
     "deafen": "Ensordecer — dejar de oír y de que te oigan",
     "cameraOff": "Apagar tu cámara",
     "cameraOn": "Encender tu cámara",
+    "cameraPaused": "Tu cámara se apagó al salir de la app.",
     "noCameraConnected": "No hay ninguna cámara conectada",
     "stopSharing": "Dejar de compartir la pantalla",
     "share": "Compartir tu pantalla",
@@ -595,7 +596,14 @@
       }
     }
   },
+  "roles": {
+    "admin": "Admin",
+    "member": "Miembro",
+    "viewer": "Lector"
+  },
   "misc": {
+    "signInAgain": "Entrar de nuevo",
+    "sessionUnreadable": "No se pudo leer tu sesión guardada. No se borró nada.",
     "usernameRequired": "El usuario es obligatorio",
     "authFailed": "Falló la autenticación",
     "signInLead": "Las tareas, la documentación y los servidores de tu equipo — Entra para continuar",
@@ -714,6 +722,7 @@
     "eventsReadDetail": "Que un agente escuche en directo lo que cac le diría a tu campana y la actividad de Basecamp de tus organizaciones, y lo recupere si se perdió. Sólo lee lo tuyo: no escribe nada ni abre ningún otro permiso."
   },
   "last": {
+    "sentUnknown": "No sabemos si se envió; revisa antes de repetir",
     "webviewRecovered": "La página se cerró inesperadamente y se volvió a cargar. Ya quedó reportado.",
     "hideChat": "Ocultar el chat",
     "chat": "Chat",
@@ -1800,6 +1809,18 @@
     "nextPage": "Página siguiente",
     "pageCounter": "Página {{current}} de {{total}}",
     "removeZip": "Quitar ZIP"
+  },
+  "start": {
+    "brokeTitle": "cac se detuvo en esta pestaña",
+    "brokeBody": "Lo que ves puede no estar al día y no se va a guardar. Copia lo que estabas escribiendo y recarga la página.",
+    "loading": "Cargando cac",
+    "failedTitle": "cac no pudo cargar",
+    "failedBody": "Una parte de la aplicación no se descargó. Revisa tu conexión y vuelve a intentarlo. No se pierde nada de lo que tenías.",
+    "retry": "Reintentar",
+    "noWasmBody": "Este navegador tiene WebAssembly apagado, y cac no puede arrancar sin él. Enciéndelo para este sitio o usa otro navegador. No se pierde nada de lo que tenías.",
+    "oldTitle": "Este navegador es demasiado antiguo para cac",
+    "oldBody": "cac necesita Safari 17.4, Chrome o Edge 119, Firefox 128 o cualquiera más nuevo. Actualiza tu navegador o abre cac en otro.",
+    "oldPhone": "En un iPhone o iPad, Safari se actualiza con el sistema: Ajustes › General › Actualización de software."
   },
   "pc": {
     "forgetAsk": "Solo se borra el acceso guardado en esta computadora. En cac, la computadora y sus teléfonos siguen vinculados: al volver a conectar esta PC los verás aquí y podrás quitarlos. Un teléfono también se cierra en «{{devices}}», en esta app o en la web. La computadora se desconecta si ahí cierras, desde otra sesión, la sesión con la que la conectaste.",

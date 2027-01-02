@@ -9,7 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::{Platform, ServerEditError};
+use super::{Deployment, Platform, ServerEditError};
 use crate::stream::ServerEvent;
 
 /// Un servicio de Swarm que cac sabe desplegar (`domain.Deployable`).
@@ -111,62 +111,6 @@ impl CiNotify {
             CiNotify::Deploy => "deploy",
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-#[serde(rename_all = "snake_case")]
-pub enum DeployStatus {
-    #[default]
-    Queued,
-    Running,
-    Succeeded,
-    Failed,
-    RolledBack,
-    #[serde(other)]
-    Unknown,
-}
-
-impl DeployStatus {
-    pub fn label_key(self) -> &'static str {
-        match self {
-            DeployStatus::Queued => "common:deploy.status.queued",
-            DeployStatus::Running => "common:deploy.status.running",
-            DeployStatus::Succeeded => "common:deploy.status.succeeded",
-            DeployStatus::Failed => "common:deploy.status.failed",
-            DeployStatus::RolledBack | DeployStatus::Unknown => "common:deploy.status.rolled_back",
-        }
-    }
-
-    /// Ya no va a cambiar.
-    pub fn finished(self) -> bool {
-        matches!(self, DeployStatus::Succeeded | DeployStatus::Failed | DeployStatus::RolledBack)
-    }
-}
-
-/// Un despliegue. El log no viene en el historial: llega por el stream o al
-/// pedir uno.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
-#[serde(rename_all = "camelCase", default)]
-pub struct Deployment {
-    pub id: String,
-    pub created_at: String,
-    pub deployable_id: String,
-    pub server_id: String,
-    pub image: String,
-    pub final_image: String,
-    pub previous_image: String,
-    /// `user`, `ci` o `github`.
-    pub requested_by: String,
-    pub requested_by_user_id: String,
-    /// Sólo en el historial: el evento no lo trae.
-    pub requested_by_name: Option<String>,
-    pub status: DeployStatus,
-    pub error: String,
-    pub started_at: Option<String>,
-    pub finished_at: Option<String>,
-    pub rollback_of_id: String,
 }
 
 /// Lo que hace falta para registrar un servicio.
@@ -317,7 +261,7 @@ impl DeploysState {
 /// Un despliegue pedido de uno en uno: trae su log entero.
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct DeploymentWithLog {
+pub(crate) struct DeploymentWithLog {
     log: String,
 }
 
@@ -421,12 +365,12 @@ impl Platform {
         });
         let route = |rest: &str| format!("/api/v1/servers/{}/deployables/{deployable_id}/{rest}", server.id);
         let (core, path) = (self.core.clone(), route("deployments"));
-        let history = tokio::spawn(async move { core.get_list::<Deployment>(&path).await });
+        let history = crate::rt::spawn(async move { core.get_list::<Deployment>(&path).await });
         let (core, path) = (self.core.clone(), route("builds"));
-        let builds = tokio::spawn(async move { core.get_list::<ImageBuild>(&path).await });
+        let builds = crate::rt::spawn(async move { core.get_list::<ImageBuild>(&path).await });
         let platform = self.core.platform();
         let id = deployable_id.to_string();
-        let commits = tokio::spawn(async move { platform.load_commits_of(&id).await });
+        let commits = crate::rt::spawn(async move { platform.load_commits_of(&id).await });
         let (history, builds) = (super::flatten(history.await), super::flatten(builds.await));
         let _ = commits.await;
         self.edit_deploys(&server.id, |deploys| {
@@ -787,6 +731,7 @@ ENTRYPOINT ["docker-entrypoint"]"#;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::DeployStatus;
 
     fn deployment(id: &str, status: DeployStatus) -> Deployment {
         Deployment { id: id.into(), deployable_id: "d1".into(), status, ..Default::default() }

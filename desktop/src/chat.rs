@@ -857,11 +857,19 @@ impl ChatView {
             // Mientras llega, o si no se pudo pintar: su hueco con su
             // nombre, que la abre igual.
             other => {
+                // A file from before one joined the group is not one that was lost.
+                let unavailable = matches!(other, Some(Thumb::Unavailable));
                 let missing = matches!(other, Some(Thumb::Failed));
-                let state = if missing { "missing" } else { "wait" };
+                let state = if unavailable { "unavailable" } else if missing { "missing" } else { "wait" };
                 // Con la imagen perdida, el hueco lo dice (`Markdown.tsx`): el
                 // nombre es la única pista de qué se perdió.
-                let caption = if missing { cac_core::text_with(locale(cx), "common:last.imageGoneNamed", &[("name", &name)]) } else { name.to_string() };
+                let caption = if unavailable {
+                    tr(cx, "errors:attachment-unavailable")
+                } else if missing {
+                    cac_core::text_with(locale(cx), "common:last.imageGoneNamed", &[("name", &name)])
+                } else {
+                    name.to_string()
+                };
                 div()
                     .id(SharedString::from(format!("thread-thumb-{state}-{}", picture.path)))
                     .w(px(160.))
@@ -873,7 +881,15 @@ impl ChatView {
                     .justify_center()
                     .gap_1()
                     .child(Icon::new(Lucide::Image).text_color(muted))
-                    .child(div().w_full().overflow_hidden().text_ellipsis().whitespace_nowrap().leading_xs().text_color(muted).child(caption))
+                    .child(
+                        div()
+                            .w_full()
+                            .leading_xs()
+                            .text_color(muted)
+                            .map(|this| if unavailable { this.text_center() } else { this.overflow_hidden().text_ellipsis().whitespace_nowrap() })
+                            .child(caption.clone()),
+                    )
+                    .aria_label(caption)
                     .test_support()
                     .into_any_element()
             }
@@ -1067,6 +1083,35 @@ impl ChatView {
                 .child(div().h(px(1.)).flex_1().bg(primary.opacity(0.5)))
                 .test_support()
         });
+
+        // What happened in a group is nobody's message: one quiet line, centred.
+        if let Some(said) = line.event_text.clone() {
+            return div()
+                .id(SharedString::from(format!("thread-line-{id}")))
+                .w_full()
+                .min_w_0()
+                .px_3()
+                .pt_3()
+                .flex()
+                .flex_col()
+                .aria_label(said.clone())
+                .children(day)
+                .children(new_from)
+                .child(
+                    div()
+                        .id(SharedString::from(format!("thread-event-{id}")))
+                        .w_full()
+                        .px_4()
+                        .text_center()
+                        .leading_xs()
+                        .text_color(muted_ink)
+                        .aria_label(said.clone())
+                        .child(format!("{said} · {}", line.time))
+                        .test_support(),
+                )
+                .test_support()
+                .into_any_element();
+        }
 
         // Una lápida ocupa el sitio del mensaje: su frase, y nada más.
         if let Some(mark) = line.tombstone.clone() {

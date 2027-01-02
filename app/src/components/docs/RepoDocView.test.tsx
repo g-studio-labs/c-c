@@ -10,8 +10,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
  * relativas tal cual (en un repo privado no cargan).
  */
 
-const { get, openExternal } = vi.hoisted(() => ({ get: vi.fn(), openExternal: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { get }, apiUrl: (p: string) => p }));
+import { answerLibrary, asksOf, refusal } from "@/test-library";
+
+const { openExternal } = vi.hoisted(() => ({ openExternal: vi.fn() }));
 vi.mock("@/lib/platform", async (orig) => ({ ...(await orig<object>()), openExternal }));
 vi.mock("@/components/docs/DocToc", () => ({ default: () => null }));
 
@@ -42,20 +43,26 @@ const DOC = {
   syncedAt: "2026-10-13T10:00:00Z",
 };
 
+/** The core opens it, and lists the files of its repo. */
+const opens = (doc: object) =>
+  answerLibrary(({ ask }) =>
+    ask === "openRepoDoc" ? { value: doc, repo: { open: doc } } : ask === "loadRepoDocs" ? { repo: { bySpace: { "sp-1": [GROUP] } } } : {},
+  );
+
 beforeEach(() => {
   openExternal.mockResolvedValue(undefined);
   useRepoDocs.setState({ bySpace: {}, open: null, pendingRoute: null });
-  get.mockReset();
+  answerLibrary();
   openExternal.mockClear();
 });
 afterEach(cleanup);
 
 describe("un .md del repo", () => {
   it("se lee, sin editor, y «Ver en GitHub» lleva a su fichero", async () => {
-    get.mockResolvedValue({ success: true, data: DOC });
+    opens(DOC);
     render(<RepoDocView id="rd-1" />);
     await waitFor(() => expect(screen.getByText("make deploy")).toBeTruthy());
-    expect(get).toHaveBeenCalledWith("/api/v1/repo-docs/rd-1");
+    expect(asksOf("openRepoDoc")).toEqual([{ id: "rd-1" }]);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(document.querySelector("[contenteditable]")).toBeNull();
     expect(screen.getByText("main")).toBeTruthy();
@@ -64,7 +71,7 @@ describe("un .md del repo", () => {
   });
 
   it("al salir, el fichero deja de estar abierto", async () => {
-    get.mockResolvedValue({ success: true, data: DOC });
+    opens(DOC);
     const { unmount } = render(<RepoDocView id="rd-1" />);
     await waitFor(() => expect(useRepoDocs.getState().open?.id).toBe("rd-1"));
     unmount();
@@ -72,13 +79,13 @@ describe("un .md del repo", () => {
   });
 
   it("uno demasiado grande no se pinta: se manda a GitHub", async () => {
-    get.mockResolvedValue({ success: true, data: { ...DOC, tooLarge: true, body: "" } });
+    opens({ ...DOC, tooLarge: true, body: "" });
     render(<RepoDocView id="rd-1" />);
     await waitFor(() => expect(screen.getByText(/too large to show here/)).toBeTruthy());
   });
 
   it("uno que ya no está lo dice", async () => {
-    get.mockRejectedValue(new Error("not-found"));
+    answerLibrary(({ ask }) => (ask === "openRepoDoc" ? { error: refusal("not-found", 404) } : {}));
     render(<RepoDocView id="rd-x" />);
     await waitFor(() => expect(screen.getByText(/no longer in the repository/)).toBeTruthy());
   });
@@ -87,9 +94,7 @@ describe("un .md del repo", () => {
 describe("los enlaces y las imágenes de un .md del repo", () => {
   it("un .md vecino se abre en cac; lo demás, en GitHub; la imagen se pide a cac", async () => {
     const body = "Ver [la portada](../README.md) y [el código](../src/main.go).\n\n![arq](img/arq.png)";
-    get.mockImplementation(async (url: string) =>
-      url.startsWith("/api/v1/repo-docs?") ? { success: true, data: [GROUP] } : { success: true, data: { ...DOC, body } },
-    );
+    opens({ ...DOC, body });
     render(<RepoDocView id="rd-1" />);
     await waitFor(() => expect(useRepoDocs.getState().bySpace["sp-1"]).toBeTruthy());
 
@@ -108,10 +113,9 @@ describe("quién lo cambió", () => {
   // Si un push lo contó, se dice quién y se va al commit; si no, cuándo se
   // copió. Mutante: enseñar siempre «sincronizado».
   it("lo dice, y lleva a su commit", async () => {
-    get.mockResolvedValue({
-      success: true,
-      data: { ...DOC, lastAuthor: "ana", lastCommitAt: "2026-10-14T10:00:00Z", lastMessage: "arreglar pasos",
-        commitUrl: "https://github.com/dwit/web/commit/abc" },
+    opens({
+      ...DOC, lastAuthor: "ana", lastCommitAt: "2026-10-14T10:00:00Z", lastMessage: "arreglar pasos",
+      commitUrl: "https://github.com/dwit/web/commit/abc",
     });
     render(<RepoDocView id="rd-1" />);
     const who = await screen.findByRole("button", { name: /Changed by ana/ });

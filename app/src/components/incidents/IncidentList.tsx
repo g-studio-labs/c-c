@@ -1,14 +1,13 @@
 import { useEffect, useState } from "react";
+import type { OrgAsk } from "cac-web";
 import { Bot, CircleAlert, CircleCheck, GitCommit, ShieldCheck } from "lucide-react";
 
 import Markdown from "@/components/markdown/Markdown";
 import { Badge } from "@/components/ui/badge";
 import DisclosureChevron from "@/components/ui/disclosure-chevron";
-import { api } from "@/lib/api";
+import { askOrg, type IncidentDetail, type IncidentSummary } from "@/lib/core/org";
 import { fecha } from "@/lib/fechas";
 import { useT } from "@/lib/i18n";
-import type { APIResponse } from "@/types/auth";
-import type { Incident, IncidentList as IncidentListData, IncidentSummary } from "@/types/incident";
 
 /**
  * Lo que ya mordió aquí: los incidentes de un nodo (bajo «Trampas que ya han
@@ -44,17 +43,14 @@ export default function IncidentList({
 
   useEffect(() => {
     let alive = true;
-    const path = serverId
-      ? `/api/v1/servers/${encodeURIComponent(serverId)}/incidents`
+    const question: OrgAsk | null = serverId
+      ? { ask: "serverIncidents", serverId }
       : node
-        ? `/api/v1/incidents/?node=${encodeURIComponent(node)}`
+        ? { ask: "nodeIncidents", node }
         : null;
-    if (!path) return;
-    // Por una promesa propia: una llamada que revienta en el acto (o un `api`
-    // de prueba que no contesta nada) acaba en el `catch`, no tumba el doc.
-    void Promise.resolve()
-      .then(() => api.get<APIResponse<IncidentListData>>(path, true))
-      .then((res) => alive && setItems(res?.success ? (res.data?.incidents ?? []) : []))
+    if (!question) return;
+    askOrg<IncidentSummary[]>(question)
+      .then((found) => alive && setItems(found))
       .catch(() => alive && setItems([]));
     return () => {
       alive = false;
@@ -78,15 +74,14 @@ export default function IncidentList({
 function IncidentRow({ item }: { item: IncidentSummary }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
-  const [detail, setDetail] = useState<Incident | null>(null);
+  const [detail, setDetail] = useState<IncidentDetail | null>(null);
   const isOpen = item.status === "open";
 
   const toggle = () => {
     setOpen((v) => !v);
     if (!detail) {
-      void Promise.resolve()
-        .then(() => api.get<APIResponse<Incident>>(`/api/v1/incidents/${encodeURIComponent(item.id)}`, true))
-        .then((res) => res?.success && res.data && setDetail(res.data))
+      askOrg<IncidentDetail>({ ask: "incident", id: item.id })
+        .then(setDetail)
         .catch(() => {});
     }
   };

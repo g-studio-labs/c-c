@@ -6,16 +6,19 @@
 //! `app/src/components/tree/SpacesNavigator.tsx`.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::ApiError;
 use crate::nav::NodeKind;
 use crate::texts::{error_phrase, text, text_count, text_with, Locale};
-use crate::Core;
+use crate::{AskError, Core};
 
 /// Una lista de tareas, con sus cuentas. Espejo de `domain.ListSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ListSummary {
@@ -32,19 +35,23 @@ pub struct ListSummary {
 
 /// Una carpeta: listas y más carpetas. Espejo de `domain.FolderTree`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct FolderTree {
     pub id: String,
     pub name: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub folders: Vec<FolderTree>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub lists: Vec<ListSummary>,
 }
 
 /// Quién está en un espacio. Espejo de `domain.SpacePerson`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SpacePerson {
@@ -58,6 +65,7 @@ pub struct SpacePerson {
 
 /// Un espacio entero. Espejo de `domain.SpaceTree`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct SpaceTree {
@@ -75,10 +83,13 @@ pub struct SpaceTree {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub folders: Vec<FolderTree>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub lists: Vec<ListSummary>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub people: Vec<SpacePerson>,
 }
 
@@ -92,6 +103,7 @@ impl SpaceTree {
 /// Lo que se sabe del documento de un nodo sin cargarlo. Espejo de
 /// `domain.DocMark`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DocMark {
@@ -293,8 +305,10 @@ pub fn list_step_body(spaces: &[SpaceTree], id: &str, up: bool) -> Option<serde_
 /// Dónde cae un nodo soltado sobre otro: antes, después (hermanos) o dentro
 /// (sólo una carpeta). Son las tres zonas de `Reorderable` en
 /// `SpacesNavigator.tsx`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "lowercase")]
 pub enum DropWhere {
     Before,
     After,
@@ -567,6 +581,7 @@ pub fn doc_key(kind: NodeKind, id: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct TreeState {
@@ -583,6 +598,13 @@ pub struct TreeState {
     /// organización, por id de nodo. Lo demás sigue la regla de `tree_rows`.
     #[serde(default)]
     pub decided: HashMap<String, bool>,
+    /// The organization's general room: a channel with no tasks, so it is not
+    /// among `spaces`. For whoever lists the channels from the tree.
+    #[serde(default)]
+    pub general: Option<SpaceTree>,
+    /// `error` whole: its code finds the phrase, its status says if it is the server.
+    #[serde(default)]
+    pub failure: Option<AskError>,
 }
 
 impl TreeState {
@@ -592,6 +614,9 @@ impl TreeState {
     }
 }
 
+/// How long the counts wait for the burst to end: tidying a board is one.
+const RECOUNT_AFTER: Duration = Duration::from_millis(800);
+
 /// El árbol de este core.
 pub struct Tree {
     pub(crate) core: Core,
@@ -599,13 +624,13 @@ pub struct Tree {
 
 impl Core {
     pub fn tree(&self) -> Tree {
-        Tree { core: self.clone() }
+        Tree { core: self.seated() }
     }
 }
 
 impl Tree {
     pub fn state(&self) -> TreeState {
-        self.core.inner.tree.lock().expect("tree lock").clone()
+        self.core.own().tree.lock().expect("tree lock").clone()
     }
 
     /// El espacio del que cuelga un nodo (él mismo, si es un espacio).
@@ -615,11 +640,15 @@ impl Tree {
 
     pub(crate) fn update(&self, change: impl FnOnce(&mut TreeState)) {
         let state = {
-            let mut state = self.core.inner.tree.lock().expect("tree lock");
+            let mut state = self.core.own().tree.lock().expect("tree lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.tree_changed(state);
+        self.core.tell(|to| to.tree_changed(state));
+    }
+
+    pub(crate) fn forget(&self) {
+        self.update(|state| *state = TreeState::default());
     }
 
     pub async fn load(&self, org_id: &str) {
@@ -632,10 +661,12 @@ impl Tree {
             if state.org_id.as_deref() != Some(org_id) {
                 state.spaces = Vec::new();
                 state.doc_marks = HashMap::new();
+                state.general = None;
             }
             state.org_id = Some(org_id.to_string());
             state.loading = true;
             state.error = None;
+            state.failure = None;
         });
         let path = format!("/api/v1/task-spaces/?orgId={org_id}");
         let answer = self.core.get::<Vec<SpaceTree>>(&path).await;
@@ -655,8 +686,11 @@ impl Tree {
                 if stale {
                     return;
                 }
+                let (general, spaces): (Vec<_>, Vec<_>) = spaces.into_iter().partition(SpaceTree::is_general);
+                self.core.open_list().tree_arrived(&spaces);
                 self.update(|state| {
-                    state.spaces = spaces.into_iter().filter(|space| !space.is_general()).collect();
+                    state.general = general.into_iter().next();
+                    state.spaces = spaces;
                     state.loading = false;
                 });
                 // El ámbito de «Mi trabajo» es un nodo de este árbol: con
@@ -668,9 +702,26 @@ impl Tree {
             Err(_) if stale => {}
             Err(error) => self.update(|state| {
                 state.error = Some(error.to_string());
+                state.failure = Some((&error).into());
                 state.loading = false;
             }),
         }
+    }
+
+    /// Something happened to a task, and every list carries its own counts:
+    /// the tree is asked for again once the burst is over. Only if there is a
+    /// tree to correct.
+    pub(crate) fn recount_soon(&self) {
+        let Some(org_id) = self.state().org_id else { return };
+        let turn = self.core.own().tree_recounts.fetch_add(1, Ordering::SeqCst) + 1;
+        let tree = self.core.tree();
+        crate::rt::spawn(async move {
+            crate::rt::sleep(RECOUNT_AFTER).await;
+            let latest = tree.core.own().tree_recounts.load(Ordering::SeqCst) == turn;
+            if latest && tree.state().org_id.as_deref() == Some(org_id.as_str()) {
+                tree.load(&org_id).await;
+            }
+        });
     }
 
     /// Trae qué nodos tienen documento.
@@ -705,8 +756,11 @@ impl Tree {
     }
 
     /// La organización cargada, para quien puede cambiar su árbol.
+    ///
+    /// Where the organizations are not loaded here (the Tauri app) the role is
+    /// not known, and the server is the one to say.
     pub(crate) fn editable_org(&self) -> Result<String, TreeEditError> {
-        if !self.can_edit() {
+        if !self.can_edit() && !self.core.orgs().state().orgs.is_empty() {
             return Err(TreeEditError::ReadOnly);
         }
         self.state().org_id.ok_or(TreeEditError::NoOrganization)
@@ -761,7 +815,13 @@ impl Tree {
         if !self.can_open_general_room() {
             return Err(TreeEditError::ReadOnly);
         }
-        let org_id = self.state().org_id.ok_or(TreeEditError::NoOrganization)?;
+        self.ask_for_general_room().await
+    }
+
+    /// The same without looking at whether it is offered: for a screen that
+    /// knows its channels some other way. The server says no on its own.
+    pub(crate) async fn ask_for_general_room(&self) -> Result<(), TreeEditError> {
+        let org_id = self.editable_org()?;
         let body = serde_json::json!({ "orgId": org_id });
         self.core.call_ok("POST", "/api/v1/task-spaces/general", Some(body)).await?;
         self.reload_after_edit(&org_id).await;
@@ -775,8 +835,8 @@ impl Tree {
     /// folders` con `{name, parentFolderId}` y `…/lists` con `{name,
     /// folderId}`, con `null` cuando cuelga del espacio (`createFolder` y
     /// `createList` en `tasks.store.ts`). Dentro de una lista no se crea
-    /// nada, y un espacio no se crea dentro de otro.
-    pub async fn create_in(&self, parent: NodeKind, parent_id: &str, child: NodeKind, name: &str) -> Result<(), TreeEditError> {
+    /// nada, y un espacio no se crea dentro de otro. Contesta su id.
+    pub async fn create_in(&self, parent: NodeKind, parent_id: &str, child: NodeKind, name: &str) -> Result<String, TreeEditError> {
         let org_id = self.editable_org()?;
         let name = clean_node_name(name)?;
         let spaces = self.state().spaces;
@@ -791,9 +851,19 @@ impl Tree {
             NodeKind::List => ("lists", serde_json::json!({ "name": name, "folderId": folder_id })),
             NodeKind::Space => return Err(TreeEditError::NodeGone),
         };
-        self.core.call_ok("POST", &format!("/api/v1/task-spaces/{}/{route}", space.id), Some(body)).await?;
+        #[derive(Deserialize)]
+        struct Created {
+            #[serde(default)]
+            id: String,
+        }
+        // The id is a courtesy: the node exists whether or not it comes.
+        let reply = self.core.request("POST", &format!("/api/v1/task-spaces/{}/{route}", space.id), Some(body.to_string()), true).await?;
+        let created = match crate::session::unwrap_data::<Created>(&reply) {
+            Err(error) if reply.status >= 400 => return Err(error.into()),
+            created => created.ok(),
+        };
         self.reload_after_edit(&org_id).await;
-        Ok(())
+        Ok(created.map(|created| created.id).unwrap_or_default())
     }
 
     /// Le cambia el nombre a un nodo. El mismo nombre que ya tiene no se

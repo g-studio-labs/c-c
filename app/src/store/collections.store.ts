@@ -1,14 +1,11 @@
 import { create } from "zustand";
-import { api } from "@/lib/api";
-import type { APIResponse } from "@/types/auth";
+import { ask } from "@/lib/core/tasks";
 import type {
   CollectionDetail,
   CollectionMeta,
   ShareInfo,
 } from "@/types/collections";
-import type { KeyValue, RequestNode, RequestTreeNode } from "@/store/requests.store";
-
-const SAVE_DEBOUNCE_MS = 600;
+import type { RequestNode, RequestTreeNode } from "@/store/requests.store";
 
 const newId = (): string => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -17,27 +14,11 @@ const newId = (): string => {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 };
 
-// Module-level debounce timers — one per collection. Kept outside zustand state
-// so updating them doesn't trigger re-renders.
-const saveTimers: Record<string, ReturnType<typeof setTimeout>> = {};
-
-// Backend serializes request nodes with json:",omitempty" historically, so
-// empty fields are missing in the response. Fill them in defensively so
-// renderers can safely call .url.trim() / .headers.map() etc.
-function normalizeTreeNodes(nodes: RequestTreeNode[]): RequestTreeNode[] {
-  return nodes.map((n) => {
-    if (n.type !== "request") return n;
-    const r = n as Partial<RequestNode> & RequestTreeNode;
-    return {
-      ...r,
-      method: r.method ?? "GET",
-      url: r.url ?? "",
-      headers: Array.isArray(r.headers) ? r.headers : [],
-      body: r.body ?? "",
-    } as RequestNode;
-  });
-}
-
+/**
+ * Las colecciones compartidas del cliente HTTP. Pedirlas, guardarlas y juntar
+ * una ráfaga de cambios en un solo guardado lo hace el core
+ * (`core/src/collections.rs`); aquí queda el árbol que se está editando.
+ */
 interface CollectionsState {
   collections: CollectionMeta[];
   loading: boolean;
@@ -66,7 +47,7 @@ interface CollectionsState {
   clearActive: () => void;
 
   // Writes — collection level. orgId set → org "shared folder"; omit → personal.
-  createCollection: (name: string, description?: string, orgId?: string | null) => Promise<CollectionMeta>;
+  createCollection: (name: string, orgId?: string | null) => Promise<CollectionMeta>;
   deleteCollection: (id: string) => Promise<void>;
   renameCollection: (id: string, name: string) => Promise<void>;
 
@@ -112,12 +93,7 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
   fetchCollections: async () => {
     set({ loading: true, error: null });
     try {
-      const res = await api.get<APIResponse<CollectionMeta[]>>(
-        "/api/v1/collections/",
-        true,
-      );
-      if (!res.success) throw new Error(res.error ?? "Failed to load");
-      set({ collections: res.data ?? [] });
+      set({ collections: await ask<CollectionMeta[]>({ ask: "collections" }) });
     } catch (e) {
       set({ error: e instanceof Error ? e.message : String(e) });
     } finally {
@@ -132,15 +108,11 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
       treeError: { ...s.treeError, [collectionId]: null },
     }));
     try {
-      const res = await api.get<APIResponse<CollectionDetail>>(
-        `/api/v1/collections/${collectionId}`,
-        true,
-      );
-      if (!res.success || !res.data) throw new Error(res.error ?? "Failed to load tree");
+      const { collection, nodes } = await ask<CollectionDetail>({ ask: "collection", id: collectionId });
       set((s) => ({
-        treeNodes: { ...s.treeNodes, [collectionId]: normalizeTreeNodes(res.data!.nodes) },
+        treeNodes: { ...s.treeNodes, [collectionId]: nodes },
         collections: s.collections.map((c) =>
-          c.id === collectionId ? { ...c, ...res.data!.collection } : c,
+          c.id === collectionId ? { ...c, ...collection } : c,
         ),
       }));
     } catch (e) {
@@ -192,25 +164,17 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
 
   // ─── Collection-level writes ───────────────────────────────────────────
 
-  createCollection: async (name, description = "", orgId = null) => {
-    const res = await api.post<APIResponse<CollectionMeta>>(
-      "/api/v1/collections/",
-      { name, description, orgId: orgId || undefined },
-      true,
-    );
-    if (!res.success || !res.data) throw new Error(res.error ?? "Create failed");
+  createCollection: async (name, orgId = null) => {
+    const created = await ask<CollectionMeta>({ ask: "createCollection", name, orgId });
     set((s) => ({
-      collections: [res.data!, ...s.collections],
-      treeNodes: { ...s.treeNodes, [res.data!.id]: [] },
+      collections: [created, ...s.collections],
+      treeNodes: { ...s.treeNodes, [created.id]: [] },
     }));
-    return res.data;
+    return created;
   },
 
   deleteCollection: async (id) => {
-    const res = await api.delete<APIResponse<unknown>>(
-      `/api/v1/collections/${id}`,
-    );
-    if (!res.success) throw new Error(res.error ?? "Delete failed");
+    await ask({ ask: "deleteCollection", id });
     set((s) => {
       const drop = <T>(rec: Record<string, T>) => {
         const copy = { ...rec };
@@ -241,15 +205,10 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
       collections: s.collections.map((c) => (c.id === id ? { ...c, name } : c)),
     }));
     try {
-      const res = await api.put<APIResponse<CollectionMeta>>(
-        `/api/v1/collections/${id}`,
-        { name, description },
-        true,
-      );
-      if (!res.success || !res.data) throw new Error(res.error ?? "Rename failed");
+      const renamed = await ask<CollectionMeta>({ ask: "renameCollection", id, name, description });
       set((s) => ({
         collections: s.collections.map((c) =>
-          c.id === id ? { ...c, ...res.data! } : c,
+          c.id === id ? { ...c, ...renamed } : c,
         ),
       }));
     } catch (e) {
@@ -406,52 +365,8 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
 
   // ─── Save plumbing ────────────────────────────────────────────────────
 
-  scheduleSave: (collectionId) => {
-    if (saveTimers[collectionId]) clearTimeout(saveTimers[collectionId]);
-    saveTimers[collectionId] = setTimeout(() => {
-      delete saveTimers[collectionId];
-      void get().flushSave(collectionId);
-    }, SAVE_DEBOUNCE_MS);
-  },
-
-  flushSave: async (collectionId) => {
-    const nodes = get().treeNodes[collectionId];
-    if (!nodes) return;
-    set((s) => ({
-      savingCollections: { ...s.savingCollections, [collectionId]: true },
-      saveErrors: { ...s.saveErrors, [collectionId]: null },
-    }));
-    try {
-      const res = await api.put<APIResponse<RequestTreeNode[]>>(
-        `/api/v1/collections/${collectionId}/tree`,
-        { nodes },
-        true,
-      );
-      if (!res.success) throw new Error(res.error ?? "Save failed");
-      set((s) => ({
-        // Trust the server's return as the new canonical tree
-        treeNodes: { ...s.treeNodes, [collectionId]: res.data ?? nodes },
-        lastSavedAt: { ...s.lastSavedAt, [collectionId]: Date.now() },
-        // Also bump updatedAt locally so the sidebar list reorders
-        collections: s.collections.map((c) =>
-          c.id === collectionId
-            ? { ...c, updatedAt: new Date().toISOString() }
-            : c,
-        ),
-      }));
-    } catch (e) {
-      set((s) => ({
-        saveErrors: {
-          ...s.saveErrors,
-          [collectionId]: e instanceof Error ? e.message : String(e),
-        },
-      }));
-    } finally {
-      set((s) => ({
-        savingCollections: { ...s.savingCollections, [collectionId]: false },
-      }));
-    }
-  },
+  scheduleSave: (collectionId) => void save(collectionId, false),
+  flushSave: (collectionId) => save(collectionId, true),
 
   promoteToRemote: async (name, nodes) => {
     // 1) Create empty remote collection.
@@ -478,32 +393,37 @@ export const useCollectionsStore = create<CollectionsState>()((set, get) => ({
 
   // ─── Shares ───────────────────────────────────────────────────────────
 
-  listShares: async (id) => {
-    const res = await api.get<APIResponse<ShareInfo[]>>(
-      `/api/v1/collections/${id}/shares`,
-      true,
-    );
-    if (!res.success) throw new Error(res.error ?? "Failed to load shares");
-    return res.data ?? [];
-  },
-
-  share: async (id, username, permission) => {
-    const res = await api.post<APIResponse<ShareInfo>>(
-      `/api/v1/collections/${id}/shares`,
-      { username, permission },
-      true,
-    );
-    if (!res.success || !res.data) throw new Error(res.error ?? "Share failed");
-    return res.data;
-  },
-
-  unshare: async (id, userId) => {
-    const res = await api.delete<APIResponse<unknown>>(
-      `/api/v1/collections/${id}/shares/${userId}`,
-    );
-    if (!res.success) throw new Error(res.error ?? "Revoke failed");
-  },
+  listShares: (id) => ask<ShareInfo[]>({ ask: "collectionShares", id }),
+  share: (id, username, permission) => ask<ShareInfo>({ ask: "shareCollection", id, username, permission }),
+  unshare: (id, userId) => ask({ ask: "unshareCollection", id, userId }),
 }));
 
-// Keep KeyValue in scope for type inference of patch args
-export type { KeyValue };
+/**
+ * Guarda el árbol: `now`, sin esperar a que acabe la ráfaga. Sólo contesta el
+ * último guardado de cada ráfaga; a los demás los adelantó otro, y lo que
+ * digan ya es viejo.
+ */
+async function save(id: string, now: boolean) {
+  const nodes = useCollectionsStore.getState().treeNodes[id];
+  if (!nodes) return;
+  const note = (saving: boolean, error: string | null) =>
+    useCollectionsStore.setState((s) => ({
+      savingCollections: { ...s.savingCollections, [id]: saving },
+      saveErrors: { ...s.saveErrors, [id]: error },
+    }));
+  note(true, null);
+  try {
+    const saved = await ask<RequestTreeNode[] | null>({ ask: "saveCollection", id, nodes, now });
+    if (!saved) return;
+    note(false, null);
+    useCollectionsStore.setState((s) => ({
+      // Trust the server's return as the new canonical tree
+      treeNodes: { ...s.treeNodes, [id]: saved },
+      lastSavedAt: { ...s.lastSavedAt, [id]: Date.now() },
+      // Also bump updatedAt locally so the sidebar list reorders
+      collections: s.collections.map((c) => (c.id === id ? { ...c, updatedAt: new Date().toISOString() } : c)),
+    }));
+  } catch (e) {
+    note(false, e instanceof Error ? e.message : String(e));
+  }
+}

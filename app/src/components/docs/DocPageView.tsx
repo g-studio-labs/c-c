@@ -7,13 +7,14 @@ import { VersionMenu } from "@/components/docs/DocHistory";
 import DocToc from "@/components/docs/DocToc";
 import { docLinks } from "@/components/docs/doc-links";
 import { useTrashPage } from "@/components/docs/use-trash-page";
+import NotSaved from "@/components/docs/NotSaved";
 import SaveChip from "@/components/docs/SaveChip";
 import Markdown from "@/components/markdown/Markdown";
 import SectionDecisionsMark from "@/components/docs/SectionDecisionsMark";
 import { scrollToSection } from "@/lib/doc-sections";
 import MarkdownEditor from "@/components/markdown/MarkdownEditor";
 import { Button } from "@/components/ui/button";
-import { useAutoguardado } from "@/hooks/use-autoguardado";
+import { originOf, saveInOrder, useAutoguardado } from "@/hooks/use-autoguardado";
 import { codigoDe } from "@/lib/api";
 import { useT, type MessageKey } from "@/lib/i18n";
 import { useDocPages } from "@/store/doc-pages.store";
@@ -68,9 +69,15 @@ export default function DocPageView({
   const [editando, setEditando] = useState(false);
   const [borrador, setBorrador] = useState("");
   const [chocado, setChocado] = useState(false);
+  /** Por qué el servidor no lo guardó: sin esto, «Sin guardar» no dice qué hacer. */
+  const [refused, setRefused] = useState<string | null>(null);
   /** De qué página y de qué versión salió el borrador. Ver `DocTabs`. */
-  const paginaDelBorrador = useRef<string | undefined>(undefined);
-  const hashDelBorrador = useRef<string | undefined>(undefined);
+  const origin = useRef(originOf<{ owner: typeof owner; id: string } | null>(null));
+  const inside = useRef(true);
+  useEffect(() => {
+    inside.current = true;
+    return () => void (inside.current = false);
+  }, []);
 
   // La sección a la que lleva un enlace (ver DocTabs).
   const requestedSection = useDocPages((s) => s.requestedSection);
@@ -82,20 +89,25 @@ export default function DocPageView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedSection, page?.body, editando]);
 
-  const { estado, adoptar } = useAutoguardado(
+  const { estado, adoptar, flush } = useAutoguardado(
     borrador,
     async (texto) => {
-      const id = paginaDelBorrador.current;
-      if (!id) return;
+      const from = origin.current;
+      if (!from.place) return;
       try {
-        hashDelBorrador.current = await savePage(owner, id, { body: texto }, hashDelBorrador.current);
+        await saveInOrder(from, (to, hash) => savePage(to!.owner, to!.id, { body: texto }, hash));
+        if (origin.current === from) setRefused(null);
       } catch (e) {
+        // Of a page that is not the one on the screen any more.
+        if (origin.current !== from || !inside.current) return void toast.error(t("work:docs.errSave"), { description: String((e as Error)?.message ?? e) });
         // Alguien —o un agente por MCP— guardó esta página mientras se
         // escribía. El borrador se queda; se para el autoguardado.
         if (codigoDe(e) === "doc-page-conflict") {
+          setRefused(null);
           setChocado(true);
-          return;
+          return false;
         }
+        setRefused(codigoDe(e) ? (e as Error).message : null);
         throw e;
       }
     },
@@ -106,6 +118,7 @@ export default function DocPageView({
   useEffect(() => {
     setEditando(false);
     setChocado(false);
+    setRefused(null);
   }, [page?.id]);
 
   // Adoptar lo guardado, nunca encima de lo que se escribe.
@@ -113,10 +126,10 @@ export default function DocPageView({
     if (editando || !page) return;
     setBorrador(page.body);
     setTitulo(page.title);
-    paginaDelBorrador.current = page.id;
-    hashDelBorrador.current = page.bodyHash;
+    // Antes de cambiar el origen: lo que quede por mandar es del de antes.
     adoptar(page.body);
-  }, [page, editando, adoptar]);
+    origin.current = originOf({ owner: { kind, id: ownerId }, id: page.id }, page.bodyHash);
+  }, [page, editando, adoptar, kind, ownerId]);
 
   if (loading && !view) {
     return (
@@ -136,11 +149,21 @@ export default function DocPageView({
     }
   };
 
+  const discard = () => {
+    // Antes de apagar el editor, que manda lo que quede sin guardar.
+    setBorrador(page.body);
+    adoptar(page.body);
+    setChocado(false);
+    setRefused(null);
+    setEditando(false);
+    void openPage(owner, page.id);
+  };
+
   // Una plantilla se escribe ya y se abre el editor encima: lo que da es la
   // estructura, y lo siguiente que se hace es rellenarla.
   const usarPlantilla = async (cuerpo: string) => {
     try {
-      hashDelBorrador.current = await savePage(owner, page.id, { body: cuerpo }, hashDelBorrador.current);
+      await saveInOrder(origin.current, (_, hash) => savePage(owner, page.id, { body: cuerpo }, hash));
       setBorrador(cuerpo);
       adoptar(cuerpo);
       setEditando(true);
@@ -194,26 +217,16 @@ export default function DocPageView({
                   placeholder={t("work:docs.pagePlaceholder")}
                   autoFocus
                 />
-                {chocado && (
-                  <div className="rounded-md border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-xs">
-                    <p className="font-medium text-foreground">{t("work:docs.conflict")}</p>
-                    <p className="mt-0.5 text-muted-foreground">{t("work:docs.conflictWhy")}</p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-2 h-6 text-xs"
-                      onClick={() => {
-                        setChocado(false);
-                        setEditando(false);
-                        void openPage(owner, page.id);
-                      }}
-                    >
-                      {t("work:docs.discardAndReload")}
-                    </Button>
-                  </div>
+                {(chocado || refused) && (
+                  <NotSaved
+                    title={t(chocado ? "work:docs.conflict" : "work:docs.errSave")}
+                    why={refused ?? t("work:docs.conflictWhy")}
+                    busy={estado === "guardando"}
+                    onDiscard={discard}
+                  />
                 )}
                 <div className="flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setEditando(false)}>
+                  <Button size="sm" variant="outline" disabled={chocado} onClick={() => void flush().then((wentIn) => wentIn && setEditando(false))}>
                     {t("work:docs.done")}
                   </Button>
                   <SaveChip estado={estado} />

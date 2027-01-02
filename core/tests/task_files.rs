@@ -1,6 +1,9 @@
 //! Los ficheros de una tarea, contra un servidor de mentira. Cada prueba
 //! dice la rotura que atrapa, comprobada rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -131,7 +134,7 @@ fn an_upload_carries_the_file_whole() {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn attachment(id: &str, url: &str, comment: Value) -> Value {
@@ -216,7 +219,7 @@ async fn a_file_comes_whole_and_asked_with_the_session() {
 /// pedirlo sin la sesión, u otro adjunto.
 #[tokio::test]
 async fn saving_a_file_writes_it_as_it_arrives() {
-    let envelope = |data: Value| json!({ "success": true, "data": data }).to_string();
+    let envelope = |data: Value| envelope::envelope(&data).to_string();
     let files = json!([attachment("a1", RAW, Value::Null)]);
     let canned = vec![("/api/v1/tasks/t1".to_string(), envelope(detail(files))), ("/api/v1/task-lists/l1/statuses".to_string(), envelope(json!([])))];
     let server = by_hand::serve(RAW, canned).await;

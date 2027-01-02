@@ -3,6 +3,8 @@
 //! El core no sabe qué pinta: avisa por este trait, y cada plataforma lo
 //! convierte en lo suyo (un evento de Tauri, un `StateFlow`, un `@Published`).
 
+use crate::activity::ActivityState;
+use crate::call_lists::CallListsState;
 use crate::chat::ThreadState;
 use crate::comms::CommsState;
 use crate::counters::CountersState;
@@ -11,9 +13,11 @@ use crate::inbox::InboxState;
 use crate::mywork::MyWorkState;
 use crate::notes::NotesState;
 use crate::notice::Announcement;
+use crate::open_list::OpenListState;
 use crate::org_skills::OrgSkillsState;
 use crate::overview::OverviewState;
 use crate::orgs::OrgsState;
+#[cfg(feature = "servers")]
 use crate::platform::PlatformState;
 use crate::requests::RequestsState;
 use crate::tree::TreeState;
@@ -21,6 +25,8 @@ use crate::session::Session;
 use crate::stream::{ConnectionState, ServerEvent};
 use crate::task::TaskState;
 use crate::voice::VoiceState;
+use crate::users::UsersState;
+use crate::org_admin::InvitationsState;
 use crate::wall::WallState;
 
 pub trait Listener: Send + Sync {
@@ -39,8 +45,22 @@ pub trait Listener: Send + Sync {
     /// Organization skills catalog or inspected skill detail changed.
     fn org_skills_changed(&self, _state: OrgSkillsState) {}
 
+    /// The people of the platform changed: only for a superadmin.
+    fn users_changed(&self, _state: UsersState) {}
+
+    /// The invitations waiting for whoever is in changed.
+    fn invitations_changed(&self, _state: InvitationsState) {}
+
     /// Llegó el árbol de espacios, o se vació al cambiar de organización.
     fn tree_changed(&self, _state: TreeState) {}
+
+    /// The board of the open list changed: another one was picked, it arrived,
+    /// or a card moved.
+    fn open_list_changed(&self, _state: OpenListState) {}
+
+    /// The activity changed: a page arrived, or a run or a deployment moved.
+    /// `None` is that nobody has it open.
+    fn activity_changed(&self, _state: Option<ActivityState>) {}
 
     /// La documentación abierta cambió: se abrió, llegó, se cambió de
     /// pestaña o se cerró.
@@ -49,6 +69,9 @@ pub trait Listener: Send + Sync {
     /// Notas cambió: llegó el árbol o una nota, se escribe en una, se
     /// abrió o se cerró la pantalla.
     fn notes_changed(&self, _state: NotesState) {}
+
+    /// One piece of the documents and notes that save by themselves changed.
+    fn library_changed(&self, _state: crate::LibraryChange) {}
 
     /// La tarea abierta cambió: se abrió, llegó, se editó o se cerró.
     fn task_changed(&self, _state: TaskState) {}
@@ -90,8 +113,13 @@ pub trait Listener: Send + Sync {
     /// quién anda por los canales.
     fn voice_changed(&self, _state: VoiceState) {}
 
+    /// The lists around the calls changed: what was recorded in a channel, its
+    /// calls with guests, or the meetings of the organization.
+    fn call_lists_changed(&self, _state: CallListsState) {}
+
     /// Plataforma cambió: llegaron los servidores, se entró en uno, o se
     /// cambió de organización.
+    #[cfg(feature = "servers")]
     fn platform_changed(&self, _state: PlatformState) {}
 
     /// La conexión con el servidor cambió: para el aviso de «sin conexión».

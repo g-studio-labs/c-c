@@ -29,10 +29,12 @@ const legacy = JSON.stringify({
   version: 0,
 });
 
+const noOrgPieces = { orgs: { orgs: [], currentOrgId: null, loading: false, error: null, rights: {} } };
+
 /** Un core de mentira: contesta a cada comando lo que se le diga. */
 function core(answers: Record<string, unknown>) {
   invoke.mockImplementation((command: string) =>
-    command in answers ? Promise.resolve(answers[command]) : Promise.resolve(null),
+    Promise.resolve(command in answers ? answers[command] : command === "org_state" ? noOrgPieces : null),
   );
 }
 
@@ -76,17 +78,8 @@ describe("los tokens del escritorio", () => {
       }),
     );
     // Y la pantalla no se queda con el de refresh ni en memoria.
-    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(JSON.stringify(useAuthStore.getState())).not.toContain('"refresh"');
     expect(useAuthStore.getState().accessToken).toBe("access");
-  });
-
-  it("en la web sigue guardándolos, que ahí no hay core", async () => {
-    const { useAuthStore } = await import("@/store/auth.store");
-
-    useAuthStore.getState().setAuth(ana, "access", "refresh");
-
-    expect(localStorage.getItem("cac-auth")).toContain("refresh");
-    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("no arranca con el par que dejó una versión anterior", async () => {
@@ -97,7 +90,7 @@ describe("los tokens del escritorio", () => {
 
     // Puede ser un refresh ya rotado: quien manda es el core.
     expect(useAuthStore.getState().accessToken).toBeNull();
-    expect(useAuthStore.getState().refreshToken).toBeNull();
+    expect(JSON.stringify(useAuthStore.getState())).not.toContain("old-");
   });
 });
 
@@ -161,7 +154,7 @@ describe("el arranque de la sesión", () => {
     invoke.mockImplementation((command: string) =>
       command === "core_adopt_session"
         ? Promise.reject("storage: disk full")
-        : Promise.resolve({ session: null, accessToken: null }),
+        : Promise.resolve(command === "org_state" ? noOrgPieces : { session: null, accessToken: null }),
     );
     const { startCoreSession } = await import("./core-session");
 
@@ -195,6 +188,60 @@ describe("el arranque de la sesión", () => {
     listeners.get("core://session")!({ payload: { session: null, accessToken: null } });
     expect(useAuthStore.getState().session).toBeNull();
     expect(useAuthStore.getState().accessToken).toBeNull();
+  });
+});
+
+describe("the organizations of the desktop", () => {
+  const started = async (orgs: object) => {
+    desktop();
+    core({ core_session: { session: ana, accessToken: "access" }, org_state: { orgs: { ...noOrgPieces.orgs, ...orgs } } });
+    await (await import("./core-session")).startCoreSession();
+    return (await import("@/store/orgs.store")).useOrgsStore;
+  };
+  const asked = () => invoke.mock.calls.filter(([command]) => command === "org_ask").map(([, { ask }]) => ask);
+  const two = [{ id: "o1" }, { id: "o2" }];
+
+  // Breakages: asking the core again on every start for the one of before, and
+  // losing which one they were looking at when updating.
+  it("the one kept by a version of before is handed over, once", async () => {
+    localStorage.setItem("cac-orgs", '{"state":{"currentOrgId":"o2"},"version":0}');
+    await started({});
+    expect(asked()).toEqual([{ ask: "rememberedOrg", orgId: "o2" }]);
+    expect(localStorage.getItem("cac-orgs")).toBeNull();
+  });
+
+  // Breakage: an answer about the one of before, on its way while another is
+  // chosen, sending the screen back for a moment.
+  it("choosing one is not undone by what the core told before hearing it", async () => {
+    const orgs = await started({ orgs: two, currentOrgId: "o1" });
+    let heard = () => {};
+    invoke.mockImplementationOnce(() => new Promise<void>((resolve) => (heard = resolve)));
+    orgs.getState().setCurrentOrg("o2");
+    const tell = (currentOrgId: string) =>
+      listeners.get("core://orgs")!({ payload: { orgs: two, currentOrgId, loading: false, error: null, rights: {} } });
+    tell("o1");
+    expect(orgs.getState().currentOrgId).toBe("o2");
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    heard();
+    await vi.waitFor(async () => {
+      tell("o1");
+      expect(orgs.getState().currentOrgId).toBe("o1");
+    });
+  });
+
+  // Breakage: the question of the next organization overtaking the choice, and
+  // being answered about the one of before.
+  it("nothing is asked until the core heard which one was chosen", async () => {
+    const orgs = await started({ orgs: two, currentOrgId: "o1" });
+    let heard = () => {};
+    invoke.mockImplementationOnce(() => new Promise<void>((resolve) => (heard = resolve)));
+    orgs.getState().setCurrentOrg("o2");
+    const loading = orgs.getState().fetchOrgs();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(asked()).toEqual([{ ask: "lookAtOrg", orgId: "o2" }]);
+    heard();
+    await loading;
+    expect(asked()).toEqual([{ ask: "lookAtOrg", orgId: "o2" }, { ask: "loadOrgs" }]);
   });
 });
 
@@ -250,6 +297,22 @@ describe("las llamadas del escritorio", () => {
 
     await expect(api.get("/api/v1/tasks/")).rejects.toThrow("network-error");
     expect(markFail).toHaveBeenCalled();
+  });
+
+  it("quién está dentro se pregunta con el token que hay, sin pasar por la sesión del core", async () => {
+    desktop();
+    core({ core_session: { session: ana, accessToken: "access" }, api_request: { status: 200, body: '{"success":true,"data":{"id":"u1","username":"ana","superadmin":true}}' } });
+    const { startCoreSession } = await import("./core-session");
+    const { refreshSession } = await import("./api");
+    const { useAuthStore } = await import("@/store/auth.store");
+    await startCoreSession();
+
+    await refreshSession();
+
+    const [, { req }] = invoke.mock.calls.find(([command]) => command === "api_request")!;
+    expect(req.url).toMatch(/^https?:.*\/api\/v1\/auth\/me$/);
+    expect(req.headers).toEqual([["Authorization", "Bearer access"]]);
+    expect(useAuthStore.getState().session?.superadmin).toBe(true);
   });
 
   it("renovar a mano se le pide al core", async () => {

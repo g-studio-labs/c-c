@@ -1,52 +1,58 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
- * Salir en la web (barrido, 6-oct-2026). Un navegador puede ser de varios: al
- * salir no queda nada de la persona. Mutantes: borrar antes de dar de baja el
- * push (la baja va sin token); no recargar; borrar también tema e idioma;
- * dejar las notas o la sesión.
+ * Leaving on the web. A browser may be of several people: when one leaves
+ * nothing of theirs stays. Breakages it catches: emptying before the push is
+ * unsubscribed (it needs the token); not loading the page again; taking the
+ * theme and the language too; leaving the notes or the session; a page that
+ * reloads itself before it is emptied.
  */
-
-const orden: string[] = [];
-const { disablePush, revokeSession } = vi.hoisted(() => ({
-  disablePush: vi.fn(async () => {
-    orden.push(`push con token ${localStorage.getItem("access_token") ?? "—"}`);
-    return "off";
-  }),
-  revokeSession: vi.fn(async () => {
-    orden.push("refresh");
-  }),
-}));
+const order: string[] = [];
+const { disablePush } = vi.hoisted(() => ({ disablePush: vi.fn() }));
 vi.mock("@/lib/push", () => ({ disablePush }));
-vi.mock("@/lib/api", () => ({ revokeSession }));
 
+const { answers, say } = await import("@/test-core");
+const { startCoreSession } = await import("./core-session");
 const { leaveWeb } = await import("./leave-web");
 
+const ana = { id: "u1", username: "ana" };
+
 beforeEach(() => {
-  orden.length = 0;
+  order.length = 0;
+  disablePush.mockReset().mockImplementation(async () => {
+    order.push(`push with token ${localStorage.getItem("access_token") ?? "—"}`);
+    return "off";
+  });
   localStorage.clear();
-  for (const k of ["access_token", "cac-auth", "cac-notes", "cac-notifications", "cac-mywork", "cac-push-active", "cac-theme", "cac-locale", "otra-cosa"]) {
-    localStorage.setItem(k, "x");
+  for (const key of ["access_token", "cac-auth", "cac-notes", "cac-orgs", "cac-core:mywork", "cac-push-active", "cac-theme", "cac-locale", "something-else"]) {
+    localStorage.setItem(key, "x");
   }
 });
 
-describe("salir en la web", () => {
-  it("da de baja con el token puesto, olvida lo de la persona y recarga", async () => {
-    const reload = vi.fn(() => orden.push("recarga"));
-    await leaveWeb("r-1", reload);
-    expect(orden).toEqual(["push con token x", "refresh", "recarga"]);
-    expect(revokeSession).toHaveBeenCalledWith("r-1");
-    const quedan = Object.keys(localStorage).sort();
-    expect(quedan).toEqual(["cac-locale", "cac-theme", "otra-cosa"]);
+describe("leaving on the web", () => {
+  it("unsubscribes with the token on, closes the session, forgets and reloads", async () => {
+    answers.session = { session: ana, accessToken: "a" };
+    answers.logout = async () => {
+      say({ kind: "session", state: { session: null, accessToken: null } });
+      order.push(`core, with notes ${localStorage.getItem("cac-notes")}`);
+    };
+    await startCoreSession();
+
+    await leaveWeb(() => order.push("reload"));
+
+    expect(order).toEqual(["push with token x", "core, with notes x", "reload"]);
+    expect(Object.keys(localStorage).sort()).toEqual(["cac-locale", "cac-owner", "cac-theme", "something-else"]);
+    expect(localStorage.getItem("cac-owner")).toBe("-");
   });
 
-  it("un servidor que no contesta no deja a nadie dentro", async () => {
+  it("a server that does not answer keeps nobody in", async () => {
     vi.useFakeTimers();
     disablePush.mockImplementationOnce(() => new Promise(() => {}));
+    answers.logout = () => new Promise(() => {});
     const reload = vi.fn();
-    const p = leaveWeb("r-1", reload);
+    const left = leaveWeb(reload);
     await vi.advanceTimersByTimeAsync(10_000);
-    await p;
+    await left;
     expect(reload).toHaveBeenCalled();
     expect(localStorage.getItem("cac-auth")).toBeNull();
     vi.useRealTimers();

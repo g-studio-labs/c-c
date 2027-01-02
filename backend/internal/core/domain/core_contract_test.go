@@ -287,6 +287,46 @@ func TestTheCoreReadsWhatTheServerWrites(t *testing.T) {
 			LastAuthorID:   "u2",
 			OtherReadAt:    &day,
 		},
+		// A private group: its row, a line cac left in it, and who is in it. Its
+		// events are in `service/core_contract_test.go`, taken from the hub.
+		"dm_group_summary.json": DMSummary{
+			ConversationID: "g1",
+			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",
+			Name:           "Mudanza",
+			Unread:         2,
+			LastMessageAt:  &day,
+			LastBody:       "yo llevo la caja",
+			LastAuthorID:   "u2",
+			Kind:           DMKindGroup,
+			MemberCount:    3,
+			LastAuthorName: "Luis Mora",
+		},
+		"dm_group_line.json": DMMessageResponse{
+			ID:             "s1",
+			ConversationID: "g1",
+			AuthorUserID:   "u2",
+			AuthorName:     "Luis Mora",
+			CreatedAt:      day,
+			UpdatedAt:      day,
+			Reactions:      []ReactionSummary{},
+			Kind:           DMLineSystem,
+			Event: &DMGroupEvent{
+				Action:       DMGroupRenamed,
+				People:       []DMGroupPerson{{ID: "u1", Name: "Ana Pérez"}},
+				Name:         "Mudanza",
+				PreviousName: "Plan",
+			},
+		},
+		"dm_group_info.json": DMGroupInfo{
+			ConversationID: "g1",
+			OrgID:          "35d32154-922f-47dc-a6d9-051d4e78ae8a",
+			Kind:           DMKindGroup,
+			Name:           "Mudanza",
+			CreatedAt:      day,
+			Members: []DMGroupMember{{
+				UserID: "u2", Username: "luis", Name: "Luis Mora", AddedByID: "u2", JoinedAt: day, Owner: true, LastReadAt: &day,
+			}},
+		},
 		// La comunicación: una línea de un canal y una de un directo, con su
 		// cita y sus reacciones, la última línea de un canal para su fila en la
 		// lista, a quién se puede escribir y el aviso de que el otro leyó.
@@ -463,7 +503,7 @@ func fullTaskDetail(day time.Time) TaskDetail {
 		SubtaskCount: 3, SubtaskDone: 1, Tags: []TaskTag{tag}, Assignees: []UserSummary{ana},
 		UpdatedAt: at, Category: "bug", Area: "login", CreatedAt: at, Flow: FlowInternal,
 		Git:  &GitSummary{Branches: 1, PRs: 2, Commits: 3, PRBadge: PRStateOpen},
-		Keys: []string{"PROTEUS-165"},
+		Keys: []string{"PROTEUS-165"}, WaitingOn: []string{"Ana Pérez"},
 	}
 	link := TaskGitLink{
 		BaseModel: base("g1"), ItemID: "t1", RepoID: 7, RepoFullName: "g-studio-labs/c-c",

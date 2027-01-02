@@ -17,6 +17,7 @@ import { AlertCircle, CalendarDays, ChevronDown, Eye, EyeOff, FileText, Folder, 
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "sonner";
 import CopyId from "@/components/CopyId";
+import { codigoDe } from "@/lib/api";
 import { useReportsStore } from "@/store/reports.store";
 import KanbanBoard from "@/components/kanban/KanbanBoard";
 import ItemCalendar from "@/components/ItemCalendar";
@@ -130,16 +131,11 @@ export default function MyWork() {
   // El día con el que nace la tarea nueva, si se pidió desde un día del
   // calendario («+ Nueva tarea para este día»). Vacío desde el botón de arriba.
   const [createDue, setCreateDue] = useState("");
-  const setDueLocal = useMyWorkStore((s) => s.setDueLocal);
   // Cambiar una fecha desde el calendario se ve al instante y se deshace si el
-  // servidor no la acepta.
+  // servidor no la acepta: lo lleva el core.
+  const setDueDay = useTasksStore((s) => s.setDueDay);
   const reschedule = (id: string, dueAt: string | null) => {
-    const prev = setDueLocal(id, dueAt);
-    const patch = dueAt ? { dueAt } : { clearDueAt: true as const };
-    updateTask(id, patch).catch((e) => {
-      setDueLocal(id, prev ?? null);
-      toast.error(String(e));
-    });
+    setDueDay(id, dueAt?.slice(0, 10) ?? null).catch((e) => toast.error(String(e)));
   };
   const [params, setParams] = useSearchParams();
   useEffect(() => {
@@ -160,9 +156,7 @@ export default function MyWork() {
   // abrirlo. Abrirlo sin navegar deja el estado puesto y la pantalla igual.
   const openDocInTasks = useTasksStore((s) => s.openDoc);
   const navigate = useNavigate();
-  const statusesOf = useTasksStore((s) => s.statusesOf);
-  const moveTask = useTasksStore((s) => s.moveTask);
-  const updateTask = useTasksStore((s) => s.updateTask);
+  const moveToStatus = useTasksStore((s) => s.moveToStatus);
 
   /**
    * Arrastrar una tarjeta a otra columna, aquí, significa **cambiarle el estado
@@ -174,26 +168,17 @@ export default function MyWork() {
    * ahí no lo mueve de lista — eso sería una operación completamente distinta y
    * nadie la pidió arrastrando.
    *
-   * El id de la columna de destino se le **pregunta al servidor** en vez de
-   * componerlo aquí. Se podría: son `<listId>/<estado>`. Pero esa forma es una
-   * regla suya, y copiarla al cliente es cómo se acaba con dos versiones de la
-   * misma verdad — hoy mismo costó dos fallos con la API del SFU.
+   * Cuál es esa columna lo resuelve el core, preguntándoselo al servidor.
    */
   const moveToColumn = async (taskId: string, column: string) => {
     const t = visible.find((x) => x.id === taskId);
     if (!t || normalizeStatus(t.status) === column) return;
     try {
-      const columns = await statusesOf(t.listId);
-      const target = columns.find((c) => normalizeStatus(c.status) === column);
-      if (!target) {
-        throw new Error(i18next.t("common:crash.columnMissing", { column: column, list: t.listName }));
-      }
-      // Sin vecinos: se añade al final. Es el sitio menos sorprendente cuando
-      // la columna de la que vienes ni siquiera es del mismo tablero.
-      await moveTask(t.id, target.id, "", "");
-      await load(orgId);
+      await moveToStatus(t.id, column as ReportStatus);
     } catch (e) {
-      toast.error(String(e));
+      // La lista no tiene esa columna: se dice cuál y de quién.
+      const missing = codigoDe(e) === "column-missing";
+      toast.error(missing ? i18next.t("common:crash.columnMissing", { column, list: t.listName }) : String(e));
     }
   };
 

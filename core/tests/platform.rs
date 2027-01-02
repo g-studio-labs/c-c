@@ -3,6 +3,10 @@
 //! el backend (otro camino, mismo puerto): el servidor de la lista apunta a
 //! él. Cada prueba dice la rotura que atrapa, comprobada rompiendo el código
 //! (`/mutar`).
+#![cfg(feature = "servers")]
+
+#[path = "support/envelope.rs"]
+mod envelope;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -67,7 +71,7 @@ async fn rig() -> Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn org(id: &str) -> Value {
@@ -386,7 +390,7 @@ async fn adding_a_server_sends_the_org_and_joins_the_list() {
     Mock::given(method("POST"))
         .and(path("/api/v1/servers/"))
         .and(body_json(json!({ "orgId": "o1", "name": "prod-02", "host": "10.0.0.2", "sshUser": "root", "sshPort": 22, "agentPort": 9090, "type": "docker-swarm" })))
-        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "success": true, "data": created })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(envelope::envelope(&created)))
         .expect(1)
         .mount(&rig.server)
         .await;

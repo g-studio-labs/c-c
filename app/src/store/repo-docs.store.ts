@@ -1,11 +1,8 @@
 import { create } from "zustand";
 
-import { api } from "@/lib/api";
+import { askLibrary, isStale, nextTurn, paintPart } from "@/lib/core/library";
 import { openExternal } from "@/lib/platform";
-import { matchRepoBlobUrl } from "@/lib/repo-links";
 import { useOrgsStore } from "@/store/orgs.store";
-import { useAuthStore } from "@/store/auth.store";
-import type { APIResponse } from "@/types/auth";
 import type { RepoDoc, RepoDocsGroup } from "@/types/github";
 
 /**
@@ -33,8 +30,9 @@ interface RepoDocsState {
    * diez includes no hace diez peticiones cada vez que se pinta.
    */
   byUrl: Record<string, RepoDoc | null>;
-  /** `force`: otra vez aunque esté en la caché (tras un push). */
-  lookup: (url: string, force?: boolean) => Promise<RepoDoc | null>;
+  lookup: (url: string) => Promise<RepoDoc | null>;
+  /** In another organization the same address may be something else. */
+  forgetLinks: () => void;
   /**
    * Abrir un .md del repo desde donde no hay router (`openInternalRef`, el
    * chat, un include): se apunta aquí la ruta y `RepoDocNavigator`, dentro
@@ -45,57 +43,31 @@ interface RepoDocsState {
   takeRoute: () => string | null;
   /** Una URL de GitHub de un .md: en cac si está copiado; si no, en GitHub. */
   openByUrl: (url: string) => void;
-  /**
-   * Cambiaron los .md de un repo (evento `repo-docs:changed`): se vuelve a
-   * pedir lo de ese espacio, el fichero abierto si es de ese repo y los
-   * includes que lo citan. Sólo eso: un push no recarga el resto de la org.
-   */
-  refreshRepo: (spaceId: string, repoId: number) => void;
 }
 
-const inFlight = new Map<string, Promise<void>>();
+/** The last file opened or closed here: see `nextTurn`. */
+let turn = 0;
 
 export const useRepoDocs = create<RepoDocsState>()((set, get) => ({
   bySpace: {},
   open: null,
 
-  fetchSpace: (spaceId, force = false) => {
-    if (!force && get().bySpace[spaceId]) return Promise.resolve();
-    const running = inFlight.get(spaceId);
-    if (running) return running;
-    const p = api
-      .get<APIResponse<RepoDocsGroup[]>>(`/api/v1/repo-docs?spaceId=${encodeURIComponent(spaceId)}`)
-      .then((res) => {
-        const groups = Array.isArray(res.data) ? res.data : [];
-        set((s) => ({ bySpace: { ...s.bySpace, [spaceId]: groups } }));
-      })
-      .finally(() => inFlight.delete(spaceId));
-    inFlight.set(spaceId, p);
-    return p;
+  fetchSpace: (spaceId, force = false) => askLibrary({ ask: "loadRepoDocs", spaceId, force }),
+  openDoc: (id) => {
+    turn = nextTurn();
+    return askLibrary<RepoDoc>({ ask: "openRepoDoc", id, turn });
   },
-
-  openDoc: async (id) => {
-    const res = await api.get<APIResponse<RepoDoc>>(`/api/v1/repo-docs/${encodeURIComponent(id)}`);
-    if (!res.data) throw new Error(res.error ?? "not-found");
-    set({ open: res.data });
-    return res.data;
+  closeDoc: () => {
+    turn = nextTurn();
+    set({ open: null });
+    void askLibrary({ ask: "closeRepoDoc", turn }).catch(() => {});
   },
-
-  closeDoc: () => set({ open: null }),
 
   byUrl: {},
-  lookup: async (url, force = false) => {
-    if (!force && url in get().byUrl) return get().byUrl[url];
-    const m = matchRepoBlobUrl(url);
-    const orgId = useOrgsStore.getState().currentOrgId;
-    if (!m || !orgId) return null;
-    const q = new URLSearchParams({ orgId, repo: m.repo, path: m.path });
-    const doc = await api
-      .get<APIResponse<RepoDoc>>(`/api/v1/repo-docs/lookup?${q}`)
-      .then((res) => res.data ?? null)
-      .catch(() => null);
-    set((s) => ({ byUrl: { ...s.byUrl, [url]: doc } }));
-    return doc;
+  lookup: (url) => askLibrary<RepoDoc | null>({ ask: "findRepoDoc", orgId: useOrgsStore.getState().currentOrgId, url }),
+  forgetLinks: () => {
+    set({ byUrl: {} });
+    void askLibrary({ ask: "forgetRepoLinks" }).catch(() => {});
   },
 
   pendingRoute: null,
@@ -105,29 +77,11 @@ export const useRepoDocs = create<RepoDocsState>()((set, get) => ({
     if (r) set({ pendingRoute: null });
     return r;
   },
-  refreshRepo: (spaceId, repoId) => {
-    if (get().bySpace[spaceId]) void get().fetchSpace(spaceId, true).catch(() => {});
-    const open = get().open;
-    if (open?.repoId === repoId) {
-      void api
-        .get<APIResponse<RepoDoc>>(`/api/v1/repo-docs/${encodeURIComponent(open.id)}`)
-        .then((res) => {
-          if (res.data && get().open?.id === open.id) set({ open: res.data });
-        })
-        // Si ya no está, se deja lo que se leía: cambiarlo bajo los ojos de
-        // quien lee por un aviso de que se fue es peor que verlo al volver.
-        .catch(() => {});
-    }
-    // Mientras llega, el include sigue con lo de antes: no parpadea a enlace.
-    // Si el fichero se fue del repo, vuelve a ser el enlace que era.
-    for (const [url, doc] of Object.entries(get().byUrl)) {
-      if (doc?.repoId === repoId) void get().lookup(url, true);
-    }
-  },
 
   openByUrl: (url) => {
     void get()
       .lookup(url)
+      .catch(() => null)
       .then((doc) => {
         if (doc) get().goTo(doc.id, new URL(url).hash.slice(1));
         else openExternal(url).catch(() => window.open(url, "_blank"));
@@ -135,6 +89,7 @@ export const useRepoDocs = create<RepoDocsState>()((set, get) => ({
   },
 }));
 
-useAuthStore.subscribe((state, prev) => {
-  if (prev.accessToken && !state.accessToken) useRepoDocs.setState({ bySpace: {}, open: null, byUrl: {} });
+paintPart("repo", (state) => {
+  const { bySpace, byUrl, open } = state as unknown as Pick<RepoDocsState, "bySpace" | "byUrl" | "open">;
+  useRepoDocs.setState(isStale(state, turn) ? { bySpace, byUrl } : { bySpace, byUrl, open });
 });

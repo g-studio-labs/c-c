@@ -3,12 +3,15 @@
 //! Vienen de `app/src/store/mywork.store.ts`; cada prueba dice la rotura que
 //! atrapa, y se ha comprobado rompiendo el código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cac_core::{
-    day_and_month, due_label, empty_reason, in_scope, text, work_groups, Config, Core, DueState, Listener, Locale, Looking, MyWorkState, OpenTask,
+    agenda_groups, day_and_month, due_label, empty_reason, in_scope, text, work_groups, Config, Core, DueState, Listener, Locale, Looking, MyWorkState, OpenTask,
     ScopeKind, Session, SpaceTree, Storage, TaskFilter, WorkLens, WorkScope,
 };
 use wiremock::matchers::{method, path};
@@ -67,7 +70,7 @@ async fn rig(tasks: Vec<serde_json::Value>) -> Rig {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/api/v1/tasks/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": tasks })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&serde_json::json!(tasks))))
         .mount(&server)
         .await;
     let storage = Arc::new(MemoryStorage::default());
@@ -514,7 +517,7 @@ async fn what_the_list_paints_respects_scope_and_filter() {
     ]);
     Mock::given(method("GET"))
         .and(path("/api/v1/task-spaces/"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": spaces })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&spaces)))
         .mount(&rig.server)
         .await;
     rig.core.tree().load("o1").await;
@@ -661,7 +664,7 @@ async fn a_folder_scope_follows_the_tree_when_it_reloads() {
     let tree_once = |body: serde_json::Value| {
         Mock::given(method("GET"))
             .and(path("/api/v1/task-spaces/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": body })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&body)))
             .up_to_n_times(1)
     };
     // En orden: como está, con la lista movida dentro, con otro nombre, y
@@ -717,7 +720,7 @@ async fn a_scope_whose_node_is_gone_is_dropped() {
     let tree_once = |body: serde_json::Value| {
         Mock::given(method("GET"))
             .and(path("/api/v1/task-spaces/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": body })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(envelope::envelope(&body)))
             .up_to_n_times(1)
     };
     let renamed = |space: &str, loose: &str, deep: &str| {
@@ -813,4 +816,127 @@ async fn scope_is_forwarded_to_server_and_included_in_ensure_loaded_key() {
             "orgId=org1&assignee=me&origin=any&limit=200",
         ]
     );
+}
+
+/// Breakages it catches: a row that says a done task is waiting; the state
+/// with a name that is not the stored one.
+#[test]
+fn a_row_says_its_state_and_whether_it_is_finished() {
+    for (written, status, finished) in [
+        ("pending", "pending", false),
+        ("open", "pending", false),
+        ("in_progress", "in_progress", false),
+        ("resolved", "resolved", true),
+        ("done", "resolved", true),
+        ("closed", "closed", true),
+    ] {
+        let mut row = task("t1", "l1", "s1");
+        row["status"] = serde_json::json!(written);
+        let task: OpenTask = serde_json::from_value(row).unwrap();
+        let groups = work_groups(&[task], &[], Locale::En, chrono::NaiveDate::from_ymd_opt(2026, 9, 1).unwrap());
+        assert_eq!((groups[0].rows[0].status.as_str(), groups[0].rows[0].finished), (status, finished), "{written}");
+    }
+}
+
+/// Rotura que atrapa: dejar las tareas de antes tras una carga que falla, como
+/// si fueran la respuesta a lo que se preguntó.
+#[tokio::test]
+async fn a_failed_load_leaves_no_old_rows() {
+    let rig = rig(vec![task("a", "l1", "s1")]).await;
+    let work = rig.core.my_work();
+    work.load(Some("org1".into())).await;
+    assert_eq!(work.state().tasks.len(), 1);
+
+    rig.server.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/tasks/"))
+        .respond_with(ResponseTemplate::new(500).set_body_string(r#"{"success":false,"error":"internal","message":"Something broke"}"#))
+        .mount(&rig.server)
+        .await;
+    work.load(Some("org1".into())).await;
+
+    assert!(work.state().tasks.is_empty());
+    assert!(work.state().error.is_some());
+}
+
+/// Sin organización elegida es un estado real, y pasar de él a una concreta
+/// también es un cambio.
+///
+/// Rotura que atrapa: conservar el ámbito que se eligió sin organización.
+#[tokio::test]
+async fn a_scope_chosen_with_no_organization_is_dropped_too() {
+    let rig = rig(vec![]).await;
+    let work = rig.core.my_work();
+    work.set_scope(Some(WorkScope { kind: ScopeKind::List, id: "l1".into(), name: "Nombre".into(), org_id: None }));
+    assert!(work.state().scope.is_some());
+
+    work.load(Some("org1".into())).await;
+
+    assert_eq!(work.state().scope, None);
+}
+
+/// Rotura que atrapa: que la recarga por un evento pida otra organización que
+/// la de las tareas que se enseñan (o ninguna).
+#[tokio::test]
+async fn a_reload_after_an_event_asks_for_the_organization_of_the_rows() {
+    let rig = rig(vec![task("a", "l1", "s1")]).await;
+    let work = rig.core.my_work();
+    work.load(Some("org1".into())).await;
+
+    work.task_event("a", false);
+    until_queries(&rig.server, 2).await;
+
+    assert!(queries(&rig.server).await[1].starts_with("orgId=org1&"));
+}
+
+/// Por fecha: atrasadas, hoy, lo que queda de la semana (hasta el domingo),
+/// después, sin fecha y, aparte, lo terminado, que ya no vence.
+///
+/// Roturas que atrapa: el domingo fuera de «esta semana» o el lunes dentro;
+/// lo terminado contado como atrasado; las atrasadas sin ordenar por día; una
+/// fila que no dice de qué espacio es, ahora que el grupo ya no lo dice.
+#[test]
+fn the_agenda_groups_by_when_it_is_due() {
+    let due = |day: &'static str| move |raw: &mut serde_json::Value| raw["dueAt"] = serde_json::json!(format!("{day}T00:00:00Z"));
+    let tasks = vec![
+        open_task("later", "a", due("2026-12-28")),
+        open_task("none", "a", |raw| raw["dueAt"] = serde_json::Value::Null),
+        open_task("late", "a", due("2026-12-20")),
+        open_task("sunday", "a", due("2026-12-27")),
+        open_task("today", "a", due("2026-12-23")),
+        open_task("done", "a", |raw| {
+            raw["dueAt"] = serde_json::json!("2026-12-01T00:00:00Z");
+            raw["status"] = serde_json::json!("resolved");
+        }),
+        open_task("older", "a", due("2026-12-18")),
+    ];
+
+    // Miércoles.
+    let groups = agenda_groups(&tasks, Locale::Es, day(2026, 12, 23));
+
+    let shape: Vec<(&str, Vec<&str>)> =
+        groups.iter().map(|group| (group.name.as_str(), group.rows.iter().map(|row| row.id.as_str()).collect())).collect();
+    assert_eq!(
+        shape,
+        [
+            ("Atrasadas", vec!["older", "late"]),
+            ("Hoy", vec!["today"]),
+            ("Esta semana", vec!["sunday"]),
+            ("Después", vec!["later"]),
+            ("Sin fecha", vec!["none"]),
+            ("Terminadas", vec!["done"]),
+        ]
+    );
+    assert_eq!(groups[0].rows[0].list, "Espacio a / Lista");
+    // Sin nada que vencer hoy no hay un «Hoy» vacío.
+    assert_eq!(agenda_groups(&tasks[..2], Locale::Es, day(2026, 12, 23)).len(), 2);
+}
+
+#[tokio::test]
+async fn how_my_work_is_grouped_is_remembered() {
+    let rig = rig(Vec::new()).await;
+    assert!(!rig.core.work_by_date(), "by space until someone chooses");
+    rig.core.set_work_by_date(true).unwrap();
+    let again = Core::new(Config::new(front(&rig.server.uri())), rig.storage.clone(), Arc::new(Recorder::default())).unwrap();
+    assert!(again.work_by_date());
 }

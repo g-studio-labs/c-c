@@ -62,7 +62,8 @@ pub(crate) struct MicState {
 impl MicState {
     pub(crate) fn new(noise_suppression: bool) -> Self {
         MicState {
-            silent: AtomicBool::new(false),
+            // Hasta que se pida abrirlo: ver `Engine::join`.
+            silent: AtomicBool::new(true),
             noise_suppression: AtomicBool::new(noise_suppression),
             peak: AtomicU32::new(0),
             publishers: AtomicU32::new(0),

@@ -24,6 +24,7 @@ pub const SYSTEM_KIND: &str = "system";
 
 /// Un emoji de un mensaje, ya contado. Espejo de `domain.ReactionSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionSummary {
@@ -33,11 +34,13 @@ pub struct ReactionSummary {
     pub mine: bool,
     /// Quiénes, en el orden en que reaccionaron.
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub names: Vec<String>,
 }
 
 /// Lo que una respuesta enseña de lo que cita. Espejo de `domain.MessageQuote`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageQuote {
@@ -58,6 +61,7 @@ pub struct MessageQuote {
 /// La identidad del token que escribió una línea (`domain.MessageAgent`).
 /// Se copia al escribir: renombrar el token no repinta lo viejo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct MessageAgent {
     pub name: String,
@@ -65,6 +69,7 @@ pub struct MessageAgent {
 
 /// Una línea del canal de un espacio. Espejo de `domain.ChatMessageResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -87,6 +92,7 @@ pub struct ChatMessage {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,
@@ -106,7 +112,7 @@ impl ChatMessage {
 }
 
 /// Una línea de una conversación privada. Espejo de
-/// `domain.DMMessageResponse`. No lleva `kind`: en un directo no escribe cac.
+/// `domain.DMMessageResponse`. cac sólo escribe en un grupo (`kind`, `event`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
@@ -124,6 +130,7 @@ pub struct DmMessage {
     pub created_at: String,
     pub updated_at: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub reactions: Vec<ReactionSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<MessageQuote>,
@@ -132,11 +139,18 @@ pub struct DmMessage {
     pub withdrawn_at: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub withdrawn_by_agent: bool,
+    /// [`SYSTEM_KIND`] in a line cac left in a group: `body` comes empty and
+    /// `event` says what happened.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<crate::dm_group::GroupEvent>,
 }
 
 /// La última línea de un canal, para su fila en la lista. Espejo de
 /// `domain.ChatLatest`. El texto llega recortado: es un adelanto.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatLatest {
@@ -150,6 +164,9 @@ pub struct ChatLatest {
     #[serde(default)]
     pub body: String,
     pub created_at: String,
+    /// The agent that wrote it, if its token has a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 impl ChatLatest {
@@ -160,6 +177,7 @@ impl ChatLatest {
 
 /// Lo sin leer de un canal. Espejo de `domain.ChatUnread`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatUnread {
@@ -173,6 +191,7 @@ pub struct ChatUnread {
 /// **Es de una organización** (`org_id`): dos personas que trabajan juntas en
 /// dos tienen dos conversaciones, y el servidor las manda todas.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DmSummary {
@@ -202,9 +221,26 @@ pub struct DmSummary {
     /// Hasta dónde leyó el otro: lo propio escrito antes está leído.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub other_read_at: Option<String>,
+    /// Empty in a pair, [`crate::dm_group::GROUP_KIND`] in a private group:
+    /// then there is no other, and `name` is the group's.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub member_count: i64,
+    /// Only in a group: who wrote `last_body`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_author_name: Option<String>,
+}
+
+fn is_zero(count: &i64) -> bool {
+    *count == 0
 }
 
 impl DmSummary {
+    pub fn is_group(&self) -> bool {
+        self.kind == crate::dm_group::GROUP_KIND
+    }
+
     /// Cómo se le llama al otro: nunca el usuario si hay nombre.
     pub fn shown_name(&self) -> &str {
         self.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&self.username)
@@ -323,6 +359,8 @@ pub struct ChatMessageEvent {
     /// A quién se contesta. Vacío si a nadie.
     pub replied_to: String,
     pub edited: bool,
+    /// El agente que lo escribió, si su token tiene nombre.
+    pub agent_name: Option<String>,
 }
 
 impl ChatMessageEvent {
@@ -345,6 +383,8 @@ pub struct DmMessageEvent {
     /// Una corrección o un retiro, no un mensaje nuevo. Desde el 19-nov-2026
     /// (command-and-control-418); antes no venía y se tomaba por nuevo.
     pub edited: bool,
+    /// The name of the group, in `dm-group:message`. Empty in a pair.
+    pub group_name: String,
 }
 
 #[cfg(test)]
@@ -392,5 +432,31 @@ mod tests {
         let dm: DmMessageEvent =
             serde_json::from_str(r#"{"conversationId":"c1","messageId":"d1","actorId":"u2","authorName":"Luis"}"#).unwrap();
         assert_eq!((dm.conversation_id.as_str(), dm.actor_id.as_str()), ("c1", "u2"));
+    }
+
+    /// A group and a line of cac, read and written back as the server sends
+    /// them (`domain.DMSummary`, `domain.DMMessageResponse`).
+    ///
+    /// Breakages it catches: a field with another name; a pair that starts
+    /// carrying fields of a group.
+    #[test]
+    fn a_group_is_read_as_the_server_writes_it() {
+        let row = serde_json::json!({
+            "conversationId": "g1", "orgId": "o1", "userId": "", "username": "", "name": "Plan", "unread": 1,
+            "lastMessageAt": "2026-10-15T15:00:00Z", "lastBody": "hola", "lastAuthorId": "u2", "kind": "group", "memberCount": 3, "lastAuthorName": "Luis",
+        });
+        let group: DmSummary = serde_json::from_value(row.clone()).unwrap();
+        assert!(group.is_group());
+        assert_eq!(serde_json::to_value(&group).unwrap(), row);
+        let pair = serde_json::to_value(DmSummary::default()).unwrap();
+        assert!(["kind", "memberCount", "lastAuthorName"].iter().all(|field| pair.get(field).is_none()));
+
+        let line = serde_json::json!({
+            "id": "s1", "conversationId": "g1", "authorUserId": "u2", "authorName": "Luis", "body": "", "reactions": [],
+            "createdAt": "2026-10-15T15:00:00Z", "updatedAt": "2026-10-15T15:00:00Z", "kind": "system",
+            "event": { "action": "renamed", "name": "Viaje", "previousName": "Plan" },
+        });
+        let message: DmMessage = serde_json::from_value(line.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), line);
     }
 }

@@ -1,29 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { OrgSkillDetail, OrgSkillSummary } from "@/types/org-skill";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import type { OrgSkillDetail, OrgSkillSummary } from "@/lib/core/org";
 
-const mockList = vi.fn<() => Promise<OrgSkillSummary[]>>();
-const mockGet = vi.fn<(orgId: string, slug: string, version?: number) => Promise<OrgSkillDetail>>();
-const mockCreate = vi.fn();
-const mockUpdate = vi.fn();
-const mockDelete = vi.fn();
-const mockSearchDecisions = vi.fn();
+import { useOrgSkillsStore } from "@/store/org-skills.store";
+
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
 const mockConfirm = vi.fn();
 const mockToastSuccess = vi.fn();
 const mockToastError = vi.fn();
-
-vi.mock("@/lib/org-skills", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/org-skills")>("@/lib/org-skills");
-  return {
-    ...actual,
-    listOrgSkills: (...args: unknown[]) => mockList(...(args as [])),
-    getOrgSkill: (orgId: string, slug: string, version?: number) => mockGet(orgId, slug, version),
-    createOrgSkill: (...args: unknown[]) => mockCreate(...args),
-    updateOrgSkill: (...args: unknown[]) => mockUpdate(...args),
-    deleteOrgSkill: (...args: unknown[]) => mockDelete(...args),
-    searchOrgDecisions: (...args: unknown[]) => mockSearchDecisions(...args),
-  };
-});
 
 vi.mock("@/store/orgs.store", () => ({
   useOrgsStore: (sel: (s: Record<string, unknown>) => unknown) =>
@@ -33,7 +18,10 @@ vi.mock("@/store/orgs.store", () => ({
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({
-      tree: [{ id: "sp-1", name: "Core", folders: [], lists: [] }],
+      tree: [
+        { id: "sp-1", orgId: "org-acme", name: "Core", folders: [], lists: [] },
+        { id: "sp-9", orgId: "org-other", name: "Elsewhere", folders: [], lists: [] },
+      ],
       fetchTree: vi.fn().mockResolvedValue(undefined),
     }),
 }));
@@ -82,6 +70,7 @@ const SAMPLE_SUMMARY: OrgSkillSummary = {
     },
   ],
   fileCount: 1,
+  latestVersion: null,
   updatedAt: "2026-12-20T02:00:00Z",
   createdAt: "2026-12-19T02:00:00Z",
 };
@@ -124,13 +113,33 @@ const SAMPLE_DETAIL_V1: OrgSkillDetail = {
   renderedSha256: "1111112222223333",
 };
 
+/** What the core would leave in its state. */
+const told = (over: Partial<ReturnType<typeof useOrgSkillsStore.getState>>) =>
+  useOrgSkillsStore.setState({ orgId: "org-acme", skills: [SAMPLE_SUMMARY], selectedSlug: "ux-review", ...over });
+
+const EMPTY = { orgId: null, skills: [], selectedSlug: null, selectedVersion: null, detail: null };
+
+beforeEach(() => {
+  useOrgSkillsStore.setState(EMPTY);
+  ask.mockImplementation(async (question: { ask: string; version?: number | null; name?: string }) => {
+    if (question.ask === "loadSkills") {
+      told({});
+      return { slug: "ux-review", version: useOrgSkillsStore.getState().selectedVersion };
+    }
+    if (question.ask === "loadSkill") told({ detail: question.version === 1 ? SAMPLE_DETAIL_V1 : SAMPLE_DETAIL_V2 });
+    if (question.ask === "skillSlug") return question.name!.toLowerCase().replaceAll(" ", "-");
+    return null;
+  });
+});
+
+const fill = (name: string) => {
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText(/Description/i), { target: { value: "Test desc" } });
+  fireEvent.change(screen.getByLabelText(/Markdown Instructions/i), { target: { value: "# Body" } });
+};
+
 describe("OrgSkills catalog", () => {
   it("lists skills, renders SKILL.md, resolved decisions, files, and version history", async () => {
-    mockList.mockResolvedValue([SAMPLE_SUMMARY]);
-    mockGet.mockImplementation(async (_org, _slug, ver) =>
-      ver === 1 ? SAMPLE_DETAIL_V1 : SAMPLE_DETAIL_V2,
-    );
-
     render(<OrgSkills canWrite={false} />);
 
     await waitFor(() => {
@@ -138,6 +147,7 @@ describe("OrgSkills catalog", () => {
     });
     expect(screen.getByText("1 decisions")).toBeTruthy();
     expect(screen.getByText("1 files")).toBeTruthy();
+    // The one the core left chosen is read without anybody pressing it.
     await waitFor(() => {
       expect(screen.getByText(/<!-- ux-review v2 sha256:abcdef1234567890 -->/)).toBeTruthy();
     });
@@ -146,115 +156,110 @@ describe("OrgSkills catalog", () => {
     expect(screen.queryByRole("button", { name: /New skill/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /Disable/i })).toBeNull();
 
-    // Switch to Decisions & Files tab.
     fireEvent.click(screen.getByRole("button", { name: /Decisions & Files/i }));
     expect(screen.getByText("Keep inputs regular size")).toBeTruthy();
     expect(screen.getByText("Superseded head")).toBeTruthy();
     expect(screen.getByText("references/rubric.md")).toBeTruthy();
 
-    // Switch to Version History and inspect v1.
     fireEvent.click(screen.getByRole("button", { name: /Versions \(2\)/i }));
     expect(screen.getByText("Add keyboard pass")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Inspect/i }));
-
     await waitFor(() => {
-      expect(mockGet).toHaveBeenCalledWith("org-acme", "ux-review", 1);
+      expect(ask).toHaveBeenCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: 1 });
     });
   });
 
-  it("validates reserved slugs and unsafe file paths, then creates and deletes a skill", async () => {
-    mockList.mockResolvedValue([SAMPLE_SUMMARY]);
-    mockGet.mockResolvedValue(SAMPLE_DETAIL_V2);
-    mockSearchDecisions.mockResolvedValue([]);
-    mockCreate.mockResolvedValue({
-      ...SAMPLE_DETAIL_V2,
-      id: "sk-2",
-      slug: "db-safe-change",
-      name: "DB Safe Change",
-      version: 1,
-      effectiveVersion: 1,
-    });
-    mockDelete.mockResolvedValue(undefined);
-    mockConfirm.mockResolvedValue(true);
-
+  // Breakages: coming back without saying so, and finding it as it was left;
+  // reading again the latest when an old version was being looked at.
+  it("says when somebody comes in, and reads again the version being looked at", async () => {
     render(<OrgSkills canWrite />);
+    await screen.findByText(/ux-review v2/);
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkills", orgId: "org-acme", entering: true });
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: null });
+    told({ selectedVersion: 1 });
+    fireEvent.click(screen.getByRole("button", { name: /refresh/i }));
+    await waitFor(() =>
+      expect(ask).toHaveBeenLastCalledWith({ ask: "loadSkill", orgId: "org-acme", slug: "ux-review", version: 1 }),
+    );
+    expect(ask).toHaveBeenCalledWith({ ask: "loadSkills", orgId: "org-acme", entering: false });
+  });
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /New skill/i })).toBeTruthy();
-    });
+  it("offers only the spaces of this organization", async () => {
+    render(<OrgSkills canWrite />);
+    fireEvent.click(await screen.findByRole("combobox", { name: /scope/i }));
+    const offered = (await screen.findAllByRole("option")).map((option) => option.textContent);
+    expect(offered).toContain("Core");
+    expect(offered).not.toContain("Elsewhere");
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /New skill/i }));
+  it("shows nothing of the organization of before", () => {
+    ask.mockImplementation(() => new Promise(() => {}));
+    told({ orgId: "org-other", detail: SAMPLE_DETAIL_V2 });
+    render(<OrgSkills canWrite />);
+    expect(screen.queryByText("UX Review")).toBeNull();
+    expect(screen.queryByText(/ux-review v2/)).toBeNull();
+  });
 
-    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Reserved Test" } });
-    fireEvent.change(screen.getByLabelText("Slug"), { target: { value: "cac-work" } });
-    fireEvent.change(screen.getByLabelText(/Description/i), { target: { value: "Test desc" } });
-    fireEvent.change(screen.getByLabelText(/Markdown Instructions/i), { target: { value: "# Body" } });
+  it("creates with the slug of the core, and says a broken rule as the whole message", async () => {
+    render(<OrgSkills canWrite />);
+    fireEvent.click(await screen.findByRole("button", { name: /New skill/i }));
+    fill("DB Safe Change");
+    await waitFor(() => expect((screen.getByLabelText("Slug") as HTMLInputElement).value).toBe("db-safe-change"));
+
+    ask.mockRejectedValueOnce(Object.assign(new Error("That slug is reserved"), { code: "org:skills.errReservedSlug" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith("That slug is reserved"));
+
+    ask.mockRejectedValueOnce(Object.assign(new Error("taken"), { code: "slug-taken" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(expect.any(String), { description: "taken" }));
+    expect(mockToastSuccess).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(mockToastError).toHaveBeenCalledWith("Slug cannot collide with built-in cac-* skill names");
-    expect(mockCreate).not.toHaveBeenCalled();
+    await waitFor(() => expect(mockToastSuccess).toHaveBeenCalled());
+    expect(ask).toHaveBeenLastCalledWith({
+      ask: "createSkill",
+      orgId: "org-acme",
+      input: {
+        slug: "db-safe-change", name: "DB Safe Change", description: "Test desc", body: "# Body", spaceId: "",
+        decisionIds: [], files: [], enabled: true, changeNote: "",
+      },
+    });
+  });
 
-    // Fix slug, add an unsafe file path -> blocked client-side.
-    fireEvent.change(screen.getByLabelText("Slug"), { target: { value: "db-safe-change" } });
-    fireEvent.click(screen.getByRole("button", { name: /Add file/i }));
-    fireEvent.change(screen.getByPlaceholderText(/scripts\/check\.sh/i), {
-      target: { value: "../etc/passwd" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    expect(mockToastError).toHaveBeenCalledWith("Supporting file paths must be scripts/<name> or references/<name>");
-    expect(mockCreate).not.toHaveBeenCalled();
+  it("a slug that arrives late does not replace the one written by hand", async () => {
+    let arrive: (slug: string) => void = () => {};
+    render(<OrgSkills canWrite />);
+    fireEvent.click(await screen.findByRole("button", { name: /New skill/i }));
+    ask.mockImplementationOnce(() => new Promise((resolve) => (arrive = resolve)));
+    fill("Made up");
+    fireEvent.change(screen.getByLabelText("Slug"), { target: { value: "mine" } });
+    await act(async () => arrive("made-up"));
+    expect((screen.getByLabelText("Slug") as HTMLInputElement).value).toBe("mine");
+  });
 
-    // Fix file path -> creates cleanly.
-    fireEvent.change(screen.getByPlaceholderText(/scripts\/check\.sh/i), {
-      target: { value: "scripts/check.sh" },
-    });
-    fireEvent.change(screen.getByPlaceholderText(/File contents/i), {
-      target: { value: "#!/bin/sh\necho ok\n" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-
-    await waitFor(() => {
-      expect(mockCreate).toHaveBeenCalledWith("org-acme", expect.objectContaining({
-        slug: "db-safe-change",
-        files: [{ path: "scripts/check.sh", content: "#!/bin/sh\necho ok\n" }],
-      }));
-    });
-
-    // Delete the active (newly created) skill with confirmation.
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    await waitFor(() => {
-      expect(mockDelete).toHaveBeenCalledWith("org-acme", "sk-2");
-    });
+  it("deletes after asking, and reads the list again", async () => {
+    mockConfirm.mockResolvedValue(true);
+    render(<OrgSkills canWrite />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(ask).toHaveBeenCalledWith({ ask: "deleteSkill", orgId: "org-acme", id: "sk-1" }));
+    await waitFor(() => expect(ask.mock.calls.filter(([question]) => question.ask === "loadSkills")).toHaveLength(2));
   });
 
   it("shows error state with retry and empty state when catalog has no skills", async () => {
-    mockList.mockRejectedValueOnce(new Error("network down"));
+    ask.mockRejectedValueOnce(new Error("network down"));
     render(<OrgSkills canWrite />);
-
     await waitFor(() => {
       expect(screen.getByText("network down")).toBeTruthy();
     });
 
-    mockList.mockResolvedValueOnce([]);
+    ask.mockImplementationOnce(async () => {
+      told({ skills: [], selectedSlug: null });
+      return null;
+    });
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => {
       expect(screen.getByText("No organization skills yet")).toBeTruthy();
     });
-  });
-
-  it("rejects trailing dots, leading dots/hyphens, spaces, and >128 char filenames", async () => {
-    const { validateSkillFilePath } = await import("@/lib/org-skills");
-    for (const bad of [
-      "scripts/check.",
-      "scripts/.bashrc",
-      "scripts/-rf",
-      `scripts/${"a".repeat(129)}`,
-      " scripts/check.sh",
-      "scripts/check.sh ",
-    ]) {
-      expect(validateSkillFilePath(bad)).toBe("invalid-path");
-    }
-    expect(validateSkillFilePath("scripts/check.sh")).toBeNull();
-    expect(validateSkillFilePath(`references/${"a".repeat(128)}`)).toBeNull();
   });
 });

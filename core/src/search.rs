@@ -6,7 +6,7 @@
 //! consulta única. Aquí se conserva esa separación: qué grupos hay, en qué
 //! orden, cuándo se pregunta y cómo se parte un fragmento resaltado.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chat::query_escaped;
 use crate::error::ApiError;
@@ -47,21 +47,29 @@ pub struct SearchHit {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
 pub struct SearchResults {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub tasks: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub docs: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub notes: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub people: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub messages: Vec<SearchHit>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub dms: Vec<SearchHit>,
 }
 
 /// Qué grupo es, para que quien pinta le ponga su icono.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub enum SearchKind {
     Tasks,
     Docs,
@@ -72,13 +80,17 @@ pub enum SearchKind {
 }
 
 /// Un trozo de un fragmento: lo encontrado va resaltado.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct SnippetPart {
     pub text: String,
     pub found: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct SearchRow {
     /// Por el enlace y no por el id: dos pestañas del mismo documento
     /// comparten id y son dos aciertos.
@@ -90,7 +102,9 @@ pub struct SearchRow {
     pub org_id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct SearchSection {
     pub kind: SearchKind,
     pub label: String,
@@ -102,9 +116,10 @@ pub fn search_ready(query: &str) -> bool {
     query.trim().chars().count() >= SEARCH_MIN_CHARS
 }
 
-pub fn search_route(org_id: Option<&str>, query: &str) -> String {
+pub fn search_route(org_id: Option<&str>, query: &str, groups: bool) -> String {
     let org = org_id.filter(|id| !id.is_empty()).map(|id| format!("orgId={}&", query_escaped(id))).unwrap_or_default();
-    format!("/api/v1/search/?{org}q={}", query_escaped(query))
+    let groups = if groups { "groups=1&" } else { "" };
+    format!("/api/v1/search/?{org}{groups}q={}", query_escaped(query))
 }
 
 /// El servidor marca lo encontrado con `**` y no con HTML a propósito: el
@@ -170,11 +185,16 @@ impl Core {
     /// Busca en todo lo que se ve desde la org actual. Con menos de dos
     /// letras no pregunta nada.
     pub async fn search(&self, query: &str) -> Result<SearchResults, ApiError> {
+        self.search_in(query, true).await
+    }
+
+    /// Without `groups`, what was said in a group conversation stays out.
+    pub async fn search_in(&self, query: &str, groups: bool) -> Result<SearchResults, ApiError> {
         if !search_ready(query) {
             return Ok(SearchResults::default());
         }
         let org_id = self.orgs().state().current_org_id;
-        self.call("GET", &search_route(org_id.as_deref(), query.trim()), None).await
+        self.call("GET", &search_route(org_id.as_deref(), query.trim(), groups), None).await
     }
 }
 
@@ -196,9 +216,9 @@ mod tests {
 
     #[test]
     fn the_route_carries_the_org_and_the_escaped_query() {
-        assert_eq!(search_route(Some("o1"), "a b&c"), "/api/v1/search/?orgId=o1&q=a%20b%26c");
-        assert_eq!(search_route(None, "xy"), "/api/v1/search/?q=xy");
-        assert_eq!(search_route(Some(""), "xy"), "/api/v1/search/?q=xy");
+        assert_eq!(search_route(Some("o1"), "a b&c", true), "/api/v1/search/?orgId=o1&groups=1&q=a%20b%26c");
+        assert_eq!(search_route(None, "xy", true), "/api/v1/search/?groups=1&q=xy");
+        assert_eq!(search_route(Some(""), "xy", false), "/api/v1/search/?q=xy");
     }
 
     #[test]

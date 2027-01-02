@@ -1,0 +1,31 @@
+{
+  "dm-group:changed": {
+    "action": "created",
+    "actorId": "u-ana",
+    "conversationId": "g1",
+    "groupName": "Mudanza",
+    "messageId": "m1"
+  },
+  "dm-group:message": {
+    "actorId": "u-ana",
+    "agentName": "",
+    "authorName": "ana",
+    "conversationId": "g1",
+    "edited": false,
+    "groupName": "Mudanza",
+    "messageId": "m1"
+  },
+  "dm-group:reaction": {
+    "actorId": "u-ana",
+    "conversationId": "g1",
+    "messageId": "m1"
+  },
+  "dm-group:read": {
+    "at": "2026-09-30T00:00:00Z",
+    "conversationId": "g1",
+    "userId": "u-ana"
+  },
+  "dm-group:removed": {
+    "conversationId": "g1"
+  }
+}

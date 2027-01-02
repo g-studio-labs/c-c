@@ -466,11 +466,11 @@ impl Platform {
         });
         let route = |rest: &str| format!("/api/v1/servers/{}/backups/{rest}", server.id);
         let (core, path) = (self.core.clone(), route("status"));
-        let status = tokio::spawn(async move { core.get::<BackupsStatus>(&path).await });
+        let status = crate::rt::spawn(async move { core.get::<BackupsStatus>(&path).await });
         let (core, path) = (self.core.clone(), route("targets"));
-        let targets = tokio::spawn(async move { core.get_list::<BackupTarget>(&path).await });
+        let targets = crate::rt::spawn(async move { core.get_list::<BackupTarget>(&path).await });
         let (core, path) = (self.core.clone(), route("recipients"));
-        let recipients = tokio::spawn(async move { core.get_list::<BackupRecipient>(&path).await });
+        let recipients = crate::rt::spawn(async move { core.get_list::<BackupRecipient>(&path).await });
         let (status, targets, recipients) = (super::flatten(status.await), super::flatten(targets.await), super::flatten(recipients.await));
         let error = [status.as_ref().err(), targets.as_ref().err(), recipients.as_ref().err()].into_iter().flatten().next().cloned();
         let ids: Vec<String> = targets.iter().flatten().map(|target| target.id.clone()).collect();
@@ -490,7 +490,7 @@ impl Platform {
             .into_iter()
             .map(|id| {
                 let (core, path) = (self.core.clone(), route(&format!("targets/{id}/history")));
-                tokio::spawn(async move { core.get_list::<Backup>(&path).await })
+                crate::rt::spawn(async move { core.get_list::<Backup>(&path).await })
             })
             .collect();
         for history in histories {

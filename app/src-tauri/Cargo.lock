@@ -710,10 +710,13 @@ dependencies = [
 name = "cac-core"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "chrono",
  "chrono-tz",
+ "futures-core",
  "getrandom 0.2.17",
  "iana-time-zone",
+ "js-sys",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -721,6 +724,9 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "unicode-normalization",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-time",
 ]
 
 [[package]]

@@ -1,6 +1,8 @@
 import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answers, asked } from "@/test-core";
+
 /**
  * Qué se lee de una respuesta con error, y qué se hace con ella.
  *
@@ -12,56 +14,37 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * Lo otro que se fija aquí es la trampa que casi me llevo por delante:
  * `expired-token` viaja con `message: "Unauthorized"`. Si el texto que se
  * enseña y el que se compara fueran el mismo valor, empezar a mostrar la frase
- * habría dejado de reconocer el token caducado y **nadie volvería a renovar
- * sesión** — se cerraría sola, sin relación aparente con haber cambiado un
- * mensaje de error.
+ * habría dejado de reconocer el token caducado, y quien se quedó sin sesión
+ * vería un «Unauthorized» suelto.
+ *
+ * Renovar es cosa del core (`core/tests/shared_session.rs`): aquí se mira lo que
+ * la app hace con lo que él contesta.
  */
 
-const { setAuth, clearAuth } = vi.hoisted(() => ({ setAuth: vi.fn(), clearAuth: vi.fn() }));
-const sesion = { current: { refreshToken: "un-refresh" } as Record<string, unknown> };
+const { startCoreSession } = await import("./core-session");
+const { api, refreshAccessToken } = await import("@/lib/api");
+const { useAuthStore } = await import("@/store/auth.store");
+const { useConnectionStore } = await import("@/store/connection.store");
 
-vi.mock("@/store/connection.store", () => ({
-  useConnectionStore: { getState: () => ({ markFail: vi.fn(), markOk: vi.fn() }) },
-}));
-// `tryRefresh` vive dentro de `api.ts` y se apoya en este store, así que la
-// renovación se prueba por lo que hace de verdad: pedir `/auth/refresh`.
-vi.mock("@/store/auth.store", () => ({
-  useAuthStore: {
-    getState: () => ({ ...sesion.current, session: { id: "u-1" }, setAuth, clearAuth }),
-  },
-}));
+const reply = (status: number, body: unknown) => ({ status, body: JSON.stringify(body) });
+const names = () => asked.map(([method]) => method);
 
-const respuesta = (status: number, body: unknown) =>
-  ({
-    status,
-    ok: status < 400,
-    headers: { get: () => "application/json" },
-    text: async () => JSON.stringify(body),
-    json: async () => body,
-  }) as unknown as Response;
-
-const fetchMock = vi.fn();
-
-beforeEach(() => {
-  vi.stubGlobal("fetch", fetchMock);
-  fetchMock.mockReset();
-  setAuth.mockReset();
-  clearAuth.mockReset();
-  sesion.current = { refreshToken: "un-refresh" };
+beforeEach(async () => {
+  for (const key of Object.keys(answers)) delete answers[key];
+  await startCoreSession();
+  asked.length = 0;
+  useConnectionStore.setState({ failures: 0 });
+  useAuthStore.setState({ session: { id: "u-1", username: "ana" } as never, accessToken: "un-token" });
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const { api, revokeSession } = await import("@/lib/api");
-
 describe("el texto que llega a la pantalla", () => {
   it("es la frase, no la etiqueta del código", async () => {
-    fetchMock.mockResolvedValue(
-      respuesta(409, {
-        success: false,
-        message: "That list belongs to another organization.",
-        error: "inbox-other-org",
-      }),
-    );
+    answers.request = reply(409, {
+      success: false,
+      message: "That list belongs to another organization.",
+      error: "inbox-other-org",
+    });
     await expect(api.get("/x")).rejects.toThrow("That list belongs to another organization.");
   });
 
@@ -75,103 +58,98 @@ describe("el texto que llega a la pantalla", () => {
    * idioma de quien mira. Ver `phraseFor` en `server-errors.ts`.
    */
   it("si no hay frase, la etiqueta se traduce en vez de enseñarse cruda", async () => {
-    fetchMock.mockResolvedValue(respuesta(400, { success: false, error: "no-channel" }));
+    answers.request = reply(400, { success: false, error: "no-channel" });
     await expect(api.get("/x")).rejects.toThrow(i18next.t("errors:no-channel"));
     await expect(api.get("/x")).rejects.not.toThrow("no-channel");
   });
 
   it("y si no hay ninguna de las dos, algo se dice", async () => {
-    fetchMock.mockResolvedValue(respuesta(500, { success: false }));
+    answers.request = reply(500, { success: false });
     await expect(api.get("/x")).rejects.toThrow("Request failed");
   });
 });
 
-describe("el token caducado se sigue reconociendo", () => {
-  // La comparación va contra `error`, no contra el texto que se enseña. Este es
-  // el caso real: la frase dice «Unauthorized» y la etiqueta dice qué pasó.
-  it("renueva la sesión y reintenta, aunque la frase diga otra cosa", async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        respuesta(401, { success: false, message: "Unauthorized", error: "expired-token" }),
-      )
-      .mockResolvedValueOnce(
-        respuesta(200, {
-          success: true,
-          data: { accessToken: "nuevo", refreshToken: "nuevo-refresh" },
-        }),
-      )
-      .mockResolvedValueOnce(respuesta(200, { success: true, data: { ok: 1 } }));
-
-    await expect(api.get("/x")).resolves.toEqual({ success: true, data: { ok: 1 } });
-    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(urls[1]).toContain("/api/v1/auth/refresh");
-    expect(setAuth).toHaveBeenCalled();
-  });
-
-  it("y si la renovación falla, la sesión se acabó", async () => {
-    fetchMock
-      .mockResolvedValueOnce(
-        respuesta(401, { success: false, message: "Unauthorized", error: "expired-token" }),
-      )
-      .mockResolvedValueOnce(respuesta(401, { success: false, error: "invalid-refresh" }));
+describe("una sesión que se acabó", () => {
+  // La comparación va contra `error`, no contra el texto que se enseña.
+  it("se reconoce aunque la frase diga otra cosa", async () => {
+    answers.request = reply(401, { success: false, message: "Unauthorized", error: "expired-token" });
     await expect(api.get("/x")).rejects.toThrow("session-expired");
-    expect(clearAuth).toHaveBeenCalled();
   });
 
-  // Un 401 que no es por caducidad no se reintenta: reintentar una credencial
-  // que no vale es pedirle al servidor que la rechace dos veces.
-  it("otro 401 no dispara la renovación", async () => {
-    fetchMock.mockResolvedValue(
-      respuesta(401, { success: false, message: "Unauthorized", error: "invalid-token" }),
-    );
-    // Lo que se afirma es **que no se reintentó**, no qué frase salió: la
-    // frase la traduce ahora el catálogo por la etiqueta, y atarla aquí haría
-    // que esta prueba —que va de renovación de sesión— se cayera cada vez que
-    // alguien reescribe un mensaje de error.
-    await expect(api.get("/x")).rejects.toThrow();
-    // Una sola petición: no hubo intento de renovar.
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(setAuth).not.toHaveBeenCalled();
+  it("y cuando lo dice el core, que no pudo renovar, no es un fallo de red", async () => {
+    answers.request = async () => {
+      throw Object.assign(new Error("Your session has expired"), { code: "session-expired", status: 401 });
+    };
+    await expect(api.get("/x")).rejects.toThrow("session-expired");
+    expect(useConnectionStore.getState().failures).toBe(0);
+  });
+
+  it("no haber llegado al servidor sí lo es", async () => {
+    answers.request = async () => {
+      throw Object.assign(new Error("no route"), { code: "network-error", status: 0 });
+    };
+    await expect(api.get("/x")).rejects.toThrow("network-error");
+    expect(useConnectionStore.getState().failures).toBe(1);
+  });
+
+  // Un 401 que no es por caducidad no saca a nadie.
+  it("otro 401 es un error como otro", async () => {
+    answers.request = reply(401, { success: false, message: "Unauthorized", error: "invalid-token" });
+    await expect(api.get("/x")).rejects.not.toThrow("session-expired");
+  });
+});
+
+describe("quién manda la petición", () => {
+  it("con sesión, el core: la página ni ve el token", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    answers.request = reply(200, { success: true, data: [1] });
+    await expect(api.post("/x", { a: 1 }, true)).resolves.toEqual({ success: true, data: [1] });
+    expect(asked).toEqual([["request", "POST", "/x", '{"a":1}', true]]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sin sesión, la página, que no puede esperar al core", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init: RequestInit) => new Response('{"success":true}'));
+    vi.stubGlobal("fetch", fetchMock);
+    await api.get("/api/v1/public", false);
+    expect(names()).toEqual([]);
+    expect(JSON.stringify(fetchMock.mock.calls[0][1]?.headers)).not.toContain("Authorization");
   });
 });
 
 /**
- * Desde que el refresh tiene estado (W0 de la versión web), pasa por la base.
- * Un 401 del refresh es «ese refresh ya no vale» y cierra la sesión; un 500 es
- * el servidor que no pudo mirarlo, y echar a alguien por eso convertiría un
- * hipo de Postgres en un logout de todo el equipo. Mutante: volver a `>= 400`.
+ * Una subida la manda la página, con el token del core. Si caducó se renueva
+ * diciendo **cuál** falló, y se repite una vez con el que dé.
  */
-describe("renovar la sesión", () => {
-  const caducado = respuesta(401, { success: false, message: "Unauthorized", error: "expired-token" });
+describe("una subida", () => {
+  const expired = () => new Response('{"success":false,"error":"expired-token"}', { status: 401 });
+  const tokens = (fetchMock: ReturnType<typeof vi.fn>) =>
+    fetchMock.mock.calls.map(([, init]) => (init as { headers: Record<string, string> }).headers.Authorization);
 
-  it("un 500 del refresh no cierra la sesión", async () => {
-    fetchMock
-      .mockResolvedValueOnce(caducado)
-      .mockResolvedValueOnce(respuesta(500, { success: false, message: "Refresh failed", error: "refresh-failed" }));
-    await api.get("/api/v1/algo", true).catch(() => {});
-    expect(String(fetchMock.mock.calls[1][0])).toContain("/api/v1/auth/refresh");
-    expect(clearAuth).not.toHaveBeenCalled();
+  it("con el token caducado se repite con el que dé el core", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(expired());
+    fetchMock.mockImplementationOnce(async () => {
+      return new Response('{"success":true}');
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    answers.refresh = (refused: string) => {
+      useAuthStore.setState({ accessToken: "nuevo" });
+      return refused === "un-token" ? "nuevo" : undefined;
+    };
+    await expect(api.postForm("/files", new FormData())).resolves.toEqual({ success: true });
+    expect(tokens(fetchMock)).toEqual(["Bearer un-token", "Bearer nuevo"]);
   });
 
-  it("un 401 del refresh sí", async () => {
-    fetchMock
-      .mockResolvedValueOnce(caducado)
-      .mockResolvedValueOnce(respuesta(401, { success: false, message: "Invalid refresh token", error: "revoked-token" }));
-    await api.get("/api/v1/algo", true).catch(() => {});
-    expect(clearAuth).toHaveBeenCalled();
-  });
-
-  it("salir avisa al servidor con el refresh, y sin red no falla", async () => {
-    fetchMock.mockResolvedValueOnce(respuesta(204, {}));
-    await revokeSession("un-refresh");
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(String(url)).toContain("/api/v1/auth/logout");
-    expect((init as RequestInit).headers).toMatchObject({ Authorization: "Bearer un-refresh" });
-    fetchMock.mockRejectedValueOnce(new Error("sin red"));
-    await expect(revokeSession("un-refresh")).resolves.toBeUndefined();
-    fetchMock.mockClear();
-    await revokeSession(null);
-    expect(fetchMock).not.toHaveBeenCalled();
+  it("y si no da ninguno, la sesión se acabó", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => expired()));
+    answers.refresh = undefined;
+    await expect(api.postForm("/files", new FormData())).rejects.toThrow("session-expired");
   });
 });
 
+it("renovar a mano dice qué token hay ahora", async () => {
+  answers.refresh = "nuevo";
+  await expect(refreshAccessToken()).resolves.toBe("nuevo");
+  expect(asked).toEqual([["refresh", "un-token"]]);
+});

@@ -20,6 +20,9 @@ const THEME_KEY: &str = "theme";
 /// La clave bajo la que se guarda cómo se mira «Mi trabajo».
 const WORK_LAYOUT_KEY: &str = "work-layout";
 
+/// La clave bajo la que se guarda si «Mi trabajo» se agrupa por fecha.
+const WORK_BY_DATE_KEY: &str = "work-by-date";
+
 /// La clave bajo la que se guarda si el panel va fijo o plegado.
 const PANEL_KEY: &str = "panel-pinned";
 
@@ -181,6 +184,17 @@ impl Core {
         self.inner.storage.set(WORK_LAYOUT_KEY, &raw).map_err(ApiError::Storage)
     }
 
+    /// Si «Mi trabajo» se agrupa por fecha en este aparato; si nadie eligió,
+    /// por espacio.
+    pub fn work_by_date(&self) -> bool {
+        self.inner.storage.get(WORK_BY_DATE_KEY).and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or(false)
+    }
+
+    pub fn set_work_by_date(&self, by_date: bool) -> Result<(), ApiError> {
+        let raw = serde_json::to_string(&by_date).map_err(|error| ApiError::Storage(error.to_string()))?;
+        self.inner.storage.set(WORK_BY_DATE_KEY, &raw).map_err(ApiError::Storage)
+    }
+
     /// Si el panel va fijo al lado del riel. Fijo si nadie lo plegó, y
     /// también si lo guardado no se entiende: un panel escondido sin que
     /// nadie lo pidiera parece una app a la que le falta el árbol.
@@ -205,13 +219,14 @@ impl Core {
     /// servidor tarde o no conteste. Si no se pudo guardar se dice, pero lo
     /// elegido aquí se queda: es lo que la persona pidió.
     pub async fn set_locale(&self, preference: Option<Locale>) -> Result<(), ApiError> {
-        let Some(mut session) = self.session() else { return Err(ApiError::SessionExpired) };
+        let me = &self.seated();
+        let Some(mut session) = me.session() else { return Err(ApiError::SessionExpired) };
         session.locale = preference.map(|locale| locale.tag().to_string());
-        self.update_session(session)?;
+        me.update_session(session)?;
 
         // Vacío es un valor, no una ausencia: es como se dice «el del sistema».
         let body = serde_json::json!({ "locale": preference.map(Locale::tag).unwrap_or("") });
-        self.call_ok("PATCH", "/api/v1/auth/locale", Some(body)).await
+        me.call_ok("PATCH", "/api/v1/auth/locale", Some(body)).await
     }
 }
 

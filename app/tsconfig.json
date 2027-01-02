@@ -24,7 +24,9 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      // The types are kept here so that nobody needs to compile Rust to check.
+      "cac-web": ["./src/lib/core/cac_web.d.ts"]
     }
   },
   "include": ["src"],

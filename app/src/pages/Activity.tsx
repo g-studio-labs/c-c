@@ -8,11 +8,10 @@ import { desde } from "@/lib/desde";
 import { shortRef } from "@/lib/deploy";
 import { cn } from "@/lib/utils";
 import { useOrgsStore } from "@/store/orgs.store";
-import { idOf, useActivityStore } from "@/store/activity.store";
-import { groupAttempts, type GroupedEntry } from "@/lib/run-attempts";
+import { useActivityStore } from "@/store/activity.store";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import type { ActivityDeployment, ActivityFilter, WorkflowRun } from "@/types/activity";
+import type { ActivityDeployment, ActivityFilter, ActivityRow, WorkflowRun } from "@/types/activity";
 import type { DeployStatus } from "@/types/deploy";
 
 /**
@@ -33,7 +32,8 @@ export default function Activity() {
   const { t } = useT();
   const [params, setParams] = useSearchParams();
   const orgId = useOrgsStore((s) => s.currentOrgId);
-  const entries = useActivityStore((s) => s.entries);
+  const rows = useActivityStore((s) => s.rows);
+  const deployableName = useActivityStore((s) => s.deployableName);
   const hasMore = useActivityStore((s) => s.hasMore);
   const loading = useActivityStore((s) => s.loading);
   const error = useActivityStore((s) => s.error);
@@ -45,11 +45,8 @@ export default function Activity() {
   const highlightRun = params.get("run") ?? "";
   const highlightDeployment = params.get("deployment") ?? "";
 
-  // El objeto del filtro se memoiza para que `load` no se dispare por un
-  // literal nuevo en cada pintado: el store compara el filtro por identidad
-  // para descartar respuestas tardías.
   const filter = useMemo<ActivityFilter>(
-    () => ({ repo: repo || undefined, deployableId: deployableId || undefined }),
+    () => ({ repo, deployableId }),
     [repo, deployableId],
   );
 
@@ -65,22 +62,14 @@ export default function Activity() {
   };
 
   // Un enlace a un intento antiguo resalta el run entero: ya no tiene fila propia.
-  const highlighted = (e: GroupedEntry) =>
-    (e.kind === "run" && (e.run.id === highlightRun || e.earlier.some((r) => r.id === highlightRun))) ||
-    (e.kind === "deployment" && e.deployment.id === highlightDeployment);
-  const grouped = useMemo(() => groupAttempts(entries), [entries]);
+  const highlighted = ({ entry, earlier }: ActivityRow) =>
+    entry.kind === "run"
+      ? [entry.run, ...earlier].some((run) => run.id === highlightRun)
+      : entry.deployment.id === highlightDeployment;
   const wanted = highlightRun || highlightDeployment;
-  const found = !wanted || grouped.some(highlighted);
+  const found = !wanted || rows.some(highlighted);
 
   const filtered = Boolean(repo || deployableId);
-  // El servicio del filtro, para el chip: su nombre va en sus deploys.
-  const deployableName = useMemo(() => {
-    for (const e of entries) {
-      if (e.kind === "deployment" && e.deployment.deployableId === deployableId) return e.deployment.deployableName;
-      if (e.kind === "run") for (const d of e.deployments ?? []) if (d.deployableId === deployableId) return d.deployableName;
-    }
-    return "";
-  }, [entries, deployableId]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -120,17 +109,23 @@ export default function Activity() {
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
-          {entries.length === 0 && !loading ? (
+          {rows.length === 0 && !loading ? (
             <p className="rounded-md border border-dashed p-6 text-center text-sm text-muted-foreground">
               {filtered ? t("activity:emptyFiltered") : t("activity:empty")}
             </p>
           ) : (
             <ul className="divide-y rounded-md border">
-              {grouped.map((e) =>
-                e.kind === "run" ? (
-                  <RunRow key={`run-${e.run.runId}`} run={e.run} earlier={e.earlier} deployments={e.deployments} highlighted={highlighted(e)} />
+              {rows.map((row) =>
+                row.entry.kind === "run" ? (
+                  <RunRow
+                    key={`run-${row.entry.run.runId}`}
+                    run={row.entry.run}
+                    earlier={row.earlier}
+                    deployments={row.entry.deployments}
+                    highlighted={highlighted(row)}
+                  />
                 ) : (
-                  <DeploymentRow key={`dep-${idOf(e)}`} dep={e.deployment} highlighted={highlighted(e)} />
+                  <DeploymentRow key={`dep-${row.entry.deployment.id}`} dep={row.entry.deployment} highlighted={highlighted(row)} />
                 ),
               )}
             </ul>

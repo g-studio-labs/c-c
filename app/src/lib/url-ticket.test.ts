@@ -3,10 +3,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 
 /**
  * Los pases de URL. El de adjuntos se guarda y se renueva antes de caducar,
- * porque `mediaSrc` es síncrono; el del stream es nuevo cada vez. Y mientras
+ * porque `mediaSrc` es síncrono. Y mientras
  * no hay pase de adjuntos la web no pinta (una imagen pintada sin él no se
  * vuelve a pedir), salvo si pedirlo falla. Mutantes: no guardar; no renovar;
- * guardar el del stream; no esperar; quedarse en blanco si falla.
+ * no esperar; quedarse en blanco si falla.
  */
 const { post } = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("@/lib/api", () => ({ api: { post } }));
@@ -39,14 +39,6 @@ describe("los pases de URL", () => {
     post.mockResolvedValueOnce(respuesta("corto", 5)).mockResolvedValueOnce(respuesta("largo", 30));
     expect(await urlTicket("media")).toBe("corto");
     expect(await urlTicket("media")).toBe("largo");
-  });
-
-  it("el del stream es nuevo en cada conexión", async () => {
-    const { urlTicket, currentMediaTicket } = await import("./url-ticket");
-    post.mockResolvedValueOnce(respuesta("e-1", 30)).mockResolvedValueOnce(respuesta("e-2", 30));
-    expect(await urlTicket("events")).toBe("e-1");
-    expect(await urlTicket("events")).toBe("e-2");
-    expect(currentMediaTicket()).toBeNull();
   });
 
   it("la web espera al pase de adjuntos", async () => {

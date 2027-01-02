@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 
 /**
  * El canal que se ve está en la dirección (command-and-control-576), también
@@ -16,14 +16,13 @@ vi.mock("@/lib/api", () => ({
   api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), delete: vi.fn(), postForm: vi.fn() },
   apiUrl: (p: string) => `http://localhost${p}`,
 }));
-vi.mock("@/components/chat/ChannelView", () => ({ default: () => <div>el canal</div> }));
+vi.mock("@/components/chat/ChannelView", () => ({ default: ({ spaceName }: { spaceName: string }) => <div>el canal {spaceName}</div> }));
 vi.mock("@/components/comms/CommsList", () => ({ default: () => <div>la lista</div> }));
 
 const { MemoryRouter, useLocation, useNavigationType } = await import("react-router-dom");
 const { default: Channels } = await import("@/pages/Channels");
 const { useTasksStore } = await import("@/store/tasks.store");
 const { SidebarProvider } = await import("@/components/ui/sidebar");
-const { useChatStore } = await import("@/store/chat.store");
 const { useOrgsStore } = await import("@/store/orgs.store");
 
 let search = "";
@@ -104,7 +103,7 @@ describe("la dirección dice el canal", () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(search).toBe("?space=sp-b");
-    expect(useChatStore.getState().spaceId).toBe("sp-b");
+    expect(screen.getByText("el canal B")).toBeTruthy();
   });
 
   it("con el árbol de la org cargado, un pedido que no existe sí cae al canal que se ve", async () => {

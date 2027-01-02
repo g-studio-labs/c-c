@@ -6,15 +6,18 @@
 //! `GuestInviteDialog.tsx` (`moveCall`) y `calls.store.ts` (`kick`).
 
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 
 use crate::channel_tabs::{call_title, CallInvite};
 use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::voice::{MeetingStart, Voice, VoicePhase};
 
+const GUEST_PREFIX: &str = "guest:";
+
 /// ¿Es de alguien de fuera esta identidad? Por el prefijo, como el servidor.
 pub fn is_guest_identity(identity: &str) -> bool {
-    identity.starts_with("guest:")
+    identity.starts_with(GUEST_PREFIX)
 }
 
 impl MeetingStart {
@@ -27,7 +30,9 @@ impl MeetingStart {
 
 /// Lo que dejó invitar desde la llamada: el enlace y a cuántos del canal se
 /// llevó consigo.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
 pub struct MovedInvite {
     pub invite: CallInvite,
     pub moved_with_me: usize,
@@ -48,8 +53,8 @@ impl Voice {
         if let Ok(at) = DateTime::parse_from_rfc3339(&start.expires_at) {
             let wait = (at.with_timezone(&Utc) - Utc::now()).to_std().unwrap_or_default();
             let (core, card) = (self.core.clone(), start.clone());
-            tokio::spawn(async move {
-                tokio::time::sleep(wait).await;
+            crate::rt::spawn(async move {
+                crate::rt::sleep(wait).await;
                 let voice = core.voice();
                 if voice.state().meeting_start.as_ref() == Some(&card) {
                     voice.change(|state| state.meeting_start = None);
@@ -95,6 +100,7 @@ impl Voice {
         let moved_with_me = state.people.iter().filter(|peer| Some(peer.identity.as_str()) != state.me.as_deref() && !is_guest_identity(&peer.identity)).count();
         let body = serde_json::json!({ "orgId": org_id, "spaceId": space_id, "title": title, "ttlHours": ttl_hours, "moveCall": true });
         let invite: CallInvite = self.core.call("POST", "/api/v1/call-invites", Some(body)).await?;
+        self.core.call_lists().opened(&space_id, &invite);
         self.join_meeting(&invite.id).await;
         Ok(MovedInvite { invite, moved_with_me })
     }
@@ -112,10 +118,13 @@ impl Voice {
     /// Saca a un invitado de la reunión en la que estás. Sólo a los de fuera:
     /// a un compañero no se le quita de la llamada desde aquí.
     pub async fn remove_guest(&self, identity: &str) -> Result<(), ApiError> {
-        let Some(invite_id) = self.state().meet_id.filter(|_| is_guest_identity(identity)) else {
+        let guest = identity.strip_prefix(GUEST_PREFIX);
+        let Some((invite_id, guest)) = self.state().meet_id.zip(guest) else {
             return Err(ApiError::Server { status: 400, code: "invite-invalid".into(), message: "Only a guest can be removed".into() });
         };
-        let route = format!("/api/v1/call-invites/{invite_id}/participants/{}/remove", crate::chat::query_escaped(identity));
+        // The colon goes as it is: the server reads the path without undoing
+        // the escapes, and with `%3A` it takes them for a colleague.
+        let route = format!("/api/v1/call-invites/{invite_id}/participants/{GUEST_PREFIX}{}/remove", crate::chat::query_escaped(guest));
         self.core.call_ok("POST", &route, Some(serde_json::json!({}))).await
     }
 }

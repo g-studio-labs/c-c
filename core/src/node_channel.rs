@@ -14,8 +14,10 @@ use crate::nav::NodeKind;
 use crate::tree::{find_list, node_path, SpaceTree, Tree, TreeEditError};
 
 /// Lo que se edita de las reglas del canal, tal como está en las cajas.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase", default)]
 pub struct ChannelRules {
     pub name: String,
     pub per_hour: String,

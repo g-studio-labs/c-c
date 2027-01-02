@@ -29,7 +29,7 @@ use crate::capture::{self, CaptureCtx, InputFormat, MicState, ThreadGuard, RELEA
 use crate::devices::{self, DeviceKind, Devices};
 use crate::dsp::{to_mono, CHANNELS, SAMPLE_RATE};
 use crate::error::{redact, JoinError, VoiceError};
-use crate::events::{arrival_events, EngineEvent, EventSink, Peer};
+use crate::events::{arrival_events, mic_event, EngineEvent, EventSink, Peer};
 use crate::mixer::TrackQueue;
 use crate::output::Playback;
 use crate::publish::{self, Capture};
@@ -195,7 +195,9 @@ impl Engine {
         self.shared.current.lock().unwrap().upgrade().map(|inner| Call { inner })
     }
 
-    /// Entrar a una sala, publicar el micrófono y empezar a oír.
+    /// Entrar a una sala, publicar el micrófono **cerrado** y empezar a oír.
+    /// Lo abre `Call::set_mic`: quien entra puede haberse silenciado mientras
+    /// conectaba, y aquí no se sabe.
     ///
     /// Hay que esperarlo **dentro de un runtime de tokio** (LiveKit lo
     /// necesita); las tareas de la llamada se quedan en ese runtime. Una
@@ -230,7 +232,7 @@ impl Engine {
         // de verdad es `capture::Processor`. Se dejan a `true` porque son lo
         // que se quiere y no cuestan nada.
         let source = NativeAudioSource::new(AudioSourceOptions { echo_cancellation: true, noise_suppression: true, auto_gain_control: true }, SAMPLE_RATE, CHANNELS, 1_000);
-        let track = LocalAudioTrack::create_audio_track("micro", RtcAudioSource::Native(source.clone()));
+        let track = closed_track(source.clone());
         let mixer = Arc::new(crate::mixer::Mixer::default());
         let mic = Arc::new(MicState::new(self.shared.noise_suppression.load(Ordering::Relaxed)));
         let ctx = CaptureCtx { source, mic: mic.clone(), mixer: mixer.clone(), sink: sink.clone(), handle: handle.clone() };
@@ -253,10 +255,9 @@ impl Engine {
         };
 
         if let Some(e) = &no_mic {
-            log::warn!("micro: {e}; se entra sólo a escuchar");
-            // La pista sigue publicada pero muda: a los demás les sale
+            // La pista queda publicada y muda: a los demás les sale
             // silenciado, que es la verdad.
-            track.mute();
+            log::warn!("micro: {e}; se entra sólo a escuchar");
         }
         let playback = Arc::new(Playback::new(mixer));
         let video = VideoFeeds::default();
@@ -270,7 +271,7 @@ impl Engine {
             capture: Mutex::new(capture),
             playback: playback.clone(),
             mic,
-            mic_wanted: AtomicBool::new(no_mic.is_none()),
+            mic_wanted: AtomicBool::new(false),
             deaf: AtomicBool::new(false),
             left: AtomicBool::new(false),
             leaving: Mutex::new(()),
@@ -320,6 +321,14 @@ fn keep_listening<T>(captured: Result<T, VoiceError>) -> Result<(Option<T>, Opti
 fn server_of(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// La pista del micrófono, silenciada desde antes de publicarse: el servidor
+/// la anuncia muda y los demás no oyen ni una trama hasta `Call::set_mic`.
+fn closed_track(source: NativeAudioSource) -> LocalAudioTrack {
+    let track = LocalAudioTrack::create_audio_track("micro", RtcAudioSource::Native(source));
+    track.mute();
+    track
 }
 
 /// Abre el micrófono fuera del runtime: abrir un dispositivo bloquea.
@@ -701,7 +710,7 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
                     .map(|(p, publications)| Peer {
                         identity: p.identity().to_string(),
                         name: p.name(),
-                        mic_muted: publications.iter().find(|p| p.kind() == TrackKind::Audio).map(|p| p.is_muted()),
+                        mic_muted: publications.iter().find(|p| p.source() == TrackSource::Microphone).map(|p| p.is_muted()),
                     })
                     .collect();
                 let metadata = room.upgrade().map(|r| r.metadata()).unwrap_or_default();
@@ -717,8 +726,8 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             }
             RoomEvent::ActiveSpeakersChanged { speakers } => sink(EngineEvent::Speaking { identities: speakers.iter().map(|s| s.identity().to_string()).collect() }),
             RoomEvent::TrackMuted { participant, publication } | RoomEvent::TrackUnmuted { participant, publication } => {
-                if publication.kind() == TrackKind::Audio {
-                    sink(EngineEvent::Muted { identity: participant.identity().to_string(), muted: publication.is_muted() });
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                    sink(event);
                 }
                 // Un vídeo silenciado está apagado: es como apaga la cámara el
                 // navegador (ver `video::video_change`).
@@ -728,8 +737,8 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             // Publica un micrófono estando ya dentro (se reconectó, cambió de
             // dispositivo): su estado de partida otra vez.
             RoomEvent::TrackPublished { publication, participant } => {
-                if publication.kind() == TrackKind::Audio {
-                    sink(EngineEvent::Muted { identity: participant.identity().to_string(), muted: publication.is_muted() });
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), publication.is_muted()) {
+                    sink(event);
                 }
             }
             RoomEvent::TrackSubscribed { track: RemoteTrack::Audio(audio), publication, .. } => {
@@ -758,6 +767,9 @@ async fn listen(mut events: mpsc::UnboundedReceiver<RoomEvent>, room: Weak<Room>
             // Dejó de compartir: el SDK no siempre manda antes `TrackUnsubscribed`.
             RoomEvent::TrackUnpublished { publication, participant } => {
                 receiving.remove(&publication.sid().to_string());
+                if let Some(event) = mic_event(publication.source(), participant.identity().as_str(), true) {
+                    sink(event);
+                }
                 tell(participant.identity().to_string(), video::video_change(publication.kind(), publication.source(), TrackChange::Unpublished));
             }
             RoomEvent::Disconnected { reason } => sink(EngineEvent::Disconnected { reason: format!("{reason:?}") }),
@@ -847,6 +859,19 @@ mod tests {
         assert!(!mic_open(true, true), "sordo no publica voz");
         assert!(!mic_open(false, true));
         assert!(!mic_open(false, false), "quitarse la sordera no abre un micro que cerraste tú");
+    }
+
+    /// Se entra con el micrófono cerrado: la pista se publica silenciada y lo
+    /// capturado son ceros hasta que se pida abrirlo.
+    ///
+    /// Roturas que atrapa: publicar la pista abierta; empezar capturando voz.
+    #[test]
+    fn a_call_starts_with_the_microphone_closed() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _inside = runtime.enter();
+        let source = NativeAudioSource::new(AudioSourceOptions::default(), 48_000, 1, 100);
+        assert!(closed_track(source).is_muted(), "la pista sale abierta");
+        assert!(MicState::new(true).silent.load(Ordering::SeqCst), "se captura voz antes de que nadie la pida");
     }
 
     /// Dos motores no comparten lo elegido.

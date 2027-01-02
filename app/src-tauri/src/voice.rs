@@ -34,9 +34,9 @@ use livekit::webrtc::prelude::{
 use livekit::webrtc::video_source::native::NativeVideoSource;
 use livekit::webrtc::video_source::RtcVideoSource;
 use livekit::webrtc::video_stream::native::NativeVideoStream;
+use cac_core::{ScreenSource, VideoSource, VoiceEvent};
 use livekit::{Room, RoomEvent, RoomOptions};
 use serde::Serialize;
-use tauri::ipc::Channel;
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 
@@ -60,78 +60,6 @@ const VOICE_THRESHOLD: f32 = 0.02;
 /// silencio de una coma también baja del umbral. Trescientos milisegundos es
 /// más que la pausa de una frase y menos que la de un turno de conversación.
 const VOICE_HANGOVER: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// Lo que la sala le cuenta a la pantalla.
-#[derive(Clone, Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum VoiceEvent {
-    /// Dentro. `identity` es el id de usuario de cac — el mismo que acuñó el
-    /// token, así que la pantalla puede cruzarlo con la gente que ya conoce.
-    Connected {
-        identity: String,
-    },
-    Joined {
-        identity: String,
-        name: String,
-    },
-    Left {
-        identity: String,
-    },
-    /// Quién está hablando ahora mismo. Llega la lista entera y no un delta:
-    /// reconstruir el conjunto a base de altas y bajas es cómo se acaba con un
-    /// punto verde encendido para siempre por un evento perdido.
-    Speaking {
-        identities: Vec<String>,
-    },
-    /// Quién tiene el micrófono cerrado. Uno a uno y no la lista entera, porque
-    /// aquí sí llega un evento por cambio y no un estado completo: el SDK avisa
-    /// de la pista que se silencia, no de las que siguen igual.
-    Muted {
-        identity: String,
-        muted: bool,
-    },
-    /// Ida y vuelta al SFU, en milisegundos.
-    Latency {
-        ms: u32,
-    },
-    /// Esta persona está publicando vídeo, o dejó de hacerlo.
-    ///
-    /// `source` es `"camera"` o `"screen"`, y no sobra: una persona puede
-    /// publicar las dos a la vez, y la pantalla compartida no va en su mosaico
-    /// sino ocupando el escenario.
-    Video {
-        identity: String,
-        source: String,
-        enabled: bool,
-    },
-    /// **Tú** estás hablando, medido de tu propio micrófono.
-    ///
-    /// Va aparte de `Speaking` a propósito. Aquélla es la lista que manda el
-    /// servidor, que tarda su medio segundo en decidirla y —según cómo esté
-    /// configurado el observador de niveles— puede no incluirte a ti nunca. Tu
-    /// propio recuadro no debería depender de que un servidor opine sobre algo
-    /// que está pasando en tu mesa.
-    SelfSpeaking {
-        speaking: bool,
-    },
-    /// Se está grabando esta llamada, o se ha dejado de grabar.
-    ///
-    /// Sale del **metadata de la sala**, no de un mensaje aparte, y ésa es la
-    /// diferencia que importa: LiveKit le entrega el metadata a cualquiera que
-    /// se conecte, así que quien entra tarde ve el chip REC sin que nadie tenga
-    /// que repetirle nada. Un aviso por SSE sólo llega a quien ya estaba.
-    Recording {
-        active: bool,
-        /// El id de la grabación y quién la empezó. Vacíos cuando `active` es
-        /// falso: al parar no hay nada que nombrar.
-        id: String,
-        by: String,
-        since: String,
-    },
-    Disconnected {
-        reason: String,
-    },
-}
 
 /// Lo que dice el metadata de la sala cuando hay grabación.
 ///
@@ -194,7 +122,7 @@ struct VoiceSession {
     _capture: StreamGuard,
     source_handle: NativeAudioSource,
     /// La pista publicada, para poder silenciarla **en la pista** y no sólo en
-    /// las muestras. Ver `voice_set_mic`.
+    /// las muestras. Ver `set_mic`.
     mic: LocalAudioTrack,
 }
 
@@ -213,26 +141,43 @@ impl Drop for StreamGuard {
 
 static SESSION: LazyLock<Mutex<Option<VoiceSession>>> = LazyLock::new(|| Mutex::new(None));
 
-/// Entrar a una sala. Una a la vez: estar en dos conversaciones de voz al mismo
-/// tiempo no es algo que nadie quiera, y permitirlo sería mezclar dos micrófonos
-/// abiertos sin que se note cuál es cuál.
-#[tauri::command]
-pub async fn voice_join(
-    url: String,
-    token: String,
-    on_event: Channel<VoiceEvent>,
-    meta: Option<serde_json::Value>,
-) -> Result<String, String> {
-    // Se baja al salir por cualquier camino, `?` incluido.
-    struct Joining;
-    impl Drop for Joining {
-        fn drop(&mut self) {
-            JOINING.store(false, std::sync::atomic::Ordering::Relaxed);
-        }
-    }
-    JOINING.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _joining = Joining;
+/// Qué entrada es la de ahora. Sube al entrar y al salir, y con eso lo que
+/// llegue de una sala que ya se dejó —su propio corte incluido— no se cuenta
+/// como de la siguiente.
+static ENTRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// An entry that another one, or hanging up, replaced while it connected. Only
+/// for the core, which no longer waits for it: nobody reads it.
+const LET_GO: &str = "voice-abandoned";
+
+/// Entradas que se quedaron a medias porque se pidió otra cosa mientras
+/// conectaban. El core cuelga también ésas cuando por fin contestan, y para
+/// entonces puede haber otra sala abierta: ese colgar no es para ella.
+static ABANDONED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn next_entry() -> u64 {
+    ENTRY.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+}
+
+fn is_entry(entry: u64) -> bool {
+    ENTRY.load(std::sync::atomic::Ordering::SeqCst) == entry
+}
+
+/// Entrar a una sala, con el micrófono **cerrado**: lo abre el core, que sabe
+/// si la persona se silenció mientras conectaba. Una a la vez: estar en dos
+/// conversaciones de voz al mismo tiempo no es algo que nadie quiera, y
+/// permitirlo sería mezclar dos micrófonos abiertos sin que se note cuál es
+/// cuál.
+pub async fn join(url: String, token: String, entry: u64) -> Result<String, String> {
+    let entered = enter(url, token, entry).await;
+    if is_entry(entry) {
+        return entered;
+    }
+    ABANDONED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    Err(LET_GO.into())
+}
+
+async fn enter(url: String, token: String, entry: u64) -> Result<String, String> {
     // El permiso del micrófono, **antes** de entrar a la sala: si se pide al
     // abrir la captura, ya estás publicado en el SFU mientras el aviso de macOS
     // espera, y los demás te ven dentro de una llamada en la que no se te oye.
@@ -240,8 +185,11 @@ pub async fn voice_join(
     tokio::task::spawn_blocking(microphone_permission)
         .await
         .map_err(|e| e.to_string())??;
+    if !is_entry(entry) {
+        return Err(LET_GO.into());
+    }
 
-    voice_leave().await;
+    hang_up().await;
 
     let (room, events) = Room::connect(&url, &token, RoomOptions::default())
         .await
@@ -274,12 +222,13 @@ pub async fn voice_join(
     //
     // Antes esto eran tres `?` sueltos, y cada uno se llevaba por delante el
     // `Arc<Room>` sin cerrarlo: quedabas publicado en el SFU y sin nadie que
-    // colgara, porque `voice_leave` sólo cierra lo que encuentre en `SESSION` y
+    // colgara, porque `leave` sólo cierra lo que encuentre en `SESSION` y
     // `SESSION` todavía no estaba puesto. El resultado era un participante
     // fantasma que sólo desaparecía cuando LiveKit lo segaba por su cuenta —y,
     // como la presencia se lee del SFU, mientras tanto te veías a ti mismo
     // dentro de una llamada de la que ya no formabas parte.
     let armed = async {
+        track_rtc.mute();
         room.local_participant()
             .publish_track(
                 LocalTrack::Audio(track_rtc.clone()),
@@ -291,17 +240,12 @@ pub async fn voice_join(
             .await
             .map_err(|e| format!("no se pudo publicar el micrófono: {e}"))?;
 
-        *CHANNEL.lock().unwrap() = Some(on_event.clone());
-        *ME.lock().unwrap() = Some(identity_of.clone());
-        *META.lock().unwrap() = meta.clone();
+        if !is_entry(entry) {
+            return Err(LET_GO.to_string());
+        }
+        MUTED.store(true, std::sync::atomic::Ordering::Relaxed);
         note(format!("sala: dentro como {identity_of}"));
         let capture = start_capture_thread(source_handle.clone())?;
-
-        on_event
-            .send(VoiceEvent::Connected {
-                identity: identity_of.clone(),
-            })
-            .map_err(|e| e.to_string())?;
 
         Ok::<_, String>(VoiceSession {
             room: room.clone(),
@@ -312,33 +256,45 @@ pub async fn voice_join(
     }
     .await;
 
-    let session = match armed {
-        Ok(s) => s,
-        Err(e) => {
-            note(format!("sala: entrada a medias, se cierra la sala — {e}"));
-            let _ = room.close().await;
-            *CHANNEL.lock().unwrap() = None;
-            *ME.lock().unwrap() = None;
-            *META.lock().unwrap() = None;
-            return Err(e);
+    // Mirar si sigue siendo la entrada de ahora y guardarla va en un solo
+    // paso: entre los dos cabría una salida que no encontraría qué cerrar.
+    let kept = armed.and_then(|session| {
+        let mut current = SESSION.lock().unwrap();
+        if !is_entry(entry) {
+            return Err(LET_GO.to_string());
         }
-    };
-    *SESSION.lock().unwrap() = Some(session);
+        *ME.lock().unwrap() = Some(identity_of.clone());
+        *current = Some(session);
+        Ok(())
+    });
+    if let Err(e) = kept {
+        note(format!("sala: entrada a medias, se cierra la sala — {e}"));
+        let _ = room.close().await;
+        return Err(e);
+    }
 
-    listen_to_events(events, Arc::downgrade(&room));
-    measure_latency(Arc::downgrade(&room));
+    listen_to_events(events, Arc::downgrade(&room), entry);
+    measure_latency(Arc::downgrade(&room), entry);
     Ok(identity_of)
 }
 
 /// Salir. Idempotente: colgar dos veces no es un error que merezca una pantalla
 /// roja, y el segundo intento llega de verdad cuando la ventana se cierra
 /// mientras alguien pulsaba el botón.
-#[tauri::command]
-pub async fn voice_leave() {
+pub async fn leave() {
+    use std::sync::atomic::Ordering::SeqCst;
+    if ABANDONED.try_update(SeqCst, SeqCst, |left| left.checked_sub(1)).is_ok() {
+        return;
+    }
+    next_entry();
+    hang_up().await;
+}
+
+async fn hang_up() {
     // Las capturas de vídeo se paran aquí, y esto es lo que impide un hilo
     // huérfano por llamada. Las dos banderas son la única correa que tienen:
     // sin bajarlas, el hilo de la cámara sigue pidiendo tramas y convirtiendo
-    // espacios de color para siempre después de colgar — y como `voice_join`
+    // espacios de color para siempre después de colgar — y como `enter`
     // llama a esto antes de entrar, entrar a dos salas seguidas dejaba dos
     // cámaras corriendo a la vez.
     use std::sync::atomic::Ordering::Relaxed;
@@ -350,7 +306,6 @@ pub async fn voice_leave() {
     // Las caras de la sala anterior no se heredan.
     crate::video_frames::olvidar_todo();
     *ME.lock().unwrap() = None;
-    *META.lock().unwrap() = None;
     // La sordera no se hereda: entrar a otra sala sin oír a nadie, y sin que la
     // pantalla lo diga porque el store ya se vació, es un fallo mudo.
     DEAFENED.store(false, std::sync::atomic::Ordering::Relaxed);
@@ -377,29 +332,22 @@ pub async fn voice_leave() {
 /// Lo que **no** se hace es parar la captura: el flujo sigue vivo y volver a
 /// hablar es inmediato, en vez de tener que levantar otra vez el dispositivo.
 ///
-/// # Es `async`, y eso no es cosmético
+/// # Dentro del runtime, y eso no es cosmético
 ///
-/// Fue `pub fn` una versión y **cerraba la app al silenciarse**, en Windows y
-/// en Linux. Tauri corre los comandos síncronos en el hilo principal, que no
-/// está dentro de ningún runtime de Tokio; `mute()` avisa al servidor con un
-/// `tokio::task::spawn`, y eso entra en pánico fuera de un runtime. Un pánico
-/// en el hilo principal se lleva el proceso por delante.
+/// Fue un comando síncrono una versión y **cerraba la app al silenciarse**, en
+/// Windows y en Linux: `mute()` avisa al servidor con un `tokio::task::spawn`,
+/// que entra en pánico fuera de un runtime, y un pánico en el hilo principal
+/// se lleva el proceso por delante.
 ///
-/// **Regla, entonces: todo comando que toque el SDK de LiveKit va `async`.**
-/// `voice_set_camera` lo era desde el principio y por eso nunca falló; éste no,
-/// y el fallo no aparece hasta que alguien pulsa el botón con una llamada
-/// abierta — ninguna prueba de las que tenemos llega ahí.
-#[tauri::command]
-pub async fn voice_set_mic(enabled: bool) -> Result<(), String> {
+/// **Regla, entonces: lo que toque el SDK de LiveKit entra antes en el
+/// runtime.** El fallo no aparece hasta que alguien pulsa el botón con una
+/// llamada abierta — ninguna prueba de las que tenemos llega ahí.
+pub fn set_mic(enabled: bool) {
     // La pista se saca del candado y el candado se suelta antes de tocarla: lo
     // que hace `mute()` por dentro no es asunto de este bloqueo, y sostenerlo
     // mientras el SDK hace cosas es cómo se inventan los interbloqueos.
-    let mic = {
-        let guard = SESSION.lock().unwrap();
-        match guard.as_ref() {
-            Some(s) => s.mic.clone(),
-            None => return Err("voice-not-in-room".into()),
-        }
+    let Some(mic) = SESSION.lock().unwrap().as_ref().map(|s| s.mic.clone()) else {
+        return;
     };
     MUTED.store(!enabled, std::sync::atomic::Ordering::Relaxed);
     note(if enabled {
@@ -407,12 +355,12 @@ pub async fn voice_set_mic(enabled: bool) -> Result<(), String> {
     } else {
         "micro: silenciado"
     });
+    let _in_runtime = enter_runtime(&tauri::async_runtime::handle());
     if enabled {
         mic.unmute();
     } else {
         mic.mute();
     }
-    Ok(())
 }
 
 /// Silenciar de verdad: la captura sigue corriendo y lo que se publica es
@@ -427,8 +375,7 @@ static NOISE_SUPPRESSION: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 /// Enciende o apaga el procesado de la voz. En caliente: la captura lo lee en
 /// cada trama, sin reiniciarse. Fuera de una llamada también vale, para la
 /// siguiente.
-#[tauri::command]
-pub async fn voice_set_noise_suppression(on: bool) {
+pub fn set_noise_suppression(on: bool) {
     NOISE_SUPPRESSION.store(on, std::sync::atomic::Ordering::Relaxed);
     note(if on {
         "micro: supresión de ruido encendida"
@@ -440,7 +387,7 @@ pub async fn voice_set_noise_suppression(on: bool) {
 /// El procesado de la voz que WebRTC no hace por nosotros.
 ///
 /// La fuente nativa no aplica sus opciones (ver dónde se crea, en
-/// `voice_join`), así que hasta la v1.6.96 el escritorio mandaba el micro
+/// `enter`), así que hasta la v1.6.96 el escritorio mandaba el micro
 /// **crudo**: el ventilador, el teclado y el zumbido llegaban tal cual. Esto es
 /// el módulo de procesado de WebRTC del propio SDK (`AudioProcessingModule`),
 /// sin dependencias nuevas, aplicado a cada trama de 10 ms antes de publicarla.
@@ -805,7 +752,7 @@ pub struct DeviceEntry {
 /// Síncrono por dentro pero declarado `async`: enumerar cámaras tarda su
 /// décima de segundo, y en un comando síncrono eso es una décima de interfaz
 /// congelada. No toca el SDK de LiveKit, así que no le aplica la regla de
-/// `voice_set_mic`; se hace por no bloquear la ventana.
+/// `set_mic`; se hace por no bloquear la ventana.
 #[tauri::command]
 pub async fn voice_list_devices() -> Result<serde_json::Value, String> {
     let host = cpal::default_host();
@@ -887,8 +834,8 @@ pub async fn voice_set_device(kind: String, device_id: String) -> Result<(), Str
         "cam" => {
             *CHOSEN_CAMERA.lock().unwrap() = Some(device_id);
             if CAMERA_ON.load(std::sync::atomic::Ordering::Relaxed) {
-                voice_set_camera(false).await?;
-                voice_set_camera(true).await?;
+                set_camera(false).await?;
+                set_camera(true).await?;
             }
             Ok(())
         }
@@ -1275,7 +1222,7 @@ fn probe_camera() -> Vec<String> {
 
 /// El diario, lo más reciente al final.
 ///
-/// `async` porque lo exige la regla de `voice_set_mic` — y aunque éste no toca
+/// `async` porque lo exige la regla de `set_mic` — y aunque éste no toca
 /// el SDK, la excepción hay que escribirla a mano y no vale la pena.
 /// Todo lo que el motor sabe de tu audio, en una sola llamada.
 ///
@@ -1449,128 +1396,6 @@ pub async fn voice_report() -> serde_json::Value {
     })
 }
 
-/// Alguien de la sala, reducido a lo que una pantalla recién llegada necesita.
-pub struct RemotePeer {
-    pub identity: String,
-    pub name: String,
-    pub speaking_flag: bool,
-    /// `None` si todavía no ha publicado micrófono: no se sabe si está abierto,
-    /// y la pantalla no debe afirmar ni una cosa ni la otra.
-    pub silent: Option<bool>,
-    /// Los vídeos suyos **a los que estamos suscritos**. Sólo esos: de uno sin
-    /// suscribir no llega ninguna trama, y anunciarlo pondría un lienzo negro
-    /// donde tendría que estar su cara.
-    pub videos: Vec<crate::video_frames::Fuente>,
-}
-
-/// Todo lo que una pantalla nueva tiene que oír para pintar la sala tal como
-/// está, en el orden en que lo oiría si hubiera estado desde el principio.
-///
-/// Es el mismo estado de partida que manda `RoomEvent::Connected` al entrar,
-/// más lo que ha ido cambiando desde entonces: quién habla y si se graba. Pura
-/// y aparte de la sala para poder probarla.
-pub fn snapshot(me: &str, remotes: &[RemotePeer], metadata: &str) -> Vec<VoiceEvent> {
-    let mut evs = vec![VoiceEvent::Connected {
-        identity: me.to_string(),
-    }];
-    for r in remotes {
-        evs.push(VoiceEvent::Joined {
-            identity: r.identity.clone(),
-            name: r.name.clone(),
-        });
-        if let Some(muted) = r.silent {
-            evs.push(VoiceEvent::Muted {
-                identity: r.identity.clone(),
-                muted,
-            });
-        }
-        for f in &r.videos {
-            evs.push(VoiceEvent::Video {
-                identity: r.identity.clone(),
-                source: f.como_texto().into(),
-                enabled: true,
-            });
-        }
-    }
-    evs.push(VoiceEvent::Speaking {
-        identities: remotes
-            .iter()
-            .filter(|r| r.speaking_flag)
-            .map(|r| r.identity.clone())
-            .collect(),
-    });
-    evs.push(recording_event(metadata));
-    evs
-}
-
-/// Engancharse a la llamada que ya está en curso.
-///
-/// Es lo que hace una página recién recargada. La sala no se enteró de la
-/// recarga —vive en este proceso—, así que no hay nada que reconectar: sólo
-/// hace falta que los eventos vayan a la página nueva y que ésta sepa cómo está
-/// la sala ahora mismo. Devuelve `None` si no hay llamada; si la hay, de qué es
-/// (`meta`) y cómo están tus botones, que la sala no cuenta.
-///
-/// La instantánea se lee y se manda **con `CHANNEL` tomado**: un evento que se
-/// produzca mientras tanto espera en `emit` y sale después, por el canal
-/// nuevo. Así no puede colarse un «se fue» entre el «está» de la instantánea y
-/// dejar a alguien pintado para siempre.
-#[tauri::command]
-pub async fn voice_attach(
-    on_event: Channel<VoiceEvent>,
-) -> Result<Option<serde_json::Value>, String> {
-    // Una recarga en mitad de `voice_join`: se espera a que acabe, con tope.
-    let limit = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    while JOINING.load(std::sync::atomic::Ordering::Relaxed) && std::time::Instant::now() < limit {
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-
-    let Some(room) = SESSION.lock().unwrap().as_ref().map(|s| s.room.clone()) else {
-        return Ok(None);
-    };
-    let me = ME.lock().unwrap().clone().unwrap_or_default();
-
-    {
-        let mut chan = CHANNEL.lock().unwrap();
-        let remotes: Vec<RemotePeer> = room
-            .remote_participants()
-            .values()
-            .map(|p| {
-                let pubs = p.track_publications();
-                RemotePeer {
-                    identity: p.identity().to_string(),
-                    name: p.name(),
-                    speaking_flag: p.is_speaking(),
-                    silent: pubs
-                        .values()
-                        .find(|x| x.kind() == TrackKind::Audio)
-                        .map(|x| x.is_muted()),
-                    videos: pubs
-                        .values()
-                        .filter(|x| x.kind() == TrackKind::Video && x.is_subscribed())
-                        .map(|x| source_of(x.source()))
-                        .collect(),
-                }
-            })
-            .collect();
-        for ev in snapshot(&me, &remotes, &room.metadata()) {
-            let _ = on_event.send(ev);
-        }
-        *chan = Some(on_event);
-    }
-    note(format!("sala: una pantalla nueva se enganchó como {me}"));
-
-    use std::sync::atomic::Ordering::Relaxed;
-    Ok(Some(serde_json::json!({
-        "meta": META.lock().unwrap().clone(),
-        "yo": me,
-        "silenciado": MUTED.load(Relaxed),
-        "sordo": DEAFENED.load(Relaxed),
-        "camara": CAMERA_ON.load(Relaxed),
-        "compartiendo": SHARING.load(Relaxed),
-    })))
-}
-
 #[tauri::command]
 pub async fn voice_diagnostics() -> Vec<String> {
     DIARY.lock().unwrap().iter().cloned().collect()
@@ -1587,41 +1412,37 @@ pub async fn voice_diagnostics() -> Vec<String> {
 /// hay forma de comprobar que compartir pantalla funciona sin dos máquinas.
 static ME: LazyLock<Mutex<Option<String>>> = LazyLock::new(|| Mutex::new(None));
 
-/// El canal de eventos de la sesión en curso, para poder rearrancar la captura
-/// sin que el llamante tenga que pasarlo.
-///
-/// **Es el único canal.** Ningún bucle guarda el suyo: todos mandan por
-/// `emit`, que lee éste cada vez. La razón es la recarga del webview: la
-/// sala sobrevive —vive en este proceso, no en la página— y la página nueva
-/// se engancha con `voice_attach`, que cambia lo que hay aquí. Un bucle con su
-/// propia copia seguiría hablándole a una página que ya no existe, y el de la
-/// captura, además, se rendía al primer envío fallido y **dejaba de mandar tu
-/// voz**. Lo fija `no_loop_keeps_its_own_channel`.
-static CHANNEL: LazyLock<Mutex<Option<Channel<VoiceEvent>>>> = LazyLock::new(|| Mutex::new(None));
+/// Por dónde oye el core lo que pasa en la sala, en orden. Con la entrada de
+/// la que es cada aviso, o sin ella los del propio equipo.
+static HEARD: std::sync::OnceLock<mpsc::UnboundedSender<(Option<u64>, VoiceEvent)>> = std::sync::OnceLock::new();
 
-/// De qué es la llamada, tal como lo dijo la pantalla al entrar
-/// (`{spaceId, orgId, spaceName}`).
-///
-/// Rust no lo lee: lo guarda y lo devuelve. Es lo que una página recién
-/// recargada no tiene forma de saber por su cuenta —el SFU sabe la sala, no el
-/// canal ni la organización—, y sin ello no podría ni decir dónde estás.
-static META: LazyLock<Mutex<Option<serde_json::Value>>> = LazyLock::new(|| Mutex::new(None));
+/// Empieza a contar lo que pasa. Por una cola y dentro del runtime: quien
+/// avisa puede ser un hilo de captura, que no está en ninguno, y el core
+/// lanza tareas al oír algunas cosas.
+pub fn listen(heard: impl Fn(VoiceEvent) + Send + 'static) {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    if HEARD.set(tx).is_err() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        while let Some((entry, event)) = rx.recv().await {
+            if entry.is_none_or(is_entry) {
+                heard(event);
+            }
+        }
+    });
+}
 
-/// Hay un `voice_join` a medias. Una recarga justo mientras conecta tiene que
-/// esperar a que termine antes de preguntar si hay sesión: si no, contestaría
-/// «no hay» y la conexión acabaría un segundo después, sin nadie que la pinte.
-static JOINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Manda un evento a la pantalla que esté mirando ahora.
-///
-/// El error se ignora a propósito. Si la página se recargó, el envío falla (o
-/// cae en un callback que ya no existe) hasta que la nueva se enganche, y eso
-/// no es motivo para que nadie deje de hacer su trabajo: los bucles acaban
-/// cuando acaba lo que escuchan, no cuando la pantalla se va.
 fn emit(ev: VoiceEvent) {
-    let chan = CHANNEL.lock().unwrap().clone();
-    if let Some(chan) = chan {
-        let _ = chan.send(ev);
+    if let Some(heard) = HEARD.get() {
+        let _ = heard.send((None, ev));
+    }
+}
+
+/// Lo que dice una sala, que sólo vale mientras se siga en ella.
+fn emit_in(entry: u64, ev: VoiceEvent) {
+    if let Some(heard) = HEARD.get() {
+        let _ = heard.send((Some(entry), ev));
     }
 }
 
@@ -1633,16 +1454,10 @@ fn emit(ev: VoiceEvent) {
 /// perderían. Un booleano en el callback cuesta nada y vuelve al instante.
 static DEAFENED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Dejar de oír. Silenciar el micrófono es cosa del que llama —ver el store—,
-/// porque es una regla del producto y no del motor.
-///
-/// Síncrono a propósito y es de los pocos que puede serlo: escribe un booleano
-/// atómico y nada más. No toca el SDK, así que no le aplica la regla de
-/// `voice_set_mic`. Está en la lista de excepciones del test de abajo.
-#[tauri::command]
-pub fn voice_set_deaf(enabled: bool) -> Result<(), String> {
+/// Dejar de oír. Silenciar el micrófono es cosa del core: es una regla del
+/// producto y no del motor.
+pub fn set_deaf(enabled: bool) {
     DEAFENED.store(enabled, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
 }
 
 /// Al cerrar la ventana. Sin esto queda una sala abierta y un micrófono vivo en
@@ -1653,7 +1468,6 @@ pub fn close_all() {
     use std::sync::atomic::Ordering::Relaxed;
     CAMERA_ON.store(false, Relaxed);
     SCREEN_ON.store(false, Relaxed);
-    *META.lock().unwrap() = None;
     let session = SESSION.lock().unwrap().take();
     if let Some(s) = session {
         tauri::async_runtime::spawn(async move {
@@ -1929,7 +1743,7 @@ fn start_capture_thread(source_handle: NativeAudioSource) -> Result<StreamGuard,
     // Era la única que esperaba sin límite, y eso la convertía en la forma más
     // silenciosa de romper la app: abrir un dispositivo de audio **puede
     // colgarse** —en Windows pasa cuando el sistema está reenumerando los
-    // puntos finales— y este `recv()` bloqueaba dentro de `voice_join`. El
+    // puntos finales— y este `recv()` bloqueaba dentro de `enter`. El
     // comando no resolvía nunca, la interfaz se quedaba en «entrando», y su
     // guardia de reentrada la dejaba ahí para siempre: parecías estar en la
     // llamada y no podías volver a ella.
@@ -2047,7 +1861,7 @@ fn speaking_at(frame_samples: &[i16], last_voice: std::time::Instant) -> bool {
 
 /// Traduce los eventos de la sala a lo que la pantalla entiende, y reproduce lo
 /// que dicen los demás.
-fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: std::sync::Weak<Room>) {
+fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: std::sync::Weak<Room>, entry: u64) {
     tauri::async_runtime::spawn(async move {
         while let Some(ev) = events.recv().await {
             match ev {
@@ -2063,7 +1877,7 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                 } => {
                     for (p, tracks) in participants_with_tracks {
                         let identity = p.identity().to_string();
-                        emit(VoiceEvent::Joined {
+                        emit_in(entry, VoiceEvent::Joined {
                             identity: identity.clone(),
                             name: p.name().to_string(),
                         });
@@ -2072,7 +1886,7 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                         // vería abierto hasta que se le ocurriera hablar.
                         for track_rtc in tracks {
                             if track_rtc.kind() == TrackKind::Audio {
-                                emit(VoiceEvent::Muted {
+                                emit_in(entry, VoiceEvent::Muted {
                                     identity: identity.clone(),
                                     muted: track_rtc.is_muted(),
                                 });
@@ -2088,14 +1902,14 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     // grabando no vería el chip hasta que alguien parase y
                     // volviera a empezar — o sea, nunca.
                     if let Some(room_ref) = room_ref.upgrade() {
-                        emit(recording_event(&room_ref.metadata()));
+                        emit_in(entry, recording_event(&room_ref.metadata()));
                     }
                 }
                 // Alguien empezó o paró de grabar mientras estabas dentro.
                 RoomEvent::RoomMetadataChanged { metadata, .. } => {
-                    emit(recording_event(&metadata))
+                    emit_in(entry, recording_event(&metadata))
                 }
-                RoomEvent::ParticipantConnected(p) => emit(VoiceEvent::Joined {
+                RoomEvent::ParticipantConnected(p) => emit_in(entry, VoiceEvent::Joined {
                     identity: p.identity().to_string(),
                     name: p.name().to_string(),
                 }),
@@ -2104,11 +1918,11 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     // siguiente que reutilice ese hueco enseñaría a quien ya
                     // se fue.
                     crate::video_frames::olvidar_persona(&p.identity().to_string());
-                    emit(VoiceEvent::Left {
+                    emit_in(entry, VoiceEvent::Left {
                         identity: p.identity().to_string(),
                     })
                 }
-                RoomEvent::ActiveSpeakersChanged { speakers } => emit(VoiceEvent::Speaking {
+                RoomEvent::ActiveSpeakersChanged { speakers } => emit_in(entry, VoiceEvent::Speaking {
                     identities: speakers.iter().map(|s| s.identity().to_string()).collect(),
                 }),
                 RoomEvent::TrackMuted {
@@ -2123,7 +1937,7 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     // pantalla ya lo pintó de forma optimista al pulsar, y esto
                     // es la confirmación de que el servidor se enteró.
                     if publication.kind() == TrackKind::Audio {
-                        emit(VoiceEvent::Muted {
+                        emit_in(entry, VoiceEvent::Muted {
                             identity: participant.identity().to_string(),
                             muted: publication.is_muted(),
                         })
@@ -2136,7 +1950,7 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                     participant,
                 } => {
                     if publication.kind() == TrackKind::Audio {
-                        emit(VoiceEvent::Muted {
+                        emit_in(entry, VoiceEvent::Muted {
                             identity: participant.identity().to_string(),
                             muted: publication.is_muted(),
                         })
@@ -2156,9 +1970,9 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                             let source_handle = source_of(publication.source());
                             note(format!("llega {} de {identity_of}", source_handle.como_texto()));
                             receive_video(identity_of.clone(), source_handle, video.rtc_track());
-                            emit(VoiceEvent::Video {
+                            emit_in(entry, VoiceEvent::Video {
                                 identity: identity_of,
-                                source: source_handle.como_texto().into(),
+                                source: source_handle.into(),
                                 enabled: true,
                             })
                         }
@@ -2174,14 +1988,14 @@ fn listen_to_events(mut events: mpsc::UnboundedReceiver<RoomEvent>, room_ref: st
                         let source_handle = source_of(publication.source());
                         note(format!("se va {} de {identity_of}", source_handle.como_texto()));
                         crate::video_frames::olvidar(&identity_of, source_handle);
-                        emit(VoiceEvent::Video {
+                        emit_in(entry, VoiceEvent::Video {
                             identity: identity_of,
-                            source: source_handle.como_texto().into(),
+                            source: source_handle.into(),
                             enabled: false,
                         })
                     }
                 }
-                RoomEvent::Disconnected { reason } => emit(VoiceEvent::Disconnected {
+                RoomEvent::Disconnected { reason } => emit_in(entry, VoiceEvent::Disconnected {
                     reason: format!("{reason:?}"),
                 }),
                 _ => {}
@@ -2217,10 +2031,10 @@ fn rtt_nominado(stats: &[livekit::webrtc::stats::RtcStats]) -> Option<f64> {
 /// checks sobre el camino que está usando. No es una estimación nuestra ni un
 /// ping a otra cosa, y por eso se puede enseñar en la cabecera.
 ///
-/// La referencia a la sala es **débil** a propósito: cuando `voice_leave` suelta
+/// La referencia a la sala es **débil** a propósito: cuando `leave` suelta
 /// la sesión, este bucle se entera y se muere. Con un `Arc` fuerte seguiría
 /// despierto preguntando por una sala que ya nadie tiene.
-fn measure_latency(room_ref: std::sync::Weak<Room>) {
+fn measure_latency(room_ref: std::sync::Weak<Room>, entry: u64) {
     tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(LATENCY_EVERY).await;
@@ -2240,7 +2054,7 @@ fn measure_latency(room_ref: std::sync::Weak<Room>) {
             else {
                 continue;
             };
-            emit(VoiceEvent::Latency {
+            emit_in(entry, VoiceEvent::Latency {
                 ms: (rtt * 1000.0).round() as u32,
             });
         }
@@ -2283,6 +2097,15 @@ fn source_of(source: TrackSource) -> crate::video_frames::Fuente {
     match source {
         TrackSource::Screenshare => crate::video_frames::Fuente::Pantalla,
         _ => crate::video_frames::Fuente::Camara,
+    }
+}
+
+impl From<crate::video_frames::Fuente> for VideoSource {
+    fn from(source: crate::video_frames::Fuente) -> Self {
+        match source {
+            crate::video_frames::Fuente::Pantalla => VideoSource::Screen,
+            crate::video_frames::Fuente::Camara => VideoSource::Camera,
+        }
     }
 }
 
@@ -2341,13 +2164,72 @@ fn play_track(track_rtc: livekit::webrtc::prelude::RtcAudioTrack) {
 // SDK. Lo único propio de aquí es la traducción entre los dos, que en vídeo es
 // el formato de píxel — las cámaras entregan RGB y WebRTC quiere I420.
 
-/// Qué se está publicando además de la voz, para que la pantalla lo sepa sin
-/// preguntar.
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct VideoState {
-    pub camera: bool,
-    pub screen: bool,
+/// Encender o apagar la cámara o la pantalla, de la entrada que lo pidió.
+struct VideoOrder {
+    entry: u64,
+    turn: u64,
+    on: bool,
+    /// Qué pantalla, si se eligió en la app.
+    screen: Option<String>,
+}
+
+/// Una cola por fuente: entre pulsar y que salga imagen hay un permiso que
+/// alguien puede tardar en contestar, y lo que se pida mientras va detrás.
+struct VideoQueue {
+    turn: std::sync::atomic::AtomicU64,
+    orders: mpsc::UnboundedSender<VideoOrder>,
+}
+
+static CAMERA_ORDERS: LazyLock<VideoQueue> = LazyLock::new(|| video_queue(VideoSource::Camera));
+static SCREEN_ORDERS: LazyLock<VideoQueue> = LazyLock::new(|| video_queue(VideoSource::Screen));
+
+fn queue_of(source: VideoSource) -> &'static VideoQueue {
+    match source {
+        VideoSource::Camera => &CAMERA_ORDERS,
+        VideoSource::Screen => &SCREEN_ORDERS,
+    }
+}
+
+fn video_queue(source: VideoSource) -> VideoQueue {
+    let (orders, mut rx) = mpsc::unbounded_channel::<VideoOrder>();
+    tauri::async_runtime::spawn(async move {
+        while let Some(order) = rx.recv().await {
+            if !is_entry(order.entry) {
+                continue;
+            }
+            let done = match source {
+                VideoSource::Camera => set_camera(order.on).await,
+                VideoSource::Screen if order.on => share_screen(order.screen).await,
+                VideoSource::Screen => stop_share().await,
+            };
+            // Sólo cuenta cómo quedó lo último que se pidió.
+            if queue_of(source).turn.load(std::sync::atomic::Ordering::SeqCst) != order.turn {
+                continue;
+            }
+            match done {
+                Ok(()) => {
+                    if let Some(identity) = ME.lock().unwrap().clone() {
+                        emit_in(order.entry, VoiceEvent::Video { identity, source, enabled: order.on });
+                    }
+                }
+                Err(code) => emit_in(order.entry, VoiceEvent::VideoFailed { source, code }),
+            }
+        }
+    });
+    VideoQueue { turn: std::sync::atomic::AtomicU64::new(0), orders }
+}
+
+/// Pedirlo. Cómo quedó llega como `Video` o como `VideoFailed`.
+pub fn publish(source: VideoSource, on: bool, screen: Option<String>) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let queue = queue_of(source);
+    let turn = queue.turn.fetch_add(1, SeqCst) + 1;
+    // Parar con el diálogo del sistema aún abierto lo cierra ya: esperar a que
+    // alguien lo conteste tendría la cola parada hasta un minuto.
+    if source == VideoSource::Screen && !on {
+        SCREEN_ON.store(false, SeqCst);
+    }
+    let _ = queue.orders.send(VideoOrder { entry: ENTRY.load(SeqCst), turn, on, screen });
 }
 
 /// 720p a 30 fps. Suficiente para una cara y para leer código compartido, y la
@@ -2392,11 +2274,10 @@ fn rgb_a_i420(rgb: &[u8], wide: u32, tall: u32, dest: &mut I420Buffer) {
 /// Son pistas independientes a propósito: apagar la cámara en mitad de una frase
 /// no debería cortar lo que estás diciendo, y unirlas obligaría a republicar el
 /// audio cada vez que alguien se tapa.
-#[tauri::command]
-pub async fn voice_set_camera(enabled: bool) -> Result<VideoState, String> {
+async fn set_camera(enabled: bool) -> Result<(), String> {
     let room = {
         let guard = SESSION.lock().unwrap();
-        let s = guard.as_ref().ok_or("no estás en ninguna sala")?;
+        let s = guard.as_ref().ok_or("voice-not-in-room")?;
         s.room.clone()
     };
 
@@ -2408,7 +2289,7 @@ pub async fn voice_set_camera(enabled: bool) -> Result<VideoState, String> {
         if let Some(me) = ME.lock().unwrap().clone() {
             crate::video_frames::olvidar(&me, crate::video_frames::Fuente::Camara);
         }
-        return Ok(video_state());
+        return Ok(());
     }
 
     // La fuente se crea **con lo que la cámara entregue**, no con lo que
@@ -2447,7 +2328,7 @@ pub async fn voice_set_camera(enabled: bool) -> Result<VideoState, String> {
             CAMERA_ON.store(false, std::sync::atomic::Ordering::Relaxed);
             format!("no se pudo publicar la cámara: {e}")
         })?;
-    Ok(video_state())
+    Ok(())
 }
 
 static CAMERA_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -2501,14 +2382,6 @@ static SHARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// —en una cara prioriza la fluidez, en una pantalla el detalle del texto
 /// aunque baje la tasa— y el otro extremo lo usa para saber que eso va al
 /// escenario y no a un mosaico.
-/// Una pantalla que se puede compartir, para el selector de la app.
-#[derive(serde::Serialize, Debug, PartialEq)]
-pub struct ScreenSource {
-    /// Como texto: un `u64` no cabe entero en un número de JavaScript.
-    pub id: String,
-    pub title: String,
-}
-
 /// Si en esta sesión elige la pantalla el sistema (el portal de Wayland) y no
 /// la app. Ahí la lista del capturador trae una entrada de relleno, y
 /// preguntar en la app sería preguntar dos veces.
@@ -2518,8 +2391,7 @@ fn the_system_chooses(session_type: Option<&str>, wayland_display: Option<&str>)
 
 /// Las pantallas que hay, para preguntar cuál compartir cuando hay más de una.
 /// Vacía donde elige el sistema (Wayland): ahí pregunta su propio diálogo.
-#[tauri::command]
-pub async fn voice_screen_sources() -> Vec<ScreenSource> {
+pub fn screen_sources() -> Vec<ScreenSource> {
     use livekit::webrtc::desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions};
     if the_system_chooses(
         std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
@@ -2527,19 +2399,13 @@ pub async fn voice_screen_sources() -> Vec<ScreenSource> {
     ) {
         return vec![];
     }
-    // En un hilo de bloqueo del runtime: listar habla con el servidor
-    // gráfico, y no tiene que parar ni el hilo principal ni a los demás.
-    tauri::async_runtime::spawn_blocking(|| {
-        let Some(cap) = DesktopCapturer::new(DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen)) else {
-            return vec![];
-        };
-        cap.get_source_list()
-            .iter()
-            .map(|f| ScreenSource { id: f.id().to_string(), title: f.title() })
-            .collect()
-    })
-    .await
-    .unwrap_or_default()
+    let Some(cap) = DesktopCapturer::new(DesktopCapturerOptions::new(DesktopCaptureSourceType::Screen)) else {
+        return vec![];
+    };
+    cap.get_source_list()
+        .iter()
+        .map(|f| ScreenSource { id: f.id().to_string(), title: f.title() })
+        .collect()
 }
 
 /// Cuál de las fuentes se comparte: la pedida si está; si no, la primera, que
@@ -2552,8 +2418,7 @@ fn source_index(ids: &[String], requested: Option<&str>) -> Option<usize> {
     Some(requested.and_then(|p| ids.iter().position(|i| i == p)).unwrap_or(0))
 }
 
-#[tauri::command]
-pub async fn voice_share_screen(source_id: Option<String>) -> Result<VideoState, String> {
+async fn share_screen(source_id: Option<String>) -> Result<(), String> {
     let room = {
         let guard = SESSION.lock().unwrap();
         match guard.as_ref() {
@@ -2562,7 +2427,7 @@ pub async fn voice_share_screen(source_id: Option<String>) -> Result<VideoState,
         }
     };
     if SHARING.load(std::sync::atomic::Ordering::Relaxed) {
-        return Ok(video_state());
+        return Ok(());
     }
     if SCREEN_ON.load(std::sync::atomic::Ordering::Relaxed) {
         return Err("voice-share-pending".into());
@@ -2590,12 +2455,11 @@ pub async fn voice_share_screen(source_id: Option<String>) -> Result<VideoState,
         })?;
     SHARING.store(true, std::sync::atomic::Ordering::Relaxed);
     note(format!("pantalla: publicada a {wide}x{tall}"));
-    Ok(video_state())
+    Ok(())
 }
 
 /// Dejar de compartir.
-#[tauri::command]
-pub async fn voice_stop_share() -> Result<VideoState, String> {
+async fn stop_share() -> Result<(), String> {
     let room = {
         let guard = SESSION.lock().unwrap();
         match guard.as_ref() {
@@ -2611,7 +2475,7 @@ pub async fn voice_stop_share() -> Result<VideoState, String> {
     if let Some(me) = ME.lock().unwrap().clone() {
         crate::video_frames::olvidar(&me, crate::video_frames::Fuente::Pantalla);
     }
-    Ok(video_state())
+    Ok(())
 }
 
 /// Cuánto se espera a que alguien conteste al diálogo del sistema.
@@ -2987,14 +2851,6 @@ fn bgra_to_i420(bgra: &[u8], wide: u32, tall: u32, stride: usize, dest: &mut I42
     true
 }
 
-fn video_state() -> VideoState {
-    use std::sync::atomic::Ordering::Relaxed;
-    VideoState {
-        camera: CAMERA_ON.load(Relaxed),
-        screen: SHARING.load(Relaxed),
-    }
-}
-
 /// Retira la pista de una fuente. Se busca por `source` y no por nombre: el
 /// nombre es nuestro y podría cambiar, la fuente es lo que el otro extremo usa
 /// para decidir si eso es una cara o una pantalla.
@@ -3282,7 +3138,7 @@ fn start_camera() -> Result<(NativeVideoSource, u32, u32), String> {
         if let Some(me) = ME.lock().unwrap().clone() {
             emit(VoiceEvent::Video {
                 identity: me,
-                source: crate::video_frames::Fuente::Camara.como_texto().into(),
+                source: VideoSource::Camera,
                 enabled: false,
             });
         }
@@ -3407,10 +3263,7 @@ mod tests {
     /// aquí es el punto: convierte «se me olvidó» en «decidí que éste puede».
     #[test]
     fn sdk_commands_are_async() {
-        const MAY_BE_SYNC: &[&str] = &[
-            // Escribe un booleano atómico y nada más.
-            "voice_set_deaf",
-        ];
+        const MAY_BE_SYNC: &[&str] = &[];
 
         let source_handle = include_str!("voice.rs");
         let mut sync_ok = Vec::new();
@@ -3840,139 +3693,6 @@ mod recording_tests {
             r#"{"algo":"otro","recording":{"id":"rec-1","by":"u-ana"},"mas":1}"#,
         );
         assert!(r.is_some());
-    }
-}
-
-/// Engancharse a una llamada en curso después de recargar la página.
-#[cfg(test)]
-mod attach_tests {
-    use super::{snapshot, RemotePeer};
-    use crate::video_frames::Fuente;
-
-    fn json(evs: Vec<super::VoiceEvent>) -> Vec<serde_json::Value> {
-        evs.into_iter().map(|e| serde_json::to_value(e).unwrap()).collect()
-    }
-
-    fn remote(id: &str, silent: Option<bool>, videos: Vec<Fuente>, speaking_flag: bool) -> RemotePeer {
-        RemotePeer {
-            identity: id.into(),
-            name: format!("nombre de {id}"),
-            speaking_flag,
-            silent,
-            videos,
-        }
-    }
-
-    /// La pantalla nueva tiene que ver a todos, con su micro como está.
-    /// Quien no ha publicado micro no dice nada sobre él: la pantalla no debe
-    /// afirmar que está abierto ni cerrado.
-    #[test]
-    fn the_snapshot_has_everyone_and_their_mics() {
-        let evs = json(snapshot(
-            "yo",
-            &[
-                remote("ana", Some(true), vec![], false),
-                remote("beto", None, vec![], false),
-            ],
-            "",
-        ));
-        assert_eq!(evs[0], serde_json::json!({"kind":"connected","identity":"yo"}));
-        assert!(evs.contains(&serde_json::json!({"kind":"joined","identity":"ana","name":"nombre de ana"})));
-        assert!(evs.contains(&serde_json::json!({"kind":"joined","identity":"beto","name":"nombre de beto"})));
-        assert!(evs.contains(&serde_json::json!({"kind":"muted","identity":"ana","muted":true})));
-        assert!(
-            !evs.iter().any(|e| e["kind"] == "muted" && e["identity"] == "beto"),
-            "de beto no se sabe nada del micro y se dijo algo: {evs:?}"
-        );
-        // Y el «está» de cada uno va antes que su micro, como al entrar.
-        let pos = |k: &str, id: &str| evs.iter().position(|e| e["kind"] == k && e["identity"] == id);
-        assert!(pos("joined", "ana") < pos("muted", "ana"));
-    }
-
-    /// Sólo el vídeo al que estamos suscritos: de otro no llega trama, y
-    /// anunciarlo pinta un lienzo negro. `RemotePeer.videos` ya viene filtrado —lo
-    /// filtra `voice_attach`—, así que aquí se fija que se anuncia cada uno con
-    /// su fuente y ninguno más.
-    #[test]
-    fn only_arriving_video_is_announced() {
-        let evs = json(snapshot(
-            "yo",
-            &[
-                remote("ana", Some(false), vec![Fuente::Pantalla], false),
-                remote("beto", Some(false), vec![], false),
-            ],
-            "",
-        ));
-        let videos: Vec<_> = evs.iter().filter(|e| e["kind"] == "video").collect();
-        assert_eq!(
-            videos,
-            vec![&serde_json::json!({"kind":"video","identity":"ana","source":"screen","enabled":true})]
-        );
-    }
-
-    /// Quién habla es la lista entera, como la del servidor.
-    #[test]
-    fn the_snapshot_says_who_speaks() {
-        let evs = json(snapshot(
-            "yo",
-            &[remote("ana", None, vec![], true), remote("beto", None, vec![], false)],
-            "",
-        ));
-        assert!(evs.contains(&serde_json::json!({"kind":"speaking","identities":["ana"]})));
-    }
-
-    /// Y si se está grabando. Es lo que menos puede perderse al recargar: el
-    /// chip REC es la única forma de saberlo.
-    #[test]
-    fn the_snapshot_says_if_recording() {
-        let evs = json(snapshot("yo", &[], r#"{"recording":{"id":"rec-1","by":"u-ana"}}"#));
-        let rec = evs.iter().find(|e| e["kind"] == "recording").expect("sin evento de grabación");
-        assert_eq!(rec["active"], true);
-        assert_eq!(rec["id"], "rec-1");
-
-        let evs = json(snapshot("yo", &[], ""));
-        let rec = evs.iter().find(|e| e["kind"] == "recording").unwrap();
-        assert_eq!(rec["active"], false, "sin grabación, el chip se apaga");
-    }
-
-    /// Ningún bucle guarda su propio canal de eventos.
-    ///
-    /// Esto lee su propio fichero, como `sdk_commands_are_async`.
-    /// Un bucle con su copia del `Channel` le sigue hablando a la página de
-    /// antes de recargar, y la nueva se queda sorda. Peor: el de la captura se
-    /// rendía al primer envío fallido y **dejaba de publicar tu voz**. Todo
-    /// envío va por `emit`, que lee `CHANNEL` cada vez. Los únicos que tocan un
-    /// canal a mano son quienes lo reciben de la pantalla.
-    #[test]
-    fn no_loop_keeps_its_own_channel() {
-        const CHANNEL_USERS: &[&str] = &["emit", "voice_join", "voice_attach"];
-
-        let source_handle = include_str!("voice.rs");
-        let stop = source_handle.find("#[cfg(test)]").unwrap_or(source_handle.len());
-        let mut func = String::new();
-        let mut bad = Vec::new();
-        for line in source_handle[..stop].lines() {
-            let l = line.trim_start();
-            // Sólo las de primer nivel: un `fn drop` anidado no es otra función.
-            for pre in ["pub async fn ", "async fn ", "pub fn ", "fn "] {
-                if let Some(rest) = line.strip_prefix(pre) {
-                    func = rest.split(['(', '<']).next().unwrap_or("").to_string();
-                    break;
-                }
-            }
-            if l.starts_with("//") {
-                continue;
-            }
-            let touches = l.contains("Channel<VoiceEvent>") || l.contains(".send(VoiceEvent") || l.contains("chan.send(") || l.contains("on_event.send(");
-            // `static CHANNEL` es la declaración del único canal.
-            if touches && !l.starts_with("static CHANNEL") && !CHANNEL_USERS.contains(&func.as_str()) {
-                bad.push(format!("{func}: {}", l.trim()));
-            }
-        }
-        assert!(
-            bad.is_empty(),
-            "estas funciones mandan por un canal propio en vez de por `emit`: {bad:#?}"
-        );
     }
 }
 

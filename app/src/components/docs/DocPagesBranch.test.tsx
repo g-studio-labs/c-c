@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
+import { answerLibrary, asksOf } from "@/test-library";
+
 /**
  * Las páginas de un documento en el panel de Documentación: la portada
  * arriba, las páginas anidadas debajo, y el «+» de cada fila crea **dentro**
@@ -12,14 +14,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
  * documento que **no** es el abierto sólo se lee. Mutantes: nacer abiertas;
  * `peekPages` al repintar; enseñar «+» o el menú en una rama de sólo lectura.
  */
-
-const post = vi.fn();
-const get = vi.fn();
-const put = vi.fn();
-vi.mock("@/lib/api", () => ({
-  api: { get: (p: string) => get(p), post: (p: string, b: unknown) => post(p, b), put: (p: string, b: unknown) => put(p, b), delete: vi.fn() },
-  apiUrl: (p: string) => p,
-}));
 
 const { default: DocPagesBranchBare } = await import("@/components/docs/DocPagesBranch");
 const { useDocPages } = await import("@/store/doc-pages.store");
@@ -38,6 +32,8 @@ const Branch = (p: { kind: "space"; ownerId: string; active?: boolean; onOpenOth
   </ConfirmProvider>
 );
 
+const owner = { kind: "space", id: "s1" };
+
 /** Despliega una página por su chevrón. */
 const expand = (title: string) => fireEvent.click(screen.getByRole("button", { name: `Expand ${title}` }));
 
@@ -51,10 +47,7 @@ const row = (id: string, title: string, parentId?: string) => ({
 });
 
 beforeEach(() => {
-  post.mockReset();
-  get.mockReset();
-  put.mockReset();
-  get.mockResolvedValue({ data: [] });
+  answerLibrary();
   useDocPages.setState({
     owner: { kind: "space", id: "s1" },
     activePageId: null,
@@ -88,18 +81,16 @@ describe("el árbol de páginas", () => {
   });
 
   it("el «+» de una fila crea una hija suya", async () => {
-    post.mockResolvedValue({ data: null });
     render(<Branch kind="space" ownerId="s1" />);
     const appsRow = screen.getByText("Apps").closest("li")!.firstElementChild!;
     fireEvent.click(appsRow.querySelector('button[aria-label="New page inside"]')!);
-    expect(post).toHaveBeenCalledWith("/api/v1/docs/space/s1/pages", { title: "Untitled", parentId: "p1" });
+    expect(asksOf("createPage")).toEqual([{ owner, title: "Untitled", parentId: "p1" }]);
   });
 
   it("el «+» de la portada crea una página de primer nivel", () => {
-    post.mockResolvedValue({ data: null });
     render(<Branch kind="space" ownerId="s1" />);
     fireEvent.click(screen.getByRole("button", { name: "New page" }));
-    expect(post).toHaveBeenCalledWith("/api/v1/docs/space/s1/pages", { title: "Untitled" });
+    expect(asksOf("createPage")).toEqual([{ owner, title: "Untitled", parentId: null }]);
   });
 
   it("la portada cierra la página abierta", () => {
@@ -118,14 +109,13 @@ const pickFromMenu = async (title: string, option: string) => {
 
 describe("el menú de una página", () => {
   it("renombrar pregunta el título y lo guarda", async () => {
-    put.mockResolvedValue({ data: { id: "p2", title: "Nereus 2" } });
     render(<Branch kind="space" ownerId="s1" />);
     expand("Apps");
     await pickFromMenu("Nereus", "Rename");
     const box = await screen.findByDisplayValue("Nereus");
     fireEvent.change(box, { target: { value: "Nereus 2" } });
     fireEvent.submit(box.closest("form")!);
-    await waitFor(() => expect(put).toHaveBeenCalledWith("/api/v1/docs/space/s1/pages/p2", { title: "Nereus 2" }));
+    await waitFor(() => expect(asksOf("savePage")).toMatchObject([{ owner, pageId: "p2", title: "Nereus 2", body: null }]));
   });
 
   /**
@@ -143,14 +133,13 @@ describe("el menú de una página", () => {
   });
 
   it("mover a… la pone al final de la madre elegida", async () => {
-    post.mockResolvedValue({ data: [] });
     render(<Branch kind="space" ownerId="s1" />);
     await pickFromMenu("Entrega", "Move to…");
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByText("Apps"));
     fireEvent.click(within(dialog).getByText("Move here"));
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith("/api/v1/docs/space/s1/pages/p4/move", { parentId: "p1", afterId: "p3" }),
+      expect(asksOf("movePage")).toEqual([{ owner, pageId: "p4", to: { parentId: "p1", afterId: "p3" } }]),
     );
   });
 
@@ -172,23 +161,16 @@ describe("el menú de una página", () => {
 
 describe("la papelera", () => {
   it("dice cuándo y cuántas, y restaurar trae la página", async () => {
-    let restored = false;
-    get.mockImplementation(async (p: string) =>
-      p.endsWith("?trashed=1")
-        ? { data: restored ? [] : [{ ...row("t1", "Viejo"), deletedAt: "2026-10-08T12:00:00Z", subpages: 3 }] }
-        : // Tras restaurar, el árbol la trae de vuelta.
-          { data: restored ? [row("t1", "Viejo")] : [] },
+    const shown = { owner: owner as never, tree: [], trash: [{ ...row("t1", "Viejo"), deletedAt: "2026-10-08T12:00:00Z", subpages: 3 }] };
+    answerLibrary(({ ask }) =>
+      ask === "loadPageTrash" ? { pages: shown } : ask === "restorePage" ? { pages: { trash: [], tree: [row("t1", "Viejo")] } } : {},
     );
-    post.mockImplementation(async () => {
-      restored = true;
-      return { success: true };
-    });
     render(<Branch kind="space" ownerId="s1" />);
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     expect(await screen.findByText("Viejo")).toBeTruthy();
     expect(screen.getByText(/3 pages inside/)).toBeTruthy();
     fireEvent.click(screen.getByText("Restore"));
-    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/docs/space/s1/pages/t1/restore", {}));
+    await waitFor(() => expect(asksOf("restorePage")).toEqual([{ owner, pageId: "t1" }]));
     // Fuera de la papelera, y de vuelta en el árbol.
     await waitFor(() => expect(within(screen.getByRole("dialog")).queryByText("Viejo")).toBeNull());
     expect(useDocPages.getState().tree.map((x) => x.id)).toEqual(["t1"]);
@@ -200,15 +182,17 @@ describe("la papelera", () => {
  */
 describe("la rama de otro documento", () => {
   beforeEach(() => {
-    get.mockResolvedValue({ data: [row("o1", "Ajena"), row("o2", "Hija", "o1")] });
+    const pages = { owner: owner as never, tree: useDocPages.getState().tree as never };
+    answerLibrary(({ ask }) =>
+      ask === "peekPages" ? { pages: { ...pages, pagesByOwner: { "space:s9": [row("o1", "Ajena"), row("o2", "Hija", "o1")] } } } : {},
+    );
   });
 
   it("pide sus páginas una vez, sin tocar las del abierto", async () => {
     const { rerender } = render(<Branch kind="space" ownerId="s9" active={false} />);
     expect(await screen.findByText("Ajena")).toBeTruthy();
     rerender(<Branch kind="space" ownerId="s9" active={false} />);
-    expect(get).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledWith("/api/v1/docs/space/s9/pages");
+    expect(asksOf("peekPages")).toEqual([{ owner: { kind: "space", id: "s9" } }]);
     expect(useDocPages.getState().tree.map((x) => x.id)).toEqual(["p1", "p2", "p3", "p4"]);
   });
 
@@ -232,6 +216,6 @@ describe("la rama de otro documento", () => {
     useDocPages.setState({ pagesByOwner: { "space:s9": [row("o1", "Ajena")] } });
     render(<Branch kind="space" ownerId="s9" active={false} />);
     expect(screen.getByText("Ajena")).toBeTruthy();
-    expect(get).not.toHaveBeenCalled();
+    expect(asksOf("peekPages")).toEqual([]);
   });
 });

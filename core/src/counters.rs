@@ -21,11 +21,15 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::asked::{Asked, Stays};
+use crate::comms::Conversation;
 use crate::comms_wire::{ChatUnread, DmSummary};
+use crate::rt::Instant;
+use crate::error::ApiError;
 use crate::stream::ServerEvent;
 use crate::Core;
 
@@ -57,9 +61,7 @@ pub fn counted_label(label: &str, count: Option<i64>) -> String {
 /// Los eventos que dejan fila en la campana, siempre.
 ///
 /// El servidor guarda el aviso en su tabla, pero la campana no se entera
-/// sola: hay que volver a preguntar. Como `DEJAN_FILA` en
-/// `app/src/hooks/use-report-events.ts`, que existe porque hubo un tiempo en
-/// que sólo tres de estos la refrescaban.
+/// sola: hay que volver a preguntar.
 const RING_THE_BELL: &[&str] = &[
     "report:new",
     "telemetry:alert",
@@ -70,6 +72,7 @@ const RING_THE_BELL: &[&str] = &[
     "chat:message",
     "chat:mention",
     "dm:message",
+    "dm-group:message",
     "meeting:reminder",
     "agent:notice",
     "post:new",
@@ -145,6 +148,10 @@ pub(crate) struct CountersData {
     state: CountersState,
     chat: Option<Vec<ChatUnread>>,
     dms: Option<Vec<DmSummary>>,
+    /// The private groups one is in, as last seen. Unlike `dms`, it outlives a
+    /// change of organization: it is how one that is missing is noticed.
+    groups: Vec<DmSummary>,
+    stays: Stays,
     servers: Option<Vec<ServerStatus>>,
     /// Los espacios de cada organización cuyo árbol ha llegado: un canal es
     /// un espacio, y sólo cuentan los de la que se mira. Por organización, y
@@ -156,6 +163,13 @@ pub(crate) struct CountersData {
 }
 
 impl CountersData {
+    /// Both at once: in between, a late «not found» of the group would find it
+    /// still there and not say that one is out.
+    fn leave(&mut self, conversation_id: &str) {
+        self.stays.left(conversation_id);
+        self.groups.retain(|group| group.conversation_id != conversation_id);
+    }
+
     /// Vuelve a contar lo que sale de las listas.
     fn recount(&mut self) {
         let org_id = self.state.org_id.as_deref();
@@ -199,27 +213,27 @@ pub struct Counters {
 
 impl Core {
     pub fn counters(&self) -> Counters {
-        Counters { core: self.clone() }
+        Counters { core: self.seated() }
     }
 }
 
 impl Counters {
     pub fn state(&self) -> CountersState {
-        self.core.inner.counters.lock().expect("counters lock").state.clone()
+        self.core.own().counters.lock().expect("counters lock").state.clone()
     }
 
     /// Cambia lo que hay detrás, vuelve a contar y avisa si algún número se
     /// movió. Con el cerrojo ya suelto.
     fn update(&self, change: impl FnOnce(&mut CountersData)) {
         let changed = {
-            let mut data = self.core.inner.counters.lock().expect("counters lock");
+            let mut data = self.core.own().counters.lock().expect("counters lock");
             let before = data.state.clone();
             change(&mut data);
             data.recount();
             (data.state != before).then(|| data.state.clone())
         };
         if let Some(state) = changed {
-            self.core.inner.listener.counters_changed(state);
+            self.core.tell(|to| to.counters_changed(state));
         }
         // La lista de comunicación pinta estas mismas listas: se mueve con
         // ellas aunque el número del riel no cambie (un mensaje más de la
@@ -230,7 +244,7 @@ impl Counters {
     /// Lo sin leer de cada canal y las conversaciones privadas, tal como
     /// llegaron: de todas las organizaciones. Quien las pinta las acota.
     pub(crate) fn conversations(&self) -> (Option<Vec<ChatUnread>>, Option<Vec<DmSummary>>) {
-        let data = self.core.inner.counters.lock().expect("counters lock");
+        let data = self.core.own().counters.lock().expect("counters lock");
         (data.chat.clone(), data.dms.clone())
     }
 
@@ -242,6 +256,88 @@ impl Counters {
                 direct.other_read_at = Some(at.to_string());
             }
         });
+    }
+
+    /// From here on, one is not in that group and what was asked for of it
+    /// before is refused. Without telling the screen: [`Self::let_go_of_group`] does.
+    pub(crate) fn note_left(&self, conversation_id: &str) {
+        self.core.own().counters.lock().expect("counters lock").leave(conversation_id);
+    }
+
+    /// A part of `Comms::let_go_of_group`, which is what has to be called. The
+    /// server takes the rows of the group out of the bell, so it is counted again.
+    pub(crate) fn let_go_of_group(&self, conversation_id: &str) {
+        self.update(|data| {
+            if let Some(rows) = data.dms.as_mut() {
+                rows.retain(|direct| direct.conversation_id != conversation_id);
+            }
+        });
+        self.reload_soon(Source::Notifications);
+    }
+
+    fn read<T>(&self, read: impl FnOnce(&CountersData) -> T) -> T {
+        read(&self.core.own().counters.lock().expect("counters lock"))
+    }
+
+    pub(crate) fn clock(&self) -> u64 {
+        self.read(|data| data.stays.clock())
+    }
+
+    /// See `Stays::holds`.
+    pub(crate) fn holds(&self, conversation_id: &str, asked: Asked) -> bool {
+        self.read(|data| data.stays.holds(conversation_id, asked))
+    }
+
+    /// See `Stays::same_stay`.
+    pub(crate) fn same_stay(&self, conversation_id: &str, asked: Asked) -> bool {
+        self.read(|data| data.stays.same_stay(conversation_id, asked))
+    }
+
+    /// Whether what was asked for of a conversation can be given to whoever
+    /// asked: they are still in, and it is of this stay.
+    pub(crate) fn vouch(&self, conversation: &Conversation, asked: Asked) -> Result<(), ApiError> {
+        self.core.still_here()?;
+        match conversation {
+            Conversation::Direct { conversation_id } if !self.holds(conversation_id, asked) => Err(crate::dm_group::not_in_group()),
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn left_since(&self, asked: Asked) -> Vec<String> {
+        self.read(|data| data.stays.left_since(asked))
+    }
+
+    /// One was in that group, and is not now.
+    pub(crate) fn is_out(&self, conversation_id: &str) -> bool {
+        self.read(|data| data.stays.is_out(conversation_id))
+    }
+
+    /// The groups one is in, of every organization.
+    pub(crate) fn groups(&self) -> Vec<DmSummary> {
+        self.read(|data| data.groups.clone())
+    }
+
+    /// Puts a list. Of a group one left since, or came into since, what there is
+    /// stays: the list speaks of before. Returns what was put.
+    fn directs_arrived(&self, rows: Vec<DmSummary>, asked: Asked) -> Vec<DmSummary> {
+        let mut put = Vec::new();
+        self.update(|data| {
+            let held = std::mem::take(&mut data.groups);
+            let has = |rows: &[DmSummary], group: &DmSummary| rows.iter().any(|row| row.conversation_id == group.conversation_id);
+            put = rows.into_iter().filter(|row| data.stays.holds(&row.conversation_id, asked)).collect();
+            for group in held.iter().rev().filter(|group| !data.stays.same_stay(&group.conversation_id, asked)) {
+                if !has(&put, group) {
+                    put.insert(0, group.clone());
+                }
+            }
+            crate::comms::keep_sightings(&mut put, data.dms.as_deref().unwrap_or_default());
+            data.groups = put.iter().filter(|direct| direct.is_group()).cloned().collect();
+            for group in data.groups.iter().filter(|group| !has(&held, group)) {
+                data.stays.entered(&group.conversation_id);
+            }
+            data.dms = Some(put.clone());
+        });
+        put
     }
 
     /// Somebody showed up (`presence:changed`): their direct row, if any,
@@ -258,8 +354,10 @@ impl Counters {
     /// pregunta al servidor. Lo segundo no es de adorno: un mensaje que
     /// llega hace que se vuelva a contar, y esa cuenta puede haberse pedido
     /// antes de marcar y llegar después, con el número viejo.
-    pub(crate) fn conversation_read(&self, conversation: &crate::comms::Conversation) {
-        use crate::comms::Conversation;
+    pub(crate) fn conversation_read(&self, conversation: &Conversation, asked: Asked) {
+        if self.vouch(conversation, asked).is_err() {
+            return;
+        }
         match conversation {
             Conversation::Channel { space_id } => {
                 self.update(|data| {
@@ -307,8 +405,27 @@ impl Counters {
 
     /// Vuelve a pedir las conversaciones privadas ya, sin respiro: tras
     /// abrir una, que tiene que estar en la lista para poder elegirla.
-    pub(crate) async fn reload_directs(&self) {
-        self.load_one(Source::Dms).await;
+    /// `false` if they did not arrive: what there is may be old.
+    pub(crate) async fn reload_directs(&self) -> bool {
+        self.load_directs().await
+    }
+
+    async fn load_directs(&self) -> bool {
+        // The page opens one by its address before saying where it is.
+        if self.state().org_id.is_none() && !self.core.inner.config.page {
+            return false;
+        }
+        let asked = self.core.asked();
+        let asked_at = Instant::now();
+        // A server that does not know the groups ignores it.
+        let path = if self.core.inner.config.page { "/api/v1/dm/" } else { "/api/v1/dm/?groups=1" };
+        let Ok(rows) = self.core.get_list::<DmSummary>(path).await else { return false };
+        let rows = self.core.comms().with_missing_groups(rows).await;
+        let rows = self.directs_arrived(rows, asked);
+        // Con ellas, los avisos saben qué mensaje privado era nuevo.
+        self.core.notices().directs_loaded(&rows, asked_at);
+        self.core.comms().back_in_closed_group();
+        true
     }
 
     /// Cuenta para esa organización. Sin ninguna —alguien a quien acaban de
@@ -340,7 +457,7 @@ impl Counters {
         // tarda o falla no retrasa los demás números.
         let loads = [Source::Notifications, Source::Channels, Source::Dms, Source::Servers, Source::Invitations].map(|source| {
             let counters = self.core.counters();
-            tokio::spawn(async move { counters.load_one(source).await })
+            crate::rt::spawn(async move { counters.load_one(source).await })
         });
         for load in loads {
             let _ = load.await;
@@ -350,6 +467,17 @@ impl Counters {
     /// Pregunta una cosa. Si falla, se queda lo que hubiera: lo último que se
     /// supo, o nada si no se llegó a saber.
     async fn load_one(&self, source: Source) {
+        if self.core.inner.config.page {
+            match source {
+                // It paints the bell with the tray, that knows which rows it
+                // cannot open: one reading for both.
+                Source::Notifications => return self.core.inbox().load().await,
+                // It asks for these on its own.
+                Source::Servers | Source::Invitations => return,
+                Source::Channels | Source::Dms => {}
+            }
+        }
+        let asked = self.core.asked();
         let org_id = self.state().org_id;
         if matches!(source, Source::Invitations) {
             let Ok(pending) = self.core.get_list::<serde::de::IgnoredAny>("/api/v1/invitations/").await else { return };
@@ -366,9 +494,10 @@ impl Counters {
                 let path = format!("/api/v1/notifications/?orgId={org_id}&limit=1");
                 let Ok(feed) = self.core.get::<Feed>(&path).await else { return };
                 // La respuesta de una organización que ya no es la que se
-                // mira no se pone.
+                // mira no se pone. Nor one that counts a group left since:
+                // leaving it already asks again.
                 self.update(|data| {
-                    if data.state.org_id.as_deref() == Some(org_id.as_str()) {
+                    if data.state.org_id.as_deref() == Some(org_id.as_str()) && data.stays.left_since(asked).is_empty() {
                         data.state.notifications = Some(feed.unread);
                     }
                 });
@@ -378,16 +507,14 @@ impl Counters {
                 self.update(|data| data.chat = Some(rows));
             }
             Source::Dms => {
-                let asked_at = Instant::now();
-                let Ok(mut rows) = self.core.get_list::<DmSummary>("/api/v1/dm/").await else { return };
-                self.update(|data| {
-                    crate::comms::keep_sightings(&mut rows, data.dms.as_deref().unwrap_or_default());
-                    data.dms = Some(rows.clone());
-                });
-                // Con ellas, los avisos saben qué mensaje privado era nuevo.
-                self.core.notices().directs_loaded(&rows, asked_at);
+                self.load_directs().await;
             }
             Source::Servers => {
+                // The server refuses them to the web, and the phones have no
+                // screen for them.
+                if !cfg!(feature = "servers") {
+                    return;
+                }
                 let Ok(rows) = self.core.get_list::<ServerStatus>("/api/v1/servers/").await else { return };
                 self.update(|data| data.servers = Some(rows));
             }
@@ -399,12 +526,12 @@ impl Counters {
     /// se pidió. Como en «Mi trabajo»: no se corta a la anterior, se retira
     /// sola si ya no es la última.
     fn reload_soon(&self, source: Source) {
-        let turns = &self.core.inner.counter_reloads[source as usize];
+        let turns = &self.core.own().counter_reloads[source as usize];
         let turn = turns.fetch_add(1, Ordering::SeqCst) + 1;
         let counters = self.core.counters();
-        tokio::spawn(async move {
-            tokio::time::sleep(COALESCE).await;
-            if counters.core.inner.counter_reloads[source as usize].load(Ordering::SeqCst) != turn {
+        crate::rt::spawn(async move {
+            crate::rt::sleep(COALESCE).await;
+            if counters.core.own().counter_reloads[source as usize].load(Ordering::SeqCst) != turn {
                 return;
             }
             counters.load_one(source).await;
@@ -425,7 +552,12 @@ impl Counters {
         }
         match event.event.as_str() {
             "chat:message" => self.reload_soon(Source::Channels),
-            "dm:message" => self.reload_soon(Source::Dms),
+            "dm:message" | "dm-group:message" | "dm-group:changed" => self.reload_soon(Source::Dms),
+            // The server takes the rows of that group out of the bell.
+            "dm-group:removed" => {
+                self.reload_soon(Source::Notifications);
+                self.reload_soon(Source::Dms);
+            }
             // Entrar a una organización es haber aceptado su invitación,
             // quizá en otro dispositivo.
             "org:membership" => self.reload_soon(Source::Invitations),
@@ -450,6 +582,7 @@ impl Counters {
     /// Plataforma leyó los servidores (o sondeó a sus agentes): el número
     /// del riel sale de la misma lista que los puntos del panel, y no de otra
     /// pregunta que pudo contestar otra cosa.
+    #[cfg(feature = "servers")]
     pub(crate) fn servers_seen(&self, servers: &[crate::platform::Server]) {
         let rows = servers
             .iter()
@@ -460,16 +593,31 @@ impl Counters {
             .collect();
         self.update(|data| data.servers = Some(rows));
     }
-
-    /// Al salir: los números de una persona no son los de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.update(|data| *data = CountersData::default());
-    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    fn group(id: &str) -> DmSummary {
+        DmSummary { conversation_id: id.into(), kind: crate::dm_group::GROUP_KIND.into(), ..DmSummary::default() }
+    }
+
+    fn counting() -> Counters {
+        Core::new(crate::Config::new("http://127.0.0.1:9".to_string()), std::sync::Arc::new(Nowhere), std::sync::Arc::new(Nowhere)).unwrap().counters()
+    }
+
+    /// Breakages it catches: a group one has left still counted as one of
+    /// theirs, or its stay still open; another group going with it.
+    #[test]
+    fn leaving_a_group_takes_it_out_and_ends_the_stay_at_once() {
+        let counters = counting();
+        counters.directs_arrived(vec![group("g1"), group("g2")], counters.core.asked());
+        counters.note_left("g1");
+        let left: Vec<String> = counters.groups().into_iter().map(|group| group.conversation_id).collect();
+        assert_eq!(left, ["g2"]);
+        assert!(counters.is_out("g1") && !counters.is_out("g2"));
+    }
 
     /// Rotura que atrapa: pintar un «0»; pintar algo cuando la cuenta no se
     /// pudo cargar; escribir «10» en la campana o «100» en el riel, que no
@@ -516,6 +664,34 @@ mod tests {
         assert!(rings_bell("backup:status", r#"{"status":"failed"}"#));
         assert!(!rings_bell("backup:status", r#"{"status":"succeeded"}"#));
         assert!(!rings_bell("ci:run", "no es json"));
+    }
+
+    pub(crate) struct Nowhere;
+
+    impl crate::Storage for Nowhere {
+        fn get(&self, _key: &str) -> Option<String> {
+            None
+        }
+        fn set(&self, _key: &str, _value: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn remove(&self, _key: &str) {}
+    }
+
+    impl crate::Listener for Nowhere {
+        fn session_changed(&self, _session: Option<crate::Session>) {}
+    }
+
+    /// Breakage it catches: a list asked for before one came into a group, and
+    /// delivered after, taking it away.
+    #[test]
+    fn a_list_from_before_a_group_leaves_it_where_it_is() {
+        let counters = counting();
+        let before = counters.core.asked();
+        counters.directs_arrived(vec![group("g1")], before);
+        assert_eq!(counters.directs_arrived(vec![], before), [group("g1")]);
+        assert_eq!(counters.groups().len(), 1);
+        assert!(counters.directs_arrived(vec![], counters.core.asked()).is_empty(), "one asked for since is the one that says");
     }
 
     fn fixture(name: &str) -> String {

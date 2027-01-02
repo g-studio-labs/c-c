@@ -507,3 +507,30 @@ async fn a_dead_connection_is_retried_once() {
 
     assert_eq!(reply.status, 200);
 }
+
+/// Rotura que atrapa: a quien sacan de su única organización le sigue
+/// saliendo. El servidor no escribe `data` cuando la lista va vacía.
+#[tokio::test]
+async fn an_empty_list_of_organizations_is_not_an_error() {
+    let rig = signed_in().await;
+    let org = serde_json::json!({ "id": "o1", "name": "Org", "slug": "o1", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" });
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true, "data": [org] })))
+        .up_to_n_times(1)
+        .mount(&rig.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/organizations/"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "success": true })))
+        .mount(&rig.server)
+        .await;
+    rig.core.orgs().load().await;
+    assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o1"));
+    rig.core.orgs().load().await;
+
+    let state = rig.core.orgs().state();
+    assert_eq!(state.error, None);
+    assert!(state.orgs.is_empty());
+    assert_eq!(state.current_org_id, None);
+}

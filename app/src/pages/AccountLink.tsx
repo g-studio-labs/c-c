@@ -12,6 +12,7 @@ import { startSession } from "@/hooks/use-auth";
 import { USERNAME_PATTERN, normalizeUsername, publicAccount, type AccountLinkInfo } from "@/lib/account-links";
 import { codigoDe } from "@/lib/api";
 import { tokenFromHash } from "@/lib/call-link";
+import { startCore } from "@/lib/core-session";
 import { useT } from "@/lib/i18n";
 import { phraseFor } from "@/lib/server-errors";
 
@@ -60,6 +61,14 @@ export default function AccountLink({ mode }: { mode: "welcome" | "reset" }) {
     setBusy(true);
     setError(null);
     try {
+      // The core is who opens the session. Before spending the link: if it
+      // does not load, the link is still good to try again.
+      try {
+        await startCore();
+      } catch {
+        setError(t("common:start.failedBody"));
+        return;
+      }
       const session = welcome
         ? await publicAccount.welcome(token, username, password)
         : await publicAccount.reset(token, password);

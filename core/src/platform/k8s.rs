@@ -22,8 +22,10 @@ pub struct K8sRoute {
     pub name: String,
     pub namespace: String,
     pub gateway: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub hostnames: Vec<String>,
     /// Uno por nombre, en su orden.
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub links: Vec<String>,
     /// Sin certificado que case, no viene.
     pub cert_ready: Option<bool>,
@@ -34,7 +36,9 @@ pub struct K8sRoute {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(default)]
 pub struct K8sRoutes {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub gateways: Vec<K8sGateway>,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub routes: Vec<K8sRoute>,
 }
 
@@ -64,6 +68,7 @@ pub struct K8sWorkload {
 pub struct K8sCert {
     pub name: String,
     pub namespace: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub dns_names: Vec<String>,
     pub not_after: Option<String>,
     pub days_left: Option<i64>,
@@ -87,9 +92,13 @@ pub struct K8sDatastore {
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(default)]
 pub struct K8sHealth {
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub nodes: Vec<K8sNode>,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub workloads: Vec<K8sWorkload>,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub certs: Vec<K8sCert>,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub datastores: Vec<K8sDatastore>,
 }
 

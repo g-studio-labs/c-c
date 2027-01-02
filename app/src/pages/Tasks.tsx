@@ -47,17 +47,10 @@ import { cn } from "@/lib/utils";
 import { statusTone } from "@/lib/status-color";
 
 export default function Tasks() {
-  const fetchTags = useTasksStore((s) => s.fetchTags);
   const activeListId = useTasksStore((s) => s.activeListId);
   const refreshBoard = useTasksStore((s) => s.refreshBoard);
 
-  // Only the tags: the tree, its doc index and the unread counts moved to the
-  // navigator when that moved to the sidebar, because they have to be there
-  // whether or not this screen is open.
   const currentOrgId = useOrgsStore((s) => s.currentOrgId);
-  useEffect(() => {
-    fetchTags();
-  }, [currentOrgId, fetchTags]);
 
   // Restore the persisted list on first mount.
   useEffect(() => {

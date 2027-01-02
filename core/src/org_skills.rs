@@ -33,6 +33,7 @@ const BUILTIN_SKILL_SLUGS: [&str; 7] = [
 /// A text file under `scripts/` or `references/` bundled with an organization skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillFile {
     #[serde(default)]
@@ -44,6 +45,7 @@ pub struct OrgSkillFile {
 /// A same-org active decision resolved when rendering a skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDecisionRef {
     #[serde(default)]
@@ -63,6 +65,7 @@ pub struct OrgSkillDecisionRef {
 /// Lightweight metadata for a version snapshot in skill history.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillVersionSummary {
     #[serde(default)]
@@ -84,6 +87,7 @@ pub struct OrgSkillVersionSummary {
 /// Organization skill summary returned by `GET /api/v1/orgs/{orgId}/skills`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillSummary {
     #[serde(default)]
@@ -121,6 +125,7 @@ pub struct OrgSkillSummary {
 /// Full organization skill detail returned by `GET /api/v1/orgs/{orgId}/skills/{slugOrId}`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDetail {
     #[serde(default)]
@@ -168,6 +173,7 @@ pub struct OrgSkillDetail {
 /// Payload for creating or updating an organization skill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillInput {
     #[serde(default)]
@@ -259,6 +265,7 @@ impl OrgSkillInput {
 /// Decision search hit candidate for linking into a skill.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillDecisionCandidate {
     #[serde(default)]
@@ -272,6 +279,7 @@ pub struct OrgSkillDecisionCandidate {
 /// Shared organization skills state emitted to listeners on every change.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSkillsState {
     pub org_id: Option<String>,
@@ -413,28 +421,63 @@ pub struct OrgSkills {
 
 impl Core {
     pub fn org_skills(&self) -> OrgSkills {
-        OrgSkills { core: self.clone() }
+        OrgSkills { core: self.seated() }
     }
 }
 
 impl OrgSkills {
     pub fn state(&self) -> OrgSkillsState {
-        self.core.inner.org_skills.lock().expect("org_skills lock").clone()
+        self.core.own().org_skills.lock().expect("org_skills lock").clone()
     }
 
     fn update(&self, change: impl FnOnce(&mut OrgSkillsState)) {
         let state = {
-            let mut state = self.core.inner.org_skills.lock().expect("org_skills lock");
+            let mut state = self.core.own().org_skills.lock().expect("org_skills lock");
             change(&mut state);
             state.clone()
         };
-        self.core.inner.listener.org_skills_changed(state);
+        self.core.tell(|to| to.org_skills_changed(state));
     }
 
     pub fn clear(&self) {
-        self.core.inner.org_skills_turn.fetch_add(1, Ordering::SeqCst);
-        self.core.inner.org_skills_detail_turn.fetch_add(1, Ordering::SeqCst);
+        self.core.own().org_skills_turn.fetch_add(1, Ordering::SeqCst);
+        self.core.own().org_skills_detail_turn.fetch_add(1, Ordering::SeqCst);
         self.update(|state| *state = OrgSkillsState::default());
+    }
+
+    /// Nothing open, at no version; the one selected stays selected.
+    pub(crate) fn close(&self) {
+        self.core.own().org_skills_detail_turn.fetch_add(1, Ordering::SeqCst);
+        self.update(|state| {
+            state.detail = None;
+            state.selected_version = None;
+            state.detail_loading = false;
+            state.detail_error = None;
+        });
+    }
+
+    /// What is open stops being so when the list just read no longer has it, or
+    /// already tells of another: who edited it would put the old text back.
+    /// Answers whether it did.
+    pub(crate) fn close_if_changed(&self, org_id: &str) -> bool {
+        let state = self.state();
+        let Some(open) = state.detail.filter(|_| state.error.is_none() && state.org_id.as_deref() == Some(org_id)) else { return false };
+        let same = state.skills.iter().any(|skill| skill.id == open.id && skill.version == open.version && skill.enabled == open.enabled);
+        if !same {
+            self.update(|state| state.detail = None);
+        }
+        !same
+    }
+
+    /// After writing one and reading the list: somebody else may have written
+    /// it in between, and then it is read again.
+    pub(crate) async fn read_again_if_changed(&self, org_id: &str) {
+        if self.close_if_changed(org_id) {
+            let state = self.state();
+            if let Some(slug) = state.selected_slug {
+                let _ = self.load_detail(org_id, &slug, state.selected_version).await;
+            }
+        }
     }
 
     fn list_path(org_id: &str) -> String {
@@ -446,7 +489,7 @@ impl OrgSkills {
     }
 
     fn is_stale_org(&self, org_id: &str, expected_turn: u64) -> bool {
-        self.core.inner.org_skills_turn.load(Ordering::SeqCst) != expected_turn
+        self.core.own().org_skills_turn.load(Ordering::SeqCst) != expected_turn
             || self.core.orgs().state().current_org_id.as_deref().is_some_and(|cur| cur != org_id)
             || self.state().org_id.as_deref().is_some_and(|cur| cur != org_id)
     }
@@ -456,7 +499,7 @@ impl OrgSkills {
         if self.core.orgs().state().current_org_id.as_deref().is_some_and(|cur| cur != org_id) {
             return Ok(Vec::new());
         }
-        let turn = self.core.inner.org_skills_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let turn = self.core.own().org_skills_turn.fetch_add(1, Ordering::SeqCst) + 1;
         let org_changed = self.state().org_id.as_deref() != Some(org_id);
         self.update(|state| {
             if org_changed {
@@ -474,7 +517,7 @@ impl OrgSkills {
                     return Ok(skills);
                 }
                 self.update(|state| {
-                    if self.core.inner.org_skills_turn.load(Ordering::SeqCst) != turn {
+                    if self.core.own().org_skills_turn.load(Ordering::SeqCst) != turn {
                         return;
                     }
                     state.loading = false;
@@ -498,7 +541,7 @@ impl OrgSkills {
             Err(error) => {
                 if !self.is_stale_org(org_id, turn) {
                     self.update(|state| {
-                        if self.core.inner.org_skills_turn.load(Ordering::SeqCst) == turn {
+                        if self.core.own().org_skills_turn.load(Ordering::SeqCst) == turn {
                             state.loading = false;
                             state.error = Some(error.to_string());
                         }
@@ -511,8 +554,8 @@ impl OrgSkills {
 
     /// Fetches a skill's detail (optionally at a specific historical version).
     pub async fn load_detail(&self, org_id: &str, slug_or_id: &str, version: Option<i64>) -> Result<OrgSkillDetail, ApiError> {
-        let turn = self.core.inner.org_skills_detail_turn.fetch_add(1, Ordering::SeqCst) + 1;
-        let list_turn = self.core.inner.org_skills_turn.load(Ordering::SeqCst);
+        let turn = self.core.own().org_skills_detail_turn.fetch_add(1, Ordering::SeqCst) + 1;
+        let list_turn = self.core.own().org_skills_turn.load(Ordering::SeqCst);
         let version = version.filter(|&v| v > 0);
         let switching_skill = self.state().selected_slug.as_deref() != Some(slug_or_id);
         self.update(|state| {
@@ -529,11 +572,11 @@ impl OrgSkills {
         let path = format!("{}{qs}", Self::item_path(org_id, slug_or_id));
         match self.core.get::<OrgSkillDetail>(&path).await {
             Ok(detail) => {
-                if self.core.inner.org_skills_detail_turn.load(Ordering::SeqCst) != turn || self.is_stale_org(org_id, list_turn) {
+                if self.core.own().org_skills_detail_turn.load(Ordering::SeqCst) != turn || self.is_stale_org(org_id, list_turn) {
                     return Ok(detail);
                 }
                 self.update(|state| {
-                    if self.core.inner.org_skills_detail_turn.load(Ordering::SeqCst) != turn || self.core.inner.org_skills_turn.load(Ordering::SeqCst) != list_turn {
+                    if self.core.own().org_skills_detail_turn.load(Ordering::SeqCst) != turn || self.core.own().org_skills_turn.load(Ordering::SeqCst) != list_turn {
                         return;
                     }
                     state.detail_loading = false;
@@ -545,7 +588,7 @@ impl OrgSkills {
                 Ok(detail)
             }
             Err(error) => {
-                if self.core.inner.org_skills_detail_turn.load(Ordering::SeqCst) == turn && !self.is_stale_org(org_id, list_turn) {
+                if self.core.own().org_skills_detail_turn.load(Ordering::SeqCst) == turn && !self.is_stale_org(org_id, list_turn) {
                     self.update(|state| {
                         state.detail_loading = false;
                         state.detail_error = Some(error.to_string());
@@ -558,13 +601,13 @@ impl OrgSkills {
 
     /// Creates a new organization skill at v1 and refreshes the catalog list.
     pub async fn create(&self, org_id: &str, input: &OrgSkillInput) -> Result<OrgSkillDetail, ApiError> {
-        let turn = self.core.inner.org_skills_turn.load(Ordering::SeqCst);
+        let turn = self.core.own().org_skills_turn.load(Ordering::SeqCst);
         let detail: OrgSkillDetail = self.core.call("POST", &Self::list_path(org_id), Some(input.create_body())).await?;
         if self.is_stale_org(org_id, turn) {
             return Ok(detail);
         }
         self.update(|state| {
-            if self.core.inner.org_skills_turn.load(Ordering::SeqCst) != turn {
+            if self.core.own().org_skills_turn.load(Ordering::SeqCst) != turn {
                 return;
             }
             state.org_id = Some(org_id.to_string());
@@ -581,13 +624,13 @@ impl OrgSkills {
 
     /// Updates an organization skill (creating a new version when content changes).
     pub async fn update_skill(&self, org_id: &str, slug_or_id: &str, input: &OrgSkillInput) -> Result<OrgSkillDetail, ApiError> {
-        let turn = self.core.inner.org_skills_turn.load(Ordering::SeqCst);
+        let turn = self.core.own().org_skills_turn.load(Ordering::SeqCst);
         let detail: OrgSkillDetail = self.core.call("PUT", &Self::item_path(org_id, slug_or_id), Some(input.update_body())).await?;
         if self.is_stale_org(org_id, turn) {
             return Ok(detail);
         }
         self.update(|state| {
-            if self.core.inner.org_skills_turn.load(Ordering::SeqCst) != turn {
+            if self.core.own().org_skills_turn.load(Ordering::SeqCst) != turn {
                 return;
             }
             state.org_id = Some(org_id.to_string());
@@ -604,13 +647,13 @@ impl OrgSkills {
 
     /// Toggles `enabled` on an existing skill without modifying its content or bumping version.
     pub async fn set_enabled(&self, org_id: &str, slug_or_id: &str, enabled: bool) -> Result<OrgSkillDetail, ApiError> {
-        let turn = self.core.inner.org_skills_turn.load(Ordering::SeqCst);
+        let turn = self.core.own().org_skills_turn.load(Ordering::SeqCst);
         let detail: OrgSkillDetail = self.core.call("PUT", &Self::item_path(org_id, slug_or_id), Some(json!({ "enabled": enabled }))).await?;
         if self.is_stale_org(org_id, turn) {
             return Ok(detail);
         }
         self.update(|state| {
-            if self.core.inner.org_skills_turn.load(Ordering::SeqCst) != turn {
+            if self.core.own().org_skills_turn.load(Ordering::SeqCst) != turn {
                 return;
             }
             if let Some(summary) = state.skills.iter_mut().find(|item| item.id == detail.id) {
@@ -625,13 +668,13 @@ impl OrgSkills {
 
     /// Permanently deletes an organization skill and its version history.
     pub async fn delete(&self, org_id: &str, slug_or_id: &str) -> Result<(), ApiError> {
-        let turn = self.core.inner.org_skills_turn.load(Ordering::SeqCst);
+        let turn = self.core.own().org_skills_turn.load(Ordering::SeqCst);
         self.core.call_ok("DELETE", &Self::item_path(org_id, slug_or_id), None).await?;
         if self.is_stale_org(org_id, turn) {
             return Ok(());
         }
         self.update(|state| {
-            if self.core.inner.org_skills_turn.load(Ordering::SeqCst) != turn {
+            if self.core.own().org_skills_turn.load(Ordering::SeqCst) != turn {
                 return;
             }
             state.skills.retain(|item| item.id != slug_or_id && item.slug != slug_or_id);

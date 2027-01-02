@@ -7,7 +7,6 @@ import { MessagesSquare } from "lucide-react";
 import ChannelView from "@/components/chat/ChannelView";
 import CommsList from "@/components/comms/CommsList";
 import { useTasksStore } from "@/store/tasks.store";
-import { useChatStore } from "@/store/chat.store";
 import { useEncogerEnLlamada } from "@/components/voice/useEncogerEnLlamada";
 import { useOrgsStore } from "@/store/orgs.store";
 import { usePlacesStore } from "@/store/places.store";
@@ -80,18 +79,10 @@ export default function Channels() {
     );
   }, [shownId, requested, requestedIsGone, mobile, setParams]);
 
-  // Says which channel is on screen, so the event handler can keep quiet about
-  // messages you are watching arrive. It used to read "is the panel open on
-  // this space", and with the panel gone that would have been false forever —
-  // meaning a notification for every message in the channel you are reading.
+  // Bajo la org del canal, que es la del árbol.
   useEffect(() => {
-    // En el teléfono, con sólo la lista en pantalla, no se está mirando ningún
-    // canal: sus mensajes tienen que avisar.
-    useChatStore.setState({ panelOpen: !!space && !listOnMobile, spaceId: space?.id ?? null });
-    // Bajo la org del canal, que es la del árbol.
     if (space) usePlacesStore.getState().remember(space.orgId, { spaceId: space.id });
-    return () => useChatStore.setState({ panelOpen: false, spaceId: null });
-  }, [space, listOnMobile]);
+  }, [space]);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1">

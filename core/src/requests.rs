@@ -35,6 +35,7 @@ use crate::Core;
 
 /// Qué se le pide a la persona.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "snake_case")]
 pub enum RequestKind {
@@ -78,6 +79,7 @@ impl RequestKind {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum RequestStatus {
@@ -89,6 +91,7 @@ pub enum RequestStatus {
 
 /// Una opción de «decidir», con su consecuencia.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestOption {
@@ -99,6 +102,7 @@ pub struct RequestOption {
 
 /// Lo que el agente dejó, según el tipo (`domain.RequestBody`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestBody {
@@ -106,9 +110,11 @@ pub struct RequestBody {
     pub destination: String,
     pub destination_url: String,
     pub url: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub steps: Vec<String>,
     pub expected: String,
     pub question: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub options: Vec<RequestOption>,
     pub command: String,
     /// `where` en el cable: `camelCase` se come el guion bajo.
@@ -118,11 +124,13 @@ pub struct RequestBody {
     pub from: String,
     /// Ficheros de texto con su contenido, en cualquier tipo
     /// (command-and-control-567). Un pedido viejo no los trae.
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub files: Vec<RequestFile>,
 }
 
 /// Un fichero adjunto a un pedido (`domain.RequestFile`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestFile {
@@ -166,6 +174,7 @@ impl RequestFile {
 /// Lo que se contesta (`domain.RequestAnswer`). Lo que no va, no se manda:
 /// el servidor valida por tipo con lo que llega.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestAnswer {
@@ -190,6 +199,7 @@ pub struct RequestAnswer {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestPerson {
@@ -200,6 +210,7 @@ pub struct RequestPerson {
 /// Lo que una clase 4 trae para contestarse sin preguntar «¿qué dice?»
 /// (`domain.RequestContext`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestContext {
@@ -208,6 +219,7 @@ pub struct RequestContext {
     pub if_yes: String,
     pub if_no: String,
     pub why_not_agent: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub links: Vec<String>,
 }
 
@@ -219,6 +231,7 @@ impl RequestContext {
 
 /// La marca «no debió llegarme» de un pedido.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestMisrouted {
@@ -291,6 +304,7 @@ pub struct AuthorityRule {
     pub fallback_after_minutes: i64,
     pub source: String,
     pub why: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub owner_user_ids: Vec<String>,
 }
 
@@ -354,6 +368,7 @@ pub struct ActionRecord {
     pub backup: String,
     pub revert: String,
     pub verified: String,
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub links: Vec<String>,
     pub by: RequestPerson,
     pub created_at: String,
@@ -361,6 +376,7 @@ pub struct ActionRecord {
 
 /// La tarea de la que cuelga.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct RequestTask {
@@ -380,6 +396,7 @@ pub struct RequestFiles {
 
 /// Un pedido tal como lo leen las apps (`domain.RequestView`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentRequest {
@@ -460,8 +477,10 @@ impl AgentRequest {
 }
 
 /// De quién se miran.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[serde(rename_all = "lowercase")]
 pub enum RequestScope {
     #[default]
     Mine,
@@ -478,8 +497,10 @@ impl RequestScope {
 }
 
 /// Los pedidos abiertos que te esperan en una organización que no se mira.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct RequestsElsewhere {
     pub org_id: String,
     pub org_name: String,
@@ -685,8 +706,10 @@ pub struct Screenshot {
 }
 
 /// Lo que se pulsó, antes de volverlo respuesta.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AnswerDraft {
     /// Aprobar tal cual, o con el texto editado.
     Approve { edited: Option<String>, original: String },
@@ -785,7 +808,8 @@ struct OpenAsk {
 }
 
 /// Una página como la contesta el servidor cuando se le pide con cursor. Un
-/// servidor de antes contesta la lista entera, sin cursor: es la última.
+/// servidor de antes contesta la lista entera, sin cursor: es la última, y
+/// vacía no la escribe.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum PageWire {
@@ -895,13 +919,13 @@ pub struct Requests {
 
 impl Core {
     pub fn requests(&self) -> Requests {
-        Requests { core: self.clone() }
+        Requests { core: self.seated() }
     }
 }
 
 impl Requests {
     fn data(&self) -> std::sync::MutexGuard<'_, RequestsData> {
-        self.core.inner.requests.lock().expect("requests lock")
+        self.core.own().requests.lock().expect("requests lock")
     }
 
     pub fn state(&self) -> RequestsState {
@@ -924,7 +948,7 @@ impl Requests {
             Self::project(&mut data, &orgs);
             (data.state.clone(), out)
         };
-        self.core.inner.listener.requests_changed(state);
+        self.core.tell(|to| to.requests_changed(state));
         out
     }
 
@@ -943,12 +967,12 @@ impl Requests {
         });
         if reload {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.closed_page(true).await });
+            crate::rt::spawn(async move { requests.closed_page(true).await });
         }
         let unknown = here.as_ref().is_some_and(|org| !self.data().policy.contains_key(org));
         if unknown {
             let requests = self.core.requests();
-            tokio::spawn(async move { requests.refresh_policy().await });
+            crate::rt::spawn(async move { requests.refresh_policy().await });
         }
     }
 
@@ -1000,15 +1024,18 @@ impl Requests {
     /// sin guardar en un documento no se va (se pregunta, `doc_edit`), y
     /// devuelve `false`.
     pub fn show(&self, highlight: Option<String>) -> bool {
-        if self.core.docs().held_back(DocLeave::AllWork) {
-            return false;
+        // The page moves between its screens by itself.
+        if !self.core.inner.config.page {
+            if self.core.docs().held_back(DocLeave::AllWork) {
+                return false;
+            }
+            self.core.docs().close_now();
+            self.core.docs().leave_module();
+            self.core.comms().leave();
+            self.core.platform().leave();
+            self.core.overview().leave();
+            self.core.notes().leave();
         }
-        self.core.docs().close_now();
-        self.core.docs().leave_module();
-        self.core.comms().leave();
-        self.core.platform().leave();
-        self.core.overview().leave();
-        self.core.notes().leave();
         let highlight = highlight.map(|code| code.to_lowercase());
         self.change(|data| {
             data.state.on_screen = true;
@@ -1079,8 +1106,13 @@ impl Requests {
         }
     }
 
-    fn list_path(scope: RequestScope, filter: &RequestFilter, status: &str, limit: usize, cursor: &str, org: Option<&str>) -> String {
-        let mut path = format!("/api/v1/requests?scope={}&status={status}{}&limit={limit}&cursor={}", scope.query(), filter.query(), crate::chat::query_escaped(cursor));
+    /// The page has nowhere to ask for more: without a cursor the server
+    /// answers the whole list.
+    fn list_path(&self, scope: RequestScope, filter: &RequestFilter, status: &str, limit: usize, cursor: &str, org: Option<&str>) -> String {
+        let mut path = format!("/api/v1/requests?scope={}&status={status}{}", scope.query(), filter.query());
+        if !self.core.inner.config.page {
+            path.push_str(&format!("&limit={limit}&cursor={}", crate::chat::query_escaped(cursor)));
+        }
         if let Some(org) = org {
             path.push_str("&orgId=");
             path.push_str(&crate::chat::query_escaped(org));
@@ -1089,7 +1121,7 @@ impl Requests {
     }
 
     async fn fetch(&self, path: &str) -> Result<(Vec<AgentRequest>, String), ApiError> {
-        self.core.get::<PageWire>(path).await.map(PageWire::split)
+        Ok(self.core.get_optional::<PageWire>(path).await?.map(PageWire::split).unwrap_or_default())
     }
 
     /// Trae la primera página de los abiertos del filtro de ahora y, si
@@ -1103,7 +1135,7 @@ impl Requests {
             (data.state.scope, data.state.filter.clone(), data.list_turn)
         });
         let open = match filter.status.shows_open() {
-            true => Some(self.fetch(&Self::list_path(scope, &filter, "open", OPEN_PAGE, "", None)).await),
+            true => Some(self.fetch(&self.list_path(scope, &filter, "open", OPEN_PAGE, "", None)).await),
             false => None,
         };
         let applied = self.change_with(|data| {
@@ -1171,7 +1203,7 @@ impl Requests {
         }) else {
             return;
         };
-        let page = self.fetch(&Self::list_path(scope, &filter, "open", OPEN_PAGE, &cursor, None)).await;
+        let page = self.fetch(&self.list_path(scope, &filter, "open", OPEN_PAGE, &cursor, None)).await;
         self.change(|data| {
             if data.list_turn != turn || data.open_next != cursor {
                 return;
@@ -1214,7 +1246,7 @@ impl Requests {
         };
         // Sin organización no hay de cuál pedirlos.
         let page = match here.as_deref() {
-            Some(org) => self.fetch(&Self::list_path(scope, &filter, status, CLOSED_PAGE, &cursor, Some(org))).await,
+            Some(org) => self.fetch(&self.list_path(scope, &filter, status, CLOSED_PAGE, &cursor, Some(org))).await,
             None => Ok((Vec::new(), String::new())),
         };
         self.change(|data| {
@@ -1307,6 +1339,10 @@ impl Requests {
     /// organización que se mira. Un fallo deja lo de antes: es un extra, y
     /// sin él los pedidos se enseñan como siempre.
     pub async fn refresh_policy(&self) {
+        // The page paints nothing of the map.
+        if self.core.inner.config.page {
+            return;
+        }
         let Some(org) = self.core.orgs().state().current_org_id else { return };
         let turn = {
             let mut data = self.data();
@@ -1474,7 +1510,7 @@ impl Requests {
             Next::Open(scope, filter, turn, count, loading) => (scope, filter, turn, count, loading),
         };
         let limit = count.clamp(OPEN_PAGE, MAX_PAGE);
-        let path = Self::list_path(scope, &filter, "open", limit, "", None);
+        let path = self.list_path(scope, &filter, "open", limit, "", None);
         let (open, _) = tokio::join!(self.fetch(&path), self.refresh_marks());
         self.change(|data| {
             if data.list_turn != turn || data.state.scope != scope || data.state.filter != filter {
@@ -1535,7 +1571,7 @@ impl Requests {
         if !self.show(Some(code.clone())) {
             return;
         }
-        self.core.inner.listener.show_request(code.clone());
+        self.core.tell(|to| to.show_request(code.clone()));
         let path = format!("/api/v1/requests/{code}/opened");
         let _ = self.core.call_ok("POST", &path, Some(serde_json::json!({ "nonce": ask.nonce }))).await;
         self.reload_with_list().await;
@@ -1543,7 +1579,7 @@ impl Requests {
 
     /// De qué organización es un pedido, mirando lo guardado y, si no está
     /// (uno recién creado), lo que dice el servidor.
-    async fn org_of(&self, code: &str) -> Option<String> {
+    pub(crate) async fn org_of(&self, code: &str) -> Option<String> {
         let find = |data: &RequestsData| {
             data.team_open.iter().chain(&data.all_open).chain(&data.all_closed).chain(&data.linked).find(|request| request.code == code).map(|request| request.org_id.clone())
         };
@@ -1554,7 +1590,7 @@ impl Requests {
         find(&self.data())
     }
 
-    async fn reload_with_list(&self) {
+    pub(crate) async fn reload_with_list(&self) {
         tokio::join!(self.refresh_marks(), self.load());
     }
 
@@ -1562,17 +1598,19 @@ impl Requests {
         match event.event.as_str() {
             "request:created" | "request:updated" => {
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_changed().await });
+                crate::rt::spawn(async move { requests.open_changed().await });
             }
             "request:answered" | "request:withdrawn" => {
                 let code = serde_json::from_str::<OpenAsk>(&event.data).map(|ask| ask.code.to_lowercase()).unwrap_or_default();
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.closed_elsewhere(code).await });
+                crate::rt::spawn(async move { requests.closed_elsewhere(code).await });
             }
+            // The page asks what it needs to take whoever looks there.
+            "request:open" if self.core.inner.config.page => {}
             "request:open" => {
                 let Ok(ask) = serde_json::from_str::<OpenAsk>(&event.data) else { return };
                 let requests = self.core.requests();
-                tokio::spawn(async move { requests.open_asked(ask).await });
+                crate::rt::spawn(async move { requests.open_asked(ask).await });
             }
             _ => {}
         }
@@ -1585,11 +1623,6 @@ impl Requests {
         } else {
             self.refresh_marks().await;
         }
-    }
-
-    /// Al salir: los pedidos de una persona no son de la siguiente.
-    pub(crate) fn clear(&self) {
-        self.change(|data| *data = RequestsData::default());
     }
 }
 

@@ -1,12 +1,12 @@
-import { isTauri } from "@/lib/platform";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { persist, type PersistStorage } from "zustand/middleware";
+import { core } from "@/lib/core/bridge";
+import { isTauri } from "@/lib/platform";
 import type { Session } from "@/types/auth";
 
 interface AuthState {
   session: Session | null;
   accessToken: string | null;
-  refreshToken: string | null;
   // guest: the user chose "continue as guest" from the login screen. Grants
   // access to the on-device tools (Image Tool, Crypto Tools) without signing in.
   guest: boolean;
@@ -20,25 +20,16 @@ interface AuthState {
 
 
 /**
- * En el escritorio la sesión es del core en Rust (`cac-core`), no de aquí.
+ * La sesión es del core (`cac-core`), en el escritorio y en la web, no de aquí.
  *
- * Este store era el dueño: guardaba el par de tokens en `localStorage` y se
- * lo copiaba a Rust. Ahora es al revés. El core guarda el par, lo renueva y
- * lo persiste; aquí queda una **copia en memoria** de quién está dentro y del
- * token de acceso —que dura minutos, y que la pantalla usa para las subidas y
- * el stream de eventos—. El de refresh no llega nunca a la pantalla, y en
- * `localStorage` no queda ningún token.
+ * El core guarda el par, lo renueva y lo persiste; aquí queda una **copia en
+ * memoria** de quién está dentro y del token de acceso, que dura minutos y que
+ * la pantalla usa para las subidas. El de refresh no se queda nunca aquí.
  *
- * La copia la pone `startCoreSession` al arrancar y la mantiene el evento
- * `core://session`. Lo de abajo sólo le **dice** al core lo que pasó.
- *
- * En la versión web no hay core: sigue todo como estaba.
+ * La copia la pone `startCoreSession` al arrancar y la mantiene el core cada
+ * vez que cambia. Lo de abajo sólo le **dice** lo que pasó.
  */
-function tellCore(command: string, args?: Record<string, unknown>) {
-  void import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke(command, args))
-    .catch(() => {});
-}
+const tell = (told: Promise<unknown>) => void told.catch(() => {});
 
 /** La forma en que zustand guarda este store en `localStorage`. */
 const STORAGE_KEY = "cac-auth";
@@ -49,8 +40,17 @@ export interface LegacySession {
   refreshToken: string;
 }
 
+function savedState(): Record<string, unknown> {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")?.state ?? {};
+  } catch {
+    // Un almacenamiento ilegible es como uno vacío.
+    return {};
+  }
+}
+
 /**
- * La sesión que una versión anterior dejó en `localStorage`, si la dejó.
+ * La sesión que una versión anterior del escritorio dejó en `localStorage`, si la dejó.
  *
  * Se lee **aquí, al cargar el módulo**, antes de crear el store: en el
  * escritorio el store ya no guarda tokens, así que el primer cambio de estado
@@ -59,53 +59,49 @@ export interface LegacySession {
  */
 function readLegacySession(): LegacySession | null {
   if (!isTauri) return null;
-  try {
-    const state = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null")?.state;
-    if (state?.session && state.accessToken && state.refreshToken) {
-      return {
-        session: state.session,
-        accessToken: state.accessToken,
-        refreshToken: state.refreshToken,
-      };
-    }
-  } catch {
-    // Un almacenamiento ilegible es como uno vacío.
-  }
-  return null;
+  const { session, accessToken, refreshToken } = savedState() as Partial<LegacySession>;
+  return session && accessToken && refreshToken ? { session, accessToken, refreshToken } : null;
 }
 
 export const legacySession: LegacySession | null = readLegacySession();
+
+/**
+ * Aquí sólo se guarda si se eligió entrar como invitado. En la web ese registro
+ * es además donde el core tiene la sesión, así que se toca **ese campo y nada
+ * más**: escribirlo entero sería borrar la sesión, o devolver un par ya gastado.
+ * En el escritorio lo demás que hubiera es de una versión anterior y se va.
+ */
+const guestOnly: PersistStorage<Pick<AuthState, "guest">> = {
+  getItem: () => ({ state: { guest: savedState().guest === true }, version: 0 }),
+  setItem: (_, { state: { guest } }) => {
+    const saved = savedState();
+    if (!isTauri && (saved.guest === true) === guest) return;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: isTauri ? { guest } : { ...saved, guest }, version: 0 }));
+  },
+  removeItem: () => {},
+};
 
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
       session: null,
       accessToken: null,
-      refreshToken: null,
       guest: false,
 
       setAuth: (session, accessToken, refreshToken) => {
-        if (isTauri) {
-          // El par entero va al core; aquí no se queda el refresh.
-          tellCore("core_sign_in", { session, accessToken, refreshToken });
-          set({ session, accessToken, refreshToken: null, guest: false });
-          return;
-        }
-        localStorage.setItem("access_token", accessToken);
-        set({ session, accessToken, refreshToken, guest: false });
+        tell(core.signIn(session, accessToken, refreshToken));
+        set({ session, accessToken, guest: false });
       },
 
       setSession: (session) => {
-        if (isTauri) tellCore("core_update_session", { session });
+        tell(core.updateSession(session));
         set({ session });
       },
 
+      // Salir es cosa del core: revoca en el servidor y borra lo guardado.
       clearAuth: () => {
-        // En el escritorio salir es cosa del core: revoca en el servidor y
-        // borra lo guardado.
-        if (isTauri) tellCore("core_logout");
-        localStorage.removeItem("access_token");
-        set({ session: null, accessToken: null, refreshToken: null });
+        tell(core.logout());
+        set({ session: null, accessToken: null });
       },
 
       continueAsGuest: () => set({ guest: true }),
@@ -117,24 +113,8 @@ export const useAuthStore = create<AuthState>()(
     }),
     {
       name: STORAGE_KEY,
-      // En el escritorio sólo se guarda si se eligió entrar como invitado: la
-      // sesión y sus tokens son del core. Guardián: `auth.store.test.ts`.
-      partialize: (state) =>
-        isTauri
-          ? { guest: state.guest }
-          : {
-              session: state.session,
-              accessToken: state.accessToken,
-              refreshToken: state.refreshToken,
-              guest: state.guest,
-            },
-      // Y tampoco se **lee** de ahí: lo que una versión anterior dejó guardado
-      // puede ser un par ya rotado, y arrancar con él es justo lo que cerraba
-      // la sesión al actualizar. Lo recoge `startCoreSession`, una vez.
-      merge: (persisted, current) => {
-        const saved = (persisted ?? {}) as Partial<AuthState>;
-        return isTauri ? { ...current, guest: saved.guest ?? false } : { ...current, ...saved };
-      },
+      storage: guestOnly,
+      partialize: ({ guest }) => ({ guest }),
     }
   )
 );

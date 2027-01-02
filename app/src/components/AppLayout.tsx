@@ -26,7 +26,6 @@ import { useOpenedFromPush } from "@/hooks/use-opened-from-push";
 import { usePendingRequestOpen } from "@/hooks/use-pending-request-open";
 import { useMediaTicket } from "@/lib/url-ticket";
 import { useOrgsStore } from "@/store/orgs.store";
-import { useVoice } from "@/store/voice.store";
 import { useReportEvents } from "@/hooks/use-report-events";
 import { useWebviewCrash } from "@/hooks/use-webview-crash";
 import { ensureOrgClaim, refreshSession } from "@/lib/api";
@@ -70,14 +69,6 @@ export default function AppLayout() {
       fetchInvitations();
     }
   }, [authed, fetchOrgs, fetchInvitations]);
-
-  // Una recarga no cuelga la llamada —vive en Rust—, así que la página nueva
-  // tiene que engancharse a ella. Sin esto, el micrófono seguía abierto y nada
-  // en pantalla lo decía. Ver `useVoice.reanudar`.
-  const resumeCall = useVoice((s) => s.reanudar);
-  useEffect(() => {
-    if (authed) void resumeCall();
-  }, [authed, resumeCall]);
 
   // Live report notifications (SSE) for the whole authenticated shell.
   useReportEvents();

@@ -2,6 +2,9 @@
 //! mentira. Cada prueba dice la rotura que atrapa, comprobada rompiendo el
 //! código (`/mutar`).
 
+#[path = "support/envelope.rs"]
+mod envelope;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -83,7 +86,7 @@ async fn rig() -> Rig {
 }
 
 fn ok(data: Value) -> ResponseTemplate {
-    ResponseTemplate::new(200).set_body_json(json!({ "success": true, "data": data }))
+    ResponseTemplate::new(200).set_body_json(envelope::envelope(&data))
 }
 
 fn get(route: &str) -> wiremock::MockBuilder {
@@ -721,6 +724,8 @@ async fn entering_folding_and_signing_out() {
     assert_eq!(rig.recorder.last().map(|state| state.on_screen), Some(false));
     comms.enter();
     rig.core.logout().await;
+    // The one from before is still of whoever left.
+    let comms = rig.core.comms();
     let state = comms.state();
     assert!(!state.on_screen && state.channels.is_empty() && state.directs.is_empty());
     assert!(comms.people("").is_empty());
@@ -755,7 +760,9 @@ async fn mount_people_once(server: &MockServer, answer: ResponseTemplate) {
 
 fn asking_people(core: &Core) -> tokio::task::JoinHandle<()> {
     let core = core.clone();
-    tokio::spawn(async move { core.comms().load_people().await })
+    tokio::spawn(async move {
+        core.comms().load_people().await;
+    })
 }
 
 const LONG_AGO: &str = "2020-01-01T00:00:00Z";

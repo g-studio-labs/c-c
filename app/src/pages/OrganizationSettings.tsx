@@ -37,7 +37,7 @@ import {
 import { useConfirm } from "@/components/ConfirmDialog";
 import { desde } from "@/lib/desde";
 import { codigoDe } from "@/lib/api";
-import { copyText } from "@/lib/clipboard";
+import { offerAccountLink } from "@/lib/account-link-toast";
 import { phraseFor } from "@/lib/server-errors";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useAuthStore } from "@/store/auth.store";
@@ -65,16 +65,28 @@ const PESTANAS = [
 
 type Pestana = (typeof PESTANAS)[number]["key"];
 
+/** The people of one organization, and whose they are. What is missing has not
+ *  been read: the invitations may be, after inviting, without the members. */
+interface Roster {
+  orgId: string;
+  members?: OrgMember[];
+  invites?: Invitation[];
+}
+
+const NO_MEMBERS: OrgMember[] = [];
+const NO_INVITES: Invitation[] = [];
+
 export default function OrganizationSettings() {
   const { t } = useT();
   const [pestana, setPestana] = useState<Pestana>("members");
   const tabBar = useSlidingIndicator<HTMLElement>(pestana);
-  const espacios = useTasksStore((s) => s.tree.length);
   const current = useOrgsStore((s) => s.currentOrg());
+  const orgId = current?.id;
+  const espacios = useTasksStore((s) => s.tree.filter((space) => space.orgId === orgId).length);
   const superadmin = useAuthStore((s) => !!s.session?.superadmin);
   const confirm = useConfirm();
 
-  const listMembers = useOrgsStore((s) => s.listMembers);
+  const loadRoster = useOrgsStore((s) => s.roster);
   const resendAccountLink = useOrgsStore((s) => s.resendAccountLink);
 
   // Otro enlace para quien no terminó el registro. Si el correo no sale, el
@@ -86,25 +98,34 @@ export default function OrganizationSettings() {
       if (out.emailSent) {
         toast.success(t("common:account.resent"));
       } else if (out.link) {
-        const link = out.link;
-        toast.info(t("common:account.linkTitle"), {
-          description: t("common:account.linkLead", { name: m.name || m.email || "" }),
-          duration: 30000,
-          action: { label: t("common:account.copyLink"), onClick: () => void copyText(link) },
-        });
+        offerAccountLink(t, out.link, m.name || m.email || "");
       }
     } catch (e) {
-      const code = codigoDe(e) || (e instanceof Error ? e.message : "");
-      toast.error(phraseFor(code, t("errors:account-failed")));
+      toast.error(phraseFor(codigoDe(e), t("errors:account-failed")));
     }
   };
-  const addMember = useOrgsStore((s) => s.addMember);
+  const addOrInvite = useOrgsStore((s) => s.addOrInvite);
   const updateMemberRole = useOrgsStore((s) => s.updateMemberRole);
   const removeMember = useOrgsStore((s) => s.removeMember);
-  const listOrgInvitations = useOrgsStore((s) => s.listOrgInvitations);
 
-  const [members, setMembers] = useState<OrgMember[]>([]);
-  const [invites, setInvites] = useState<Invitation[]>([]);
+  // Kept with whose they are: those of the organization of before are never
+  // these, not even while the new ones are asked for or if they do not load.
+  const [lastRoster, setLastRoster] = useState<Roster | null>(null);
+  const [failedOrg, setFailedOrg] = useState<string | null>(null);
+  const roster = lastRoster?.orgId === orgId ? lastRoster : null;
+  const members = roster?.members ?? NO_MEMBERS;
+  const invites = roster?.invites ?? NO_INVITES;
+  const loading = !roster?.members && failedOrg !== orgId;
+  const setMembers = (change: (prev: OrgMember[]) => OrgMember[]) =>
+    setLastRoster((now) => (now?.members && now.orgId === orgId ? { ...now, members: change(now.members) } : now));
+  const setInvites = (change: (prev: Invitation[]) => Invitation[]) => {
+    // Read for the organization of before, and arrived late.
+    if (!orgId || useOrgsStore.getState().currentOrgId !== orgId) return;
+    setLastRoster((now) => {
+      const mine = now?.orgId === orgId ? now : { orgId };
+      return { ...mine, invites: change(mine.invites ?? NO_INVITES) };
+    });
+  };
   // Counts on the tabs, so the shape of the place is readable without opening
   // each one. Absent where there is nothing to count: a "0" beside a tab that
   // is a form rather than a list is just noise.
@@ -120,23 +141,21 @@ export default function OrganizationSettings() {
   );
 
   const cuentas: Partial<Record<Pestana, number>> = {
-    members: members.length,
-    invites: invites.length,
+    members: roster?.members?.length,
+    invites: roster?.invites?.length,
     spaces: espacios,
   };
-  const [loading, setLoading] = useState(false);
 
-  const orgId = current?.id;
-  const canManage = superadmin || current?.role === "admin";
-  const canWriteSkills = canManage || current?.role === "member";
+  const rights = useOrgsStore((s) => (current ? s.rights[current.id] : undefined));
+  const canManage = !!rights?.manage;
   const myId = useAuthStore((s) => s.session?.id);
-  const iAmAMember = members.some((m) => m.userId === myId);
+  const iAmOut = !!roster?.members && !members.some((m) => m.userId === myId);
 
   /** Put myself in this organization, as an admin. */
   const joinSelf = async () => {
     if (!orgId || !myId) return;
     try {
-      await addMember(orgId, { userId: myId, role: "admin" });
+      await addOrInvite(orgId, { userId: myId, role: "admin" });
       toast.success(t("common:crash.joined", { org: current?.name }));
       refresh();
     } catch (e) {
@@ -148,22 +167,20 @@ export default function OrganizationSettings() {
 
   const refresh = useCallback(async () => {
     if (!orgId) return;
-    setLoading(true);
+    // Another one may be chosen meanwhile: then this says nothing.
+    const isCurrent = () => useOrgsStore.getState().currentOrgId === orgId;
+    setFailedOrg(null);
     try {
-      const [m, i] = await Promise.all([
-        listMembers(orgId),
-        canManage ? listOrgInvitations(orgId) : Promise.resolve([]),
-      ]);
-      setMembers(m);
-      setInvites(i);
+      const { members, invitations } = await loadRoster(orgId);
+      if (isCurrent()) setLastRoster({ orgId, members, invites: invitations });
     } catch (e) {
+      if (!isCurrent()) return;
+      setFailedOrg(orgId);
       toast.error(t("org:errLoad"), {
         description: e instanceof Error ? e.message : String(e),
       });
-    } finally {
-      setLoading(false);
     }
-  }, [orgId, canManage, listMembers, listOrgInvitations]);
+  }, [orgId, canManage, loadRoster]);
 
   useEffect(() => {
     refresh();
@@ -252,7 +269,7 @@ export default function OrganizationSettings() {
             the invitation list is not the first thing between you and the
             member you came to find. */}
         <nav ref={tabBar.ref} className="relative mb-4 flex gap-4 border-b text-sm">
-          {PESTANAS.filter((p) => p.key !== "invites" || canManage).map((p) => (
+          {PESTANAS.filter((p) => rights?.tabs.includes(p.key)).map((p) => (
             <button
               key={p.key}
               onClick={() => setPestana(p.key)}
@@ -283,7 +300,7 @@ export default function OrganizationSettings() {
                 actually needs: they can see every organization without belonging
                 to any, and belonging is what makes them mentionable and
                 messageable. Without this there was no way in at all from the app. */}
-            {canManage && !iAmAMember && (
+            {canManage && iAmOut && (
               <div className="flex items-center gap-2 rounded-lg border border-dashed p-2 text-xs">
                 <span className="text-muted-foreground">{t("common:crash.notAMember")}</span>
                 <Button size="sm" variant="outline" className="ml-auto" onClick={joinSelf}>
@@ -343,7 +360,7 @@ export default function OrganizationSettings() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {loading && members.length === 0 ? (
+                  {loading ? (
                     <TableRow>
                       <TableCell colSpan={3} className="text-center text-sm text-muted-foreground py-6">
                         <RowsSkeleton label={t("common:servers.loading")} rows={3} />
@@ -432,8 +449,12 @@ export default function OrganizationSettings() {
           </p>
         )}
 
+        {/* With the organization as `key`: what each part has asked for or has
+            half written is of that one, and starts again with another. Except
+            the integrations: a key is shown only once, and would go with it. */}
         {pestana === "invites" && (
           <OrgInvitations
+            key={current.id}
             orgId={current.id}
             orgName={current.name}
             invites={invites}
@@ -444,17 +465,17 @@ export default function OrganizationSettings() {
           />
         )}
 
-        {pestana === "spaces" && <OrgSpaces canManage={canManage} />}
+        {pestana === "spaces" && <OrgSpaces key={current.id} canManage={canManage} />}
 
-        {pestana === "general" && <OrgGeneral org={current} canManage={canManage} />}
+        {pestana === "general" && <OrgGeneral key={current.id} org={current} canManage={canManage} />}
 
         {pestana === "integrations" && <OrgIntegrations canManage={canManage} />}
 
-        {pestana === "github" && <OrgGitHub canManage={canManage} />}
+        {pestana === "github" && <OrgGitHub key={current.id} canManage={canManage} />}
 
-        {pestana === "meetings" && <OrgMeetings canManage={canManage} />}
+        {pestana === "meetings" && <OrgMeetings key={current.id} canManage={canManage} />}
 
-        {pestana === "skills" && <OrgSkills canWrite={canWriteSkills} />}
+        {pestana === "skills" && <OrgSkills key={current.id} canWrite={!!rights?.writeSkills} />}
 
       </div>
     </div>

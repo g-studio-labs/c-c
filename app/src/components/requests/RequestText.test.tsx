@@ -30,10 +30,10 @@ const Where = () => <span data-testid="where">{useLocation().pathname + useLocat
 function request(body: AgentRequest["body"], kind: AgentRequest["kind"] = "run"): AgentRequest {
   return {
     id: "u1", code: "req-7k2m9x", orgId: "o1", kind, summary: "Mira esto", version: 1, status: "open",
-    task: { id: "t1", ref: "cac-10", title: "Panel", priority: "high", status: "in_progress", link: "/tasks?task=t1" },
+    task: { id: "t1", ref: "cac-10", title: "Panel", priority: "high", status: "in_progress" },
     body, requestedOf: { id: "me", name: "Jose" }, requestedBy: { id: "me", name: "Jose" }, via: "mcp",
-    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), canAnswer: true, link: "/requests?open=req-7k2m9x",
-  };
+    createdAt: new Date().toISOString(), canAnswer: true,
+  } as AgentRequest;
 }
 const mount = (r: AgentRequest) =>
   render(

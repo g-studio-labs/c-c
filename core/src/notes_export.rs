@@ -47,8 +47,10 @@ pub struct ExportAttachment {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExportPayload {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub notes: Vec<ExportNote>,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::omitted::or_empty")]
     pub attachments: Vec<ExportAttachment>,
 }
 
