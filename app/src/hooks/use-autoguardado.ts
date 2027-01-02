@@ -17,12 +17,35 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export type EstadoDeGuardado = "quieto" | "guardando" | "guardado" | "error";
 
+/**
+ * What a draft came out of: where its text goes, and over which version.
+ *
+ * It is one object for as long as the draft lasts, so a save under way keeps
+ * hold of its own when the screen moves on to something else, and the version
+ * it brings back never ends up in what is being looked at now.
+ */
+export interface DraftOrigin<Place> {
+  place: Place;
+  hash?: string;
+  last: Promise<unknown>;
+}
+
+export const originOf = <Place,>(place: Place, hash?: string): DraftOrigin<Place> => ({ place, hash, last: Promise.resolve() });
+
+/** One after another: the second goes over the version the first one left. */
+export function saveInOrder<Place>(from: DraftOrigin<Place>, save: (place: Place, hash?: string) => Promise<string | undefined>): Promise<void> {
+  const turn = from.last.then(async () => void (from.hash = await save(from.place, from.hash)));
+  from.last = turn.catch(() => {});
+  return turn;
+}
+
 /** Cada cuánto se guarda mientras se escribe. */
 const ESPERA = 1500;
 
 export function useAutoguardado(
   texto: string,
-  guardar: (texto: string) => Promise<void>,
+  /** `false`: no entró, y repetirlo no lo arregla (alguien guardó antes). */
+  guardar: (texto: string) => Promise<void | false>,
   activo: boolean,
 ) {
   const [estado, setEstado] = useState<EstadoDeGuardado>("quieto");
@@ -31,6 +54,9 @@ export function useAutoguardado(
   // algo pendiente cuando se apaga el editor.
   const confirmado = useRef(texto);
   const enVuelo = useRef(false);
+  /** The text under way, and when it is over: whether it went in. */
+  const sent = useRef({ text: texto, done: Promise.resolve(true) });
+  const later = useRef<ReturnType<typeof setTimeout>>(undefined);
   // Cuántas veces el texto llegó de fuera.
   //
   // Un guardado que sale y vuelve apunta lo que mandó como «lo confirmado». Si
@@ -54,10 +80,13 @@ export function useAutoguardado(
     enVuelo.current = true;
     setEstado("guardando");
     const enviado = ultimo.current;
+    let over!: (wentIn: boolean) => void;
+    sent.current = { text: enviado, done: new Promise((resolve) => (over = resolve)) };
     const miEpoca = epoca.current;
     let fue = false;
+    let wentIn = false;
     try {
-      await guardarRef.current(enviado);
+      wentIn = (await guardarRef.current(enviado)) !== false;
       // Llegó texto de fuera mientras esto viajaba: lo que se mandó ya no es la
       // referencia de nada, y anotarlo dispararía un guardado que nadie pidió.
       if (epoca.current !== miEpoca) return;
@@ -68,21 +97,21 @@ export function useAutoguardado(
       setEstado("error");
     } finally {
       enVuelo.current = false;
+      over(wentIn);
     }
     // Cambió mientras viajaba: hay que volver a salir. Sin esto, lo escrito
     // durante el guardado se quedaría sin guardar hasta la siguiente pulsación
     // — y si esa pulsación no llega porque la persona terminó, se pierde.
     //
-    // Dos frenos, y los dos hacen falta porque esto se llama a sí mismo:
-    //
-    //   - `fue`: tras un fallo no se reintenta. Sin red, `confirmado` no avanza
-    //     y la condición no dejaría de cumplirse nunca — colgaba la pestaña.
-    //   - contra `enviado` y no contra `confirmado`: `enviado` es una
-    //     instantánea de esta llamada, así que la cadena termina aunque la
-    //     contabilidad de `confirmado` se rompiera. Comparar contra un valor que
-    //     otra parte del hook mantiene es fiarlo todo a que esa parte esté bien,
-    //     y el precio de que no lo esté es un bucle infinito en el navegador.
-    if (fue && ultimo.current !== enviado) void empujar();
+    // Se compara contra `enviado` y no contra `confirmado`: es una instantánea
+    // de esta llamada, así que la cadena termina. Sin red `confirmado` no
+    // avanza, y contra él no terminaría nunca — colgaba la pestaña.
+    if (epoca.current !== miEpoca || ultimo.current === enviado) return;
+    if (fue) return void empujar();
+    // Tras un fallo no se insiste de inmediato. Pero lo escrito después no lo
+    // ha intentado nadie, y su reloj pudo saltar con éste en el aire.
+    clearTimeout(later.current);
+    later.current = setTimeout(() => void empujar(), ESPERA);
   }, []);
 
   useEffect(() => {
@@ -100,13 +129,38 @@ export function useAutoguardado(
     void empujar();
   }, [activo, empujar]);
 
+  // Ni cuando la pantalla entera se va: se navega a otro sitio con el editor
+  // abierto y no hay nadie que lo apague.
+  useEffect(
+    () => () => {
+      clearTimeout(later.current);
+      void empujar();
+    },
+    [empujar],
+  );
+
   /** Para cuando el texto cambia por otra vía: restaurar una versión, cambiar de sección. */
   const adoptar = useCallback((t: string) => {
+    // What was written while a save was under way has not gone out yet, and
+    // after this nobody would know of it.
+    if (enVuelo.current && ultimo.current !== sent.current.text) void guardarRef.current(ultimo.current).catch(() => {});
     epoca.current += 1;
     confirmado.current = t;
     ultimo.current = t;
     setEstado("quieto");
   }, []);
 
-  return { estado, adoptar, guardarYa: empujar };
+  /** Sends what is left and says whether it all went in: closing over what did not would lose it. */
+  const flush = useCallback(async () => {
+    const started = epoca.current;
+    for (;;) {
+      if (!enVuelo.current) void empujar();
+      const last = sent.current;
+      if (!enVuelo.current) return true;
+      if (!(await last.done)) return false;
+      if (epoca.current !== started) return true;
+    }
+  }, [empujar]);
+
+  return { estado, adoptar, guardarYa: empujar, flush };
 }

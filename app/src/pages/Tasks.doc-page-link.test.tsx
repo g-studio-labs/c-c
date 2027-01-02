@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
+import { answerLibrary } from "@/test-library";
+
 /**
  * Un enlace a una subpágina de doc abre esa subpágina (command-and-control-582).
  * Rotura que atrapa: restaurar el último lugar de la org a la que lleva el
@@ -28,16 +30,8 @@ const { ConfirmProvider } = await import("@/components/ConfirmDialog");
 installOrgSwitch();
 
 beforeEach(() => {
-  api.get.mockImplementation(async (url: string) => {
-    if (url.startsWith("/api/v1/docs/space/sp-b/pages/"))
-      return { success: true, data: { page: { id: "pg-1" } } };
-    if (url.startsWith("/api/v1/docs/space/sp-b/pages")) return { success: true, data: [] };
-    if (url.startsWith("/api/v1/docs/space/sp-b"))
-      return { success: true, data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-b" } };
-    if (url.startsWith("/api/v1/docs/space/sp-old"))
-      return { success: true, data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-b" } };
-    return { success: true, data: [] };
-  });
+  api.get.mockResolvedValue({ success: true, data: [] });
+  answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-b" } } } : {}));
   useOrgsStore.setState({ orgs: [{ id: "org-a", name: "A" }, { id: "org-b", name: "B" }], currentOrgId: "org-a" } as never);
   useTasksStore.setState({ openTaskId: null, detail: null, activeDoc: null, activeListId: null });
   useDocPages.setState({ shownTab: "overview", activePageId: null, owner: null });

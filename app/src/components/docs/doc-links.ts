@@ -2,12 +2,11 @@ import i18next from "i18next";
 
 import { docHref } from "@/components/markdown/card-menu";
 import type { DocLinkRef } from "@/components/markdown/page-menu";
-import { api } from "@/lib/api";
+import { askLibrary } from "@/lib/core/library";
 import type { MessageKey } from "@/lib/i18n";
 import { useDocPages } from "@/store/doc-pages.store";
 import { useOrgsStore } from "@/store/orgs.store";
 import { useTasksStore } from "@/store/tasks.store";
-import type { APIResponse } from "@/types/auth";
 import type { DocPageTreeItem } from "@/types/task";
 
 /**
@@ -62,12 +61,8 @@ export async function docLinks(query: string): Promise<DocLinkRef[]> {
   let fuera: DocLinkRef[] = [];
   try {
     const orgId = useOrgsStore.getState().currentOrgId;
-    const org = orgId ? `orgId=${orgId}&` : "";
-    const res = await api.get<APIResponse<{ docs?: SearchHit[] }>>(
-      `/api/v1/search/?${org}q=${encodeURIComponent(query.trim())}`,
-      true,
-    );
-    fuera = (res.data?.docs ?? []).map((h) =>
+    const hits = await askLibrary<SearchHit[]>({ ask: "findDocs", orgId, query: query.trim() });
+    fuera = hits.map((h) =>
       h.tab
         ? // Una pestaña de una portada: el nodo y el nombre de la pestaña.
           { href: h.link, title: `${h.title} · ${i18next.t(`work:docs.${h.tab}` as MessageKey)}` }
@@ -95,12 +90,8 @@ interface OrgDocPageHit {
 export async function orgDocPageLinks(orgId: string, query: string): Promise<DocLinkRef[]> {
   if (!orgId) return [];
   try {
-    const q = query.trim();
-    const res = await api.get<APIResponse<OrgDocPageHit[]>>(
-      `/api/v1/docs/pages?orgId=${encodeURIComponent(orgId)}&q=${encodeURIComponent(q)}`,
-      true,
-    );
-    return (res.data ?? []).map((p) => ({
+    const pages = await askLibrary<OrgDocPageHit[]>({ ask: "findDocPages", orgId, query: query.trim() });
+    return pages.map((p) => ({
       href: p.url,
       title: p.title || i18next.t("work:docs.untitled"),
       where: p.path || p.ownerName || undefined,

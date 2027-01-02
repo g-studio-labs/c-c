@@ -1,3 +1,5 @@
+import type { LibraryAnswer, LibraryAsk, LibraryChange } from "cac-web";
+
 import { isTauri } from "@/lib/platform";
 import type { Session } from "@/types/auth";
 import type { Organization } from "@/types/organization";
@@ -47,6 +49,17 @@ export interface CoreBridge {
     setDueLocal(taskId: string, dueAt: string | null): Promise<void>;
     /** Something happened to a task: the core decides whether to load again. */
     taskEvent(taskId: string, isNew: boolean): Promise<void>;
+  };
+
+  /** Documents and notes: `lib/core/library.ts` is who asks. */
+  library: {
+    /** What the server refused comes in the answer, along with the state. */
+    ask(ask: LibraryAsk): Promise<LibraryAnswer>;
+    state(): Promise<LibraryChange[]>;
+    /** The `.md` of a repo changed, for a core that does not hear the stream. */
+    repoDocsChanged(spaceId: string, repoId: number): Promise<void>;
+    /** Notes from before the core are in this page and it cannot see them. */
+    adoptsNotes: boolean;
   };
 
   orgs?: {
@@ -100,6 +113,7 @@ export interface ConnectionView {
 export interface CoreStates {
   session: SessionView;
   myWork: WorkState;
+  library: LibraryChange;
   orgs: OrgsView;
   connection: ConnectionView;
   /** An event of the server, as it came. */

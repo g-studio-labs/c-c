@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
+import { answerLibrary } from "@/test-library";
+
 /**
  * El documento abierto de otra org no se pinta en ésta.
  *
@@ -58,16 +60,13 @@ describe("el documento abierto y la org en pantalla", () => {
 
 describe("abrir un documento", () => {
   it("se queda con la org que dice el servidor, no con la de la pantalla", async () => {
-    api.get.mockResolvedValue({
-      success: true,
-      data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-a" },
-    });
+    answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: "org-a" } } } : {}));
     await useTasksStore.getState().openDoc("space", "sp-9", "De la otra");
     expect(useTasksStore.getState().activeDoc?.orgId).toBe("org-a");
   });
 
   it("sin org en la respuesta, la de la pantalla", async () => {
-    api.get.mockResolvedValue({ success: true, data: { doc: null, tabs: [], decisions: [], attachments: [] } });
+    answerLibrary((asked) => (asked.ask === "openDoc" ? { document: { owner: asked.owner, doc: { doc: null, tabs: [], decisions: [], attachments: [], orgId: undefined } } } : {}));
     await useTasksStore.getState().openDoc("space", "sp-1", "De aquí");
     expect(useTasksStore.getState().activeDoc?.orgId).toBe("org-b");
   });

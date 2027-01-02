@@ -71,6 +71,20 @@ export const webBridge: CoreBridge = {
     taskEvent: async () => {},
   },
 
+  library: {
+    ask: async (ask) => {
+      const asked = (await up).libraryAsk.bind(await up);
+      // Two tabs hear at once that the network is back: what is waiting is
+      // sent by one of them, or the other would clash with it.
+      if (ask.ask !== "drainNotes" || !navigator.locks) return asked(ask);
+      return navigator.locks.request("cac-notes-drain", () => asked(ask));
+    },
+    state: async () => (await up).library(),
+    // The stream is the core's, it heard it first.
+    repoDocsChanged: async () => {},
+    adoptsNotes: false,
+  },
+
   orgs: {
     state: () => (core?.orgs() ?? { orgs: [], currentOrgId: null, loading: false, error: null }) as OrgsView,
     load: async () => (await up).loadOrgs(),

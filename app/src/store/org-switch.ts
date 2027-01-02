@@ -39,7 +39,7 @@ export function alCambiarDeOrg(_antes: string | null, ahora: string | null) {
   // pinta el tablero de la otra.
   useTasksStore.setState({ board: null });
   // Una URL de GitHub se busca en los repos de la org: en otra, otra respuesta.
-  useRepoDocs.setState({ byUrl: {} });
+  useRepoDocs.getState().forgetLinks();
 
   // Y lo que tenías abierto en la org a la que vas. Ver `store/places.store.ts`.
   restoreTasksPlace(ahora);
