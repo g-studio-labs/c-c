@@ -15,10 +15,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 
 const saveDoc = vi.fn(async () => "hash-nuevo");
 
-vi.mock("@/lib/api", () => ({
+vi.mock("@/lib/api", async (original) => ({
+  ...(await original<typeof import("@/lib/api")>()),
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   apiUrl: (p: string) => p,
-  codigoDe: (e: { code?: string }) => e.code ?? "",
 }));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
