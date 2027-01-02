@@ -748,6 +748,8 @@ pub fn run() {
             core_bridge::core_update_session,
             core_bridge::core_refresh,
             core_bridge::core_logout,
+            core_bridge::core_heard,
+            core_bridge::core_caught_up,
             core_bridge::mywork_state,
             core_bridge::mywork_set_lens,
             core_bridge::mywork_set_include_closed,

@@ -14,7 +14,7 @@ vi.mock("./bridge", () => ({
   isSessionExpired: (e: { code?: string }) => e?.code === "session-expired",
 }));
 
-const { act, commsHeard, inChannel, inDirect, lookAt } = await import("./comms");
+const { act, inChannel, inDirect, lookAt } = await import("./comms");
 const { useConnectionStore } = await import("@/store/connection.store");
 
 const thrown = (code: string, status: number) => Object.assign(new Error("raw"), { code, status });
@@ -68,25 +68,5 @@ describe("what is in front", () => {
     refuse(thrown("not-found", 404));
     expect(await Promise.all([first, again])).toEqual(["not-found", "not-found"]);
     expect(sent).toHaveBeenCalledTimes(2);
-  });
-});
-
-describe("the events of the desktop", () => {
-  it("go one behind another, and one that fails does not stop the next", async () => {
-    let done!: () => void;
-    sent.mockReturnValueOnce(new Promise<void>((resolve) => (done = resolve)));
-    sent.mockRejectedValueOnce(thrown("x", 400));
-    for (const event of ["a", "b", "c"]) commsHeard(event, "{}");
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
-    done();
-    await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(3));
-    expect(sent.mock.calls.map(([action]) => (action as { event: string }).event)).toEqual(["a", "b", "c"]);
-  });
-
-  it("where the stream is the core's, it heard them first", async () => {
-    bridge.stream = {};
-    commsHeard("a", "{}");
-    await Promise.resolve();
-    expect(sent).not.toHaveBeenCalled();
   });
 });

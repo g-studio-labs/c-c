@@ -84,8 +84,6 @@ export const webBridge: CoreBridge = {
       return navigator.locks.request("cac-notes-drain", () => asked(ask));
     },
     state: async () => (await up).library(),
-    // The stream is the core's, it heard it first.
-    repoDocsChanged: async () => {},
     adoptsNotes: false,
   },
 

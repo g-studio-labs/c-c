@@ -22,6 +22,12 @@ const EVENTS: Partial<Record<keyof CoreStates, string>> = {
   comms: "core://comms",
 };
 
+/** One behind another: the commands do not promise the order they arrive in. */
+let telling: Promise<unknown> = Promise.resolve();
+const tellNext = (command: string, args?: Record<string, unknown>) => {
+  telling = telling.then(() => call(command, args)).catch(() => {});
+};
+
 export const tauriBridge: CoreBridge = {
   init(baseUrl) {
     base = baseUrl;
@@ -70,10 +76,13 @@ export const tauriBridge: CoreBridge = {
   library: {
     ask: (ask) => call<LibraryAnswer>("library_ask", { ask }),
     state: () => call<LibraryChange[]>("library_state"),
-    repoDocsChanged: async (spaceId, repoId) =>
-      void (await call<LibraryAnswer>("library_ask", { ask: { ask: "repoDocsChanged", spaceId, repoId } })),
     adoptsNotes: true,
   },
 
   comms: (action) => call<unknown>("comms", { action }),
+
+  relay: {
+    heard: (event, data) => tellNext("core_heard", { event, data }),
+    caughtUp: () => tellNext("core_caught_up"),
+  },
 };

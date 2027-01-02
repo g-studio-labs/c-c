@@ -213,6 +213,22 @@ pub async fn core_logout(slot: State<'_, CoreSlot>) -> Result<(), String> {
     Ok(())
 }
 
+// The stream of this app is not the core's. Everything it hears goes in by the
+// same place as in the browser: what each event changes is decided there.
+
+#[tauri::command]
+pub async fn core_heard(slot: State<'_, CoreSlot>, event: String, data: String) -> Result<(), String> {
+    slot.get()?.stream().deliver(cac_core::ServerEvent { event, data });
+    Ok(())
+}
+
+/// It is back after a cut: what was missed is asked for.
+#[tauri::command]
+pub async fn core_caught_up(slot: State<'_, CoreSlot>) -> Result<(), String> {
+    slot.get()?.stream().catch_up();
+    Ok(())
+}
+
 // ── «Mi trabajo» ────────────────────────────────────────────────────────────
 //
 // Uno por intención de la pantalla. El estado no se devuelve: llega por

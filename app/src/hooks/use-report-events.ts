@@ -15,8 +15,7 @@ import type { MessageKey } from "@/lib/i18n";
 
 import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
 import { core } from "@/lib/core/bridge";
-import { ask } from "@/lib/core/tasks";
-import { act, commsHeard, onComms, type AnnouncementView } from "@/lib/core/comms";
+import { act, onComms, type AnnouncementView } from "@/lib/core/comms";
 import { useAuthStore } from "@/store/auth.store";
 import { useCalls, type CallKnock } from "@/store/calls.store";
 import { useDeploymentsStore, type DeployLogEvent } from "@/store/deployments.store";
@@ -31,7 +30,6 @@ import { useVoice, type TimbreEntrante } from "@/store/voice.store";
 import { useCallChat } from "@/store/call-chat.store";
 import { useMeetingsStore, type ReunionEntrante } from "@/store/meetings.store";
 import { useMyWorkStore } from "@/store/mywork.store";
-import { useRepoDocs } from "@/store/repo-docs.store";
 import { useAgentRequestsStore } from "@/store/agent-requests.store";
 import { bringToFront } from "@/lib/window-front";
 
@@ -121,8 +119,8 @@ const inTauri = isTauri;
  * El primer `open` **no** cuenta: es el arranque, y ahí las pantallas acaban de
  * pedir sus datos. Distinguirlo es toda la razón de que esto tenga estado.
  *
- * Se exporta para poder probarlo de verdad, y lo usan los dos transportes —el
- * del escritorio y el del core en la web—, que tenían el mismo agujero.
+ * Se exporta para poder probarlo de verdad. Sólo lo usa el escritorio: en la
+ * web el stream es del core, que se pone al día solo.
  */
 /** Lo que manda el vigilante de la telemetría por el stream. */
 interface TelemetryAlert {
@@ -237,7 +235,6 @@ export function useReportEvents() {
     };
 
     const refreshHere = () => {
-
       // «Mi trabajo» ya no recarga al volver a la pantalla, porque los eventos
       // la mantienen al día; durante una caída no llegó ninguno, así que aquí
       // sí. Sólo si llegó a cargarse.
@@ -245,14 +242,10 @@ export function useReportEvents() {
       if (work.loadedKey !== null) void work.load(work.orgId).catch(() => {});
     };
 
-    /**
-     * Volver a pedir lo que hay en pantalla: al recuperar el foco y **cuando el
-     * stream se cae y vuelve**. Un evento emitido mientras nadie escuchaba no
-     * se reenvía.
-     */
-    const refresh = (afterCut: boolean) => {
+    /** Al recuperar el foco. De un corte del stream se pone al día el core. */
+    const refresh = () => {
       refreshHere();
-      void act({ do: "catchUp", afterCut }).catch(() => {});
+      void act({ do: "catchUp", afterCut: false }).catch(() => {});
     };
 
     // Which message is worth interrupting for is the core's to decide, with
@@ -283,14 +276,6 @@ export function useReportEvents() {
 
     /** One frame → toasts, notifications and refetches. Transport-agnostic. */
     const handle = (event: string, data: string) => {
-      // What is Communication, the bell or the requests is the core's; where
-      // the stream is not, it is told here.
-      commsHeard(event, data);
-      // Las tareas y la Actividad las lleva el core. Donde el stream es suyo ya
-      // lo oyó; en el escritorio, que tiene el suyo, se le pasa.
-      if (!core.stream && /^(task:|ci:run$|deploy:status$)/.test(event)) {
-        void ask({ ask: "heard", event, data }).catch(() => {});
-      }
       switch (event) {
         // Un deploy avanza: lo cuenta el agente del servidor, y aquí se funde
         // con el historial y el log que haya en pantalla.
@@ -380,13 +365,6 @@ export function useReportEvents() {
         case "report:attachment":
           refreshHere();
           break;
-        // Un push cambió los .md de un repo atado a un espacio (docs as code):
-        // el panel, el fichero abierto y los includes de ese repo, al día.
-        case "repo-docs:changed": {
-          const p = parse(data) as { spaceId?: string; repoId?: string };
-          if (p.spaceId && p.repoId) useRepoDocs.getState().refreshRepo(p.spaceId, Number(p.repoId));
-          break;
-        }
         /**
          * Te han metido en una organización, o te han sacado.
          *
@@ -580,9 +558,10 @@ export function useReportEvents() {
         if (stopped) return;
 
         unlisten.push(
-          await listen<{ event: string; data: string }>("sse://message", (e) =>
-            handle(e.payload.event, e.payload.data),
-          ),
+          await listen<{ event: string; data: string }>("sse://message", ({ payload: { event, data } }) => {
+            core.relay?.heard(event, data);
+            handle(event, data);
+          }),
         );
         unlisten.push(
           await listen<{ state: string; detail?: string }>("sse://status", (e) => {
@@ -596,8 +575,7 @@ export function useReportEvents() {
             // reenvía. Sin esto la reconexión era silenciosa y perfecta salvo
             // por el detalle de que faltaban mensajes.
             if (volvio(s === "open" ? "open" : s === "connecting" ? "connecting" : "down")) {
-              refresh(true);
-              void ask({ ask: "caughtUp" }).catch(() => {});
+              core.relay?.caughtUp();
             }
 
             // Rust stops retrying on an auth failure — retrying with the same
@@ -617,7 +595,7 @@ export function useReportEvents() {
       // Coming back after the app sat idle is when the user expects fresh data;
       // the stream's own health is Rust's problem now.
       const onVisible = () => {
-        if (!document.hidden && !stopped) refresh(false);
+        if (!document.hidden && !stopped) refresh();
       };
       document.addEventListener("visibilitychange", onVisible);
       window.addEventListener("focus", onVisible);
@@ -635,16 +613,11 @@ export function useReportEvents() {
     // ── The core's stream ────────────────────────────────────────────────────
     // The core opens it, renews what it needs and comes back from a cut on its
     // own; here only what it hears is handed out. There is no other.
-    const volvio = vigilanteDeReconexion();
     void core.on("server", ({ event, data }) => handle(event, data));
-    const offStatus = useConnectionStore.subscribe((s, prev) => {
-      // Its own part, the core caught up with on its own.
-      if (s.stream !== prev.stream && s.stream !== "idle" && volvio(s.stream)) refreshHere();
-    });
     core.stream?.start();
 
     const onVisible = () => {
-      if (!document.hidden) refresh(false);
+      if (!document.hidden) refresh();
     };
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
@@ -652,7 +625,6 @@ export function useReportEvents() {
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);
-      offStatus();
       void core.on("server", () => {});
       core.stream?.stop();
       useConnectionStore.getState().setStream("idle");

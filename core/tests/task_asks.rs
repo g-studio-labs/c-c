@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use cac_core::{AskError, Config, Core, NoListener, NodeKind, OpenListState, Storage, TaskAsk};
+use cac_core::{AskError, Config, Core, NoListener, NodeKind, OpenListState, ServerEvent, Storage, TaskAsk};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -82,7 +82,7 @@ impl Rig {
     }
 
     async fn hear(&self, event: &str, data: Value) {
-        self.ask(json!({ "ask": "heard", "event": event, "data": data.to_string() })).await.unwrap();
+        self.core.stream().deliver(ServerEvent { event: event.into(), data: data.to_string() });
     }
 }
 
@@ -214,7 +214,7 @@ async fn an_event_refreshes_only_the_list_on_screen() {
 async fn without_a_list_on_screen_no_board_is_asked_for() {
     let rig = rig_with(false).await;
     rig.hear("task:move", json!({ "taskId": "x", "listId": "l1" })).await;
-    rig.ask(json!({ "ask": "caughtUp" })).await.unwrap();
+    rig.core.stream().catch_up();
     rig.ask(json!({ "ask": "refreshBoard" })).await.unwrap();
     assert!(rig.server.received_requests().await.unwrap().is_empty());
 }

@@ -386,7 +386,7 @@ impl Stream {
 
     /// Lo que pasó mientras no había stream no llegó: al volver se pide de
     /// nuevo lo que hay en pantalla.
-    fn catch_up(&self) {
+    pub fn catch_up(&self) {
         let core = self.core.clone();
         crate::rt::spawn(async move {
             // Arrancar sin red deja sin traer las organizaciones y lo suyo:
@@ -457,8 +457,8 @@ impl Stream {
     }
 
     /// Un evento que llegó por otro camino que este stream: un push al
-    /// teléfono (el timbre lo manda también así), o una prueba. Se reparte
-    /// igual que si hubiera llegado aquí.
+    /// teléfono (el timbre lo manda también así), el stream propio de la app
+    /// de Tauri, o una prueba. Se reparte igual que si hubiera llegado aquí.
     pub fn deliver(&self, event: ServerEvent) {
         self.dispatch(event);
     }
@@ -490,9 +490,7 @@ impl Stream {
         self.core.tell(|to| to.server_event(event));
     }
 
-    /// What an event moves in Communication, the bell and «Por atender». The
-    /// Tauri app hands over here what its own stream hears: the rest of it is
-    /// not the core's there.
+    /// What an event moves in Communication, the bell and «Por atender».
     pub(crate) fn comms_event(&self, event: &ServerEvent) {
         if self.core.inner.config.page && event.event.starts_with("dm-group:") {
             return;

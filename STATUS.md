@@ -19,11 +19,20 @@ una pantalla en blanco. Recorrida en Firefox y WebKit. **En Safari de verdad, do
 corridas y las dos en rojo**; lo que se cambió después no se ha corrido allí. Se
 lanza a mano con `web-browsers.yml`. Detalle y porqué, en `docs/web-browsers.md`.
 
-**2-ene, las tareas de la web son del core** (command-and-control-814, sobre
-714): el árbol, el tablero, la tarea abierta, los canales de un cliente, las
-colecciones y la Actividad se piden y se guardan en `cac-core`, en la web y en la
-app de Tauri, por una sola puerta (`TaskAsk`, `core/src/task_asks.rs`). Los
-stores de React son un espejo. Siguen en React los documentos y subir adjuntos.
+**2-ene, la web y la app de Tauri son un espejo del core**
+(command-and-control-714; sin publicar): cada módulo se pide, se guarda y se
+deshace en `cac-core` por una sola puerta, y los stores de React copian lo que
+dice.
+- **Tareas** (814, `core/src/task_asks.rs`): árbol, tablero, tarea abierta,
+  canales de un cliente, colecciones y Actividad. Subir adjuntos sigue en React.
+- **Comunicación** (815, `core/src/comms_page.rs`): canales, directos, campana,
+  muro y «Por atender». Los grupos privados no se enseñan en la web
+  (`Config.page`).
+- **Documentos** (816, `core/src/library/`): documentos, sus páginas, los `.md`
+  de los repos y las notas. El editor y su reloj de guardado siguen en React.
+
+El stream de Tauri no es del core: le pasa **todo** lo que oye (`core_heard`), sin
+elegir en la página qué le toca.
 
 **1-ene, grupos privados dentro de Directos: el servidor**
 (command-and-control-798): una conversación de varias personas que sólo existe

@@ -30,4 +30,3 @@ export async function act(action: CommsAction): Promise<unknown> {
 export const lookAt = async (at: CommsPlace) => void (await act({ do: "look", at }));
 export const inChannel = (spaceId: string) => ({ kind: "channel", spaceId });
 export const inDirect = (conversationId: string) => ({ kind: "direct", conversationId });
-export const commsHeard = () => {};

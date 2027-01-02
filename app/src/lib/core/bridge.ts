@@ -18,7 +18,7 @@ import { webBridge } from "./web";
  * which one they got.
  *
  * What only one of them has is a piece that may be missing (`orgs`, `stream`,
- * `adoptSession`), never a question about where we are.
+ * `relay`, `adoptSession`), never a question about where we are.
  */
 export interface CoreBridge {
   /** Brings the core up with whoever it had stored. Nothing answers before. */
@@ -62,8 +62,6 @@ export interface CoreBridge {
     /** What the server refused comes in the answer, along with the state. */
     ask(ask: LibraryAsk): Promise<LibraryAnswer>;
     state(): Promise<LibraryChange[]>;
-    /** The `.md` of a repo changed, for a core that does not hear the stream. */
-    repoDocsChanged(spaceId: string, repoId: number): Promise<void>;
     /** Notes from before the core are in this page and it cannot see them. */
     adoptsNotes: boolean;
   };
@@ -77,10 +75,20 @@ export interface CoreBridge {
     setCurrent(orgId: string): void;
   };
 
-  /** The one event stream. The desktop has its own (`sse_connect`). */
+  /** The one event stream, where it is the core's. */
   stream?: {
     start(): void;
     stop(): void;
+  };
+  /**
+   * Where it is not: the desktop has its own (`sse_connect`), and everything it
+   * hears is told here. What each event changes is the core's to say, as in the
+   * browser; nobody picks which ones it gets.
+   */
+  relay?: {
+    heard(event: string, data: string): void;
+    /** It is back after a cut. */
+    caughtUp(): void;
   };
 }
 

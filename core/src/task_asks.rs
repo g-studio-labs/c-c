@@ -113,12 +113,6 @@ pub enum TaskAsk {
     CollectionShares { id: String },
     ShareCollection { id: String, username: String, permission: String },
     UnshareCollection { id: String, user_id: String },
-
-    /// An event of the server, heard by someone else: where the stream is not
-    /// the core's.
-    Heard { event: String, data: String },
-    /// The stream someone else holds was cut and is back.
-    CaughtUp,
 }
 
 /// What a comment also leaves in the decisions of the project.
@@ -301,15 +295,11 @@ impl Core {
             TaskAsk::CollectionShares { id } => return answer(me.collection_shares(&id).await?),
             TaskAsk::ShareCollection { id, username, permission } => return answer(me.share_collection(&id, &username, &permission).await?),
             TaskAsk::UnshareCollection { id, user_id } => me.unshare_collection(&id, &user_id).await?,
-
-            TaskAsk::Heard { event, data } => me.task_module_event(&ServerEvent { event, data }),
-            TaskAsk::CaughtUp => me.task_module_caught_up().await,
         }
         Ok(Value::Null)
     }
 
-    /// What an event of the server changes in the tasks module, whoever heard
-    /// it.
+    /// What an event of the server changes in the tasks module.
     pub(crate) fn task_module_event(&self, event: &ServerEvent) {
         self.activity().server_event(event);
         let Some(what) = event.event.strip_prefix("task:") else { return };

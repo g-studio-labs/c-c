@@ -18,8 +18,6 @@ const SAYS_NOTHING: ReadonlySet<TaskAsk["ask"]> = new Set([
   "closeTask",
   "refreshTask",
   "transitions",
-  "heard",
-  "caughtUp",
 ]);
 
 /** What is being looked at is told in order, and before anything else asked after it. */

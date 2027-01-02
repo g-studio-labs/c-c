@@ -86,10 +86,3 @@ export function lookAt(at: CommsPlace): Promise<void> {
 
 export const inChannel = (spaceId: string): Conversation => ({ kind: "channel", spaceId });
 export const inDirect = (conversationId: string): Conversation => ({ kind: "direct", conversationId });
-
-/** An event heard by a stream that is not the core's: the desktop's. */
-let hearing: Promise<unknown> = Promise.resolve();
-export function commsHeard(event: string, data: string): void {
-  if (core.stream) return;
-  hearing = hearing.then(() => act({ do: "heard", event, data })).catch(() => {});
-}

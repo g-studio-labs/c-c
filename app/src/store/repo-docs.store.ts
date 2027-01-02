@@ -1,6 +1,5 @@
 import { create } from "zustand";
 
-import { core } from "@/lib/core/bridge";
 import { askLibrary, isStale, nextTurn, paintPart } from "@/lib/core/library";
 import { openExternal } from "@/lib/platform";
 import { useOrgsStore } from "@/store/orgs.store";
@@ -44,12 +43,6 @@ interface RepoDocsState {
   takeRoute: () => string | null;
   /** Una URL de GitHub de un .md: en cac si está copiado; si no, en GitHub. */
   openByUrl: (url: string) => void;
-  /**
-   * Cambiaron los .md de un repo (evento `repo-docs:changed`): se vuelve a
-   * pedir lo de ese espacio, el fichero abierto si es de ese repo y los
-   * includes que lo citan. Sólo eso: un push no recarga el resto de la org.
-   */
-  refreshRepo: (spaceId: string, repoId: number) => void;
 }
 
 /** The last file opened or closed here: see `nextTurn`. */
@@ -84,7 +77,6 @@ export const useRepoDocs = create<RepoDocsState>()((set, get) => ({
     if (r) set({ pendingRoute: null });
     return r;
   },
-  refreshRepo: (spaceId, repoId) => void core.library.repoDocsChanged(spaceId, repoId).catch(() => {}),
 
   openByUrl: (url) => {
     void get()

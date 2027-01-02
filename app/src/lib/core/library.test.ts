@@ -130,7 +130,7 @@ describe("the notes the desktop kept in the page", () => {
     vi.resetModules();
     const { core } = await import("@/lib/core/bridge");
     const ask = vi.fn(async (_: object) => answer({ error }));
-    core.library = { ask, state: async () => [], repoDocsChanged: async () => {}, adoptsNotes: true };
+    core.library = { ask, state: async () => [], adoptsNotes: true };
     (await import("@/store/auth.store")).useAuthStore.setState({ session } as never);
     await (await import("./library")).connectLibraryToCore();
     return ask;

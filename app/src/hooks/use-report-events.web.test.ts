@@ -7,8 +7,8 @@ import { asked, say } from "@/test-core";
  * The event stream in a browser is the core's, and there is only one.
  *
  * Breakages it catches: opening another besides it; an event that does not
- * reach the dispatcher of the app; cutting it at every renewal of the token;
- * coming back from a cut without asking for what was missed.
+ * reach the dispatcher of the app; cutting it at every renewal of the token.
+ * After a cut the core catches up on its own (`Stream::catch_up`).
  */
 const opened = vi.fn();
 vi.stubGlobal("EventSource", opened);
@@ -21,7 +21,6 @@ const { useReportsStore } = await import("@/store/reports.store");
 const load = vi.fn(async () => {});
 
 const streams = () => asked.map(([what]) => what).filter((what) => /Stream$/.test(what));
-const connection = (status: string) => say({ kind: "connection", state: { status, failures: 0, lastError: null } as never });
 
 beforeEach(async () => {
   await startCoreSession();
@@ -51,15 +50,5 @@ describe("the stream in a browser", () => {
     unmount();
     arrives();
     expect(load).toHaveBeenCalledTimes(1);
-  });
-
-  it("coming back from a cut asks for what was missed; opening does not", () => {
-    const { unmount } = renderHook(() => useReportEvents());
-    act(() => connection("open"));
-    expect(load).not.toHaveBeenCalled();
-    act(() => connection("down"));
-    act(() => connection("open"));
-    expect(load).toHaveBeenCalledTimes(1);
-    unmount();
   });
 });
