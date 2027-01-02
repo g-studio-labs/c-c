@@ -1462,3 +1462,27 @@ async fn what_is_written_after_coming_back_is_not_of_the_earlier_stay() {
     assert!(draft().text.contains("/attachments/a2/") && !draft().text.contains("/attachments/a1/"));
     rig.core.stream().stop();
 }
+
+/// Breakage it catches: a correction from before, accepted late, taking out of
+/// the box the one being written after coming back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_correction_from_an_earlier_stay_does_not_end_the_one_being_written() {
+    let rig = rig().await;
+    rig.open_group().await;
+    let accepted = rig.held("PATCH", "/api/v1/dm/g1/messages/m1", ok(json!({}))).await;
+    rig.core.chat().start_edit(g1(), "m1".into());
+    rig.core.chat().write_draft(g1(), "¿vamos ya?".into());
+    let core = rig.core.clone();
+    let correcting = tokio::spawn(async move { core.chat().send_draft(g1()).await });
+    until("the correction is on its way", || accepted.held() == 1).await;
+
+    rig.out_and_back(|_| {}).await;
+    rig.open_group().await;
+    rig.core.chat().start_edit(g1(), "m1".into());
+    rig.core.chat().write_draft(g1(), "¿vamos mañana?".into());
+    accepted.open();
+    let _ = correcting.await.unwrap();
+    let draft = rig.core.chat().draft(&g1());
+    assert_eq!((draft.text.as_str(), draft.editing.as_deref()), ("¿vamos mañana?", Some("m1")));
+    rig.core.stream().stop();
+}
