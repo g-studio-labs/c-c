@@ -24,6 +24,9 @@ vi.mock("@/lib/api", async (real) => ({
 const { toast } = vi.hoisted(() => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn(), warning: vi.fn() } }));
 vi.mock("sonner", () => ({ toast }));
 
+const { copyText } = vi.hoisted(() => ({ copyText: vi.fn(async () => {}) }));
+vi.mock("@/lib/clipboard", () => ({ copyText }));
+
 const { default: OrganizationSettings } = await import("./OrganizationSettings");
 
 const TABS = ["members", "invites", "spaces", "integrations", "github", "meetings", "skills", "general"];
@@ -143,6 +146,40 @@ describe("another organization is chosen with this screen open", () => {
     expect(screen.queryByText("@dan")).toBeNull();
   });
 
+  // Breakage: what was just sent passing for nothing because the members could
+  // not be read, which is another thing.
+  it("shows what was sent also when the members did not load", async () => {
+    await open(/^Invitations/);
+    await choose("o2");
+    const previous = ask.getMockImplementation()!;
+    ask.mockImplementation((question: { ask: string; orgId?: string }) => {
+      if (question.ask === "createAccount") return Promise.resolve({ status: "invited", userId: "u", emailSent: true });
+      if (question.ask === "sentInvitations") return Promise.resolve([{ ...invitation, orgId: "o2", invitedUser: "fay" }]);
+      return previous(question);
+    });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Fay" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "fay@x.io" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    expect(await screen.findByText("@fay")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invitations1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Members" })).toBeTruthy();
+  });
+
+  // Breakage: the only link of a new account lost with the screen it was for.
+  it("still offers the link of an account when its organization is no longer the one in sight", async () => {
+    await open(/^Invitations/);
+    hold = "createAccount";
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Caro" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "caro@x.io" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add$/ }));
+    await choose("o2");
+    await act(async () => held.o1!({ status: "created", userId: "u", emailSent: false, link: "https://cac.test/made-up" }));
+    const [, offered] = toast.info.mock.lastCall!;
+    expect(offered.description).toContain("Caro");
+    offered.action.onClick();
+    expect(copyText).toHaveBeenCalledWith("https://cac.test/made-up");
+  });
+
   // Breakage: inviting to the new one with the role the one of before gives.
   it("invites with the role of the new one", async () => {
     useOrgsStore.setState((s) => ({ orgs: s.orgs.map((org) => ({ ...org, defaultInviteRole: org.id === "o1" ? "admin" : "viewer" })) }));
@@ -232,5 +269,14 @@ describe("another organization is chosen with this screen open", () => {
     expect(screen.getByText("in o2")).toBeTruthy();
     expect(screen.queryByText("@bea")).toBeNull();
     expect(screen.getByText("made-up-key")).toBeTruthy();
+
+    // Breakage: the people of before, answered late, leaving the new one without.
+    hold = "members";
+    await choose("o1");
+    await choose("o3");
+    useReportsStore.setState({ projects: [project("p3", "o3")] } as never);
+    await act(async () => held.o3!([{ ...person, username: "eva" }]));
+    await act(async () => held.o1!([person]));
+    expect(screen.getByText("@eva")).toBeTruthy();
   });
 });

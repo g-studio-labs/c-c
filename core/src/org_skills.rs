@@ -456,13 +456,27 @@ impl OrgSkills {
         });
     }
 
-    /// What is open stops being so when the list already tells of another: who
-    /// edited it would put the old text back.
-    pub(crate) fn close_if_changed(&self) {
+    /// What is open stops being so when the list just read no longer has it, or
+    /// already tells of another: who edited it would put the old text back.
+    /// Answers whether it did.
+    pub(crate) fn close_if_changed(&self, org_id: &str) -> bool {
         let state = self.state();
-        let Some(open) = state.detail else { return };
-        if state.skills.iter().any(|skill| skill.id == open.id && (skill.version != open.version || skill.enabled != open.enabled)) {
+        let Some(open) = state.detail.filter(|_| state.error.is_none() && state.org_id.as_deref() == Some(org_id)) else { return false };
+        let same = state.skills.iter().any(|skill| skill.id == open.id && skill.version == open.version && skill.enabled == open.enabled);
+        if !same {
             self.update(|state| state.detail = None);
+        }
+        !same
+    }
+
+    /// After writing one and reading the list: somebody else may have written
+    /// it in between, and then it is read again.
+    pub(crate) async fn read_again_if_changed(&self, org_id: &str) {
+        if self.close_if_changed(org_id) {
+            let state = self.state();
+            if let Some(slug) = state.selected_slug {
+                let _ = self.load_detail(org_id, &slug, state.selected_version).await;
+            }
         }
     }
 

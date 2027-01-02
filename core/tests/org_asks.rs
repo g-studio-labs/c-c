@@ -314,6 +314,7 @@ async fn coming_back_to_the_skills_reads_the_open_one_again() {
     assert_eq!(rig.core.org_skills().state().selected_version, Some(1));
 
     assert_eq!(rig.asks(enter).await, json!({ "slug": "one", "version": null }));
+    assert_eq!(detail(), None, "the old version is still open");
     rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
     assert_eq!(detail().unwrap().body, "body 2");
 }
@@ -345,6 +346,41 @@ async fn reading_the_skills_again_keeps_the_open_one_only_while_it_is_the_same()
     rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one", "version": 1 })).await;
     assert_eq!(rig.asks(again).await, json!({ "slug": "one", "version": 1 }));
     assert_eq!(detail(), None, "it was turned off and the one open says it is on");
+}
+
+/// Breakage it catches: one that somebody else deleted staying open, with its
+/// buttons, beside a list that already marks another.
+#[tokio::test]
+async fn a_skill_deleted_by_somebody_else_is_closed_with_the_list() {
+    let rig = rig(false, json!([org("o1", "member")])).await;
+    let list = "/api/v1/orgs/o1/skills";
+    on("GET", list).respond_with(ok(json!([skill("one"), skill("two")]))).up_to_n_times(1).mount(&rig.server).await;
+    on("GET", list).respond_with(ok(json!([skill("two")]))).mount(&rig.server).await;
+    on("GET", "/api/v1/orgs/o1/skills/one").respond_with(ok(skill("one"))).mount(&rig.server).await;
+    rig.asks(json!({ "ask": "loadSkills", "orgId": "o1", "entering": true })).await;
+    rig.asks(json!({ "ask": "loadSkill", "orgId": "o1", "slug": "one" })).await;
+    assert_eq!(rig.asks(json!({ "ask": "loadSkills", "orgId": "o1" })).await["slug"], "two");
+    assert_eq!(rig.core.org_skills().state().detail, None);
+}
+
+/// Breakages it catches: what somebody else wrote right after one's own saving
+/// not being read, so that the next edit undoes it; closing what was saved
+/// because the list could not be read.
+#[tokio::test]
+async fn a_saved_skill_stays_open_as_the_list_says() {
+    let rig = rig(false, json!([org("o1", "member")])).await;
+    let (list, one) = ("/api/v1/orgs/o1/skills", "/api/v1/orgs/o1/skills/one");
+    on("PUT", "/api/v1/orgs/o1/skills/id-one").respond_with(ok(skill_at("one", 2, 2))).mount(&rig.server).await;
+    on("GET", list).respond_with(ok(json!([skill_at("one", 3, 3)]))).up_to_n_times(1).mount(&rig.server).await;
+    on("GET", list).respond_with(refused(500, "down")).mount(&rig.server).await;
+    on("GET", one).respond_with(ok(skill_at("one", 3, 3))).mount(&rig.server).await;
+    let save = json!({ "ask": "updateSkill", "orgId": "o1", "id": "id-one", "input": { "slug": "one", "name": "N", "description": "D", "body": "B" } });
+    let open = || rig.core.org_skills().state().detail.unwrap().version;
+    assert_eq!(rig.asks(save.clone()).await["version"], 2);
+    assert_eq!(open(), 3);
+    rig.asks(save).await;
+    assert_eq!(open(), 2);
+    assert_eq!(rig.sent("GET", one).await.len(), 1);
 }
 
 /// Breakage it catches: a skill asked for before choosing another organization

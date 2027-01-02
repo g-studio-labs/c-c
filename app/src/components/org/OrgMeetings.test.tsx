@@ -58,6 +58,34 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("reuniones", () => {
+  // Breakages: the calendar with what rings in another organization; a meeting
+  // of this one called in a room of another.
+  it("keeps to this organization in the calendar and in the rooms", async () => {
+    mount([isDaily]);
+    const at = new Date().toISOString();
+    useMeetingsStore.setState({
+      agenda: [
+        { meetingId: "m-1", title: "Daily", timezone: "UTC", paused: false, at },
+        { meetingId: "m-9", title: "Elsewhere", timezone: "UTC", paused: false, at },
+      ],
+    } as never);
+    useTasksStore.setState({
+      tree: [{ id: "s-1", orgId: "org-1", name: "ours" }, { id: "s-9", orgId: "org-9", name: "theirs" }],
+    } as never);
+    fireEvent.click(screen.getByRole("button", { name: /Calendar/ }));
+    // The month only counts; the week says which ones.
+    fireEvent.click(screen.getByText("Week"));
+    expect(await screen.findByText(/Daily/)).toBeTruthy();
+    expect(screen.queryByText(/Elsewhere/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /List/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^(editar|edit)$/i }));
+    fireEvent.click(screen.getByRole("combobox", { name: /room/i }));
+    const offered = (await screen.findAllByRole("option")).map((option) => option.textContent).join();
+    expect(offered).toContain("ours");
+    expect(offered).not.toContain("theirs");
+  });
+
   it("a una diaria se le quitan días y se le cambia la zona, editándola", async () => {
     mount([isDaily], "America/Cancun");
     fireEvent.click(screen.getByRole("button", { name: /^(editar|edit)$/i }));
