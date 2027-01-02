@@ -1,4 +1,4 @@
-import type { LibraryAsk, LibraryChange, LibraryError } from "cac-web";
+import type { AskError, LibraryAsk, LibraryChange } from "cac-web";
 
 import { core } from "@/lib/core/bridge";
 
@@ -12,7 +12,7 @@ export const asks: LibraryAsk[] = [];
 type Parts = { [C in LibraryChange as C["part"]]?: Partial<C["state"]> };
 interface Answer extends Parts {
   value?: unknown;
-  error?: LibraryError;
+  error?: AskError;
   reached?: number | null;
 }
 
@@ -41,7 +41,7 @@ export function answerLibrary(answer: (ask: LibraryAsk) => Answer | undefined = 
   };
 }
 
-export const refusal = (code: string, status = 409): LibraryError => ({ code, status, message: code });
+export const refusal = (code: string, status = 409): AskError => ({ code, status, message: code });
 
 /** What was asked of one kind, without the number that orders it. */
 export const asksOf = (kind: LibraryAsk["ask"]) =>

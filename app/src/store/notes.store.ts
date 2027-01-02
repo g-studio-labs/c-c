@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { api } from "@/lib/api";
-import { askLibrary, isStale, nextTurn, paintPart, phraseOf } from "@/lib/core/library";
+import { phraseOf } from "@/lib/core/answers";
+import { askLibrary, isStale, nextTurn, paintPart } from "@/lib/core/library";
 import type { APIResponse } from "@/types/auth";
 import type { Note, NoteAttachment, NoteDetail, NoteSearchResult, NoteTrashItem, NoteTreeItem } from "@/types/note";
 

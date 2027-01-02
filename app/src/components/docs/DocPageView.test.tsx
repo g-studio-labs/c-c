@@ -31,6 +31,7 @@ const { toast } = await import("sonner");
 const { default: DocPageView } = await import("@/components/docs/DocPageView");
 const { useDocPages } = await import("@/store/doc-pages.store");
 const { ConfirmProvider } = await import("@/components/ConfirmDialog");
+const { core } = await import("@/lib/core/bridge");
 
 const pagina = (body: string, bodyHash: string) => ({
   id: "p2",
@@ -171,6 +172,55 @@ describe("una página abierta", () => {
     await act(async () => fireEvent.click(screen.getByText("Done")));
     expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío");
     expect(screen.getByText(/someone else got there first/i)).toBeTruthy();
+  });
+
+  // Roturas que atrapa: a quien sólo lee se le queda el editor abierto sin
+  // decirle por qué; el motivo sigue puesto cuando ya entró; o descartar vuelve
+  // a mandar lo que se descarta.
+  it("si el servidor no deja guardar, dice por qué y se puede descartar", async () => {
+    answerLibrary(({ ask }) => (ask === "savePage" ? { error: { ...refusal("not-yours", 403), message: "You can only read this" }, reached: 403 } : {}));
+    montar();
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "lo mío" } });
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío");
+    expect(screen.getByText("You can only read this")).toBeTruthy();
+
+    answerLibrary(() => ({ value: "hash-1" }));
+    await escribir("lo mío, ya con permiso");
+    expect(screen.queryByText("You can only read this")).toBeNull();
+
+    answerLibrary(({ ask }) => (ask === "savePage" ? { error: { ...refusal("not-yours", 403), message: "You can only read this" }, reached: 403 } : {}));
+    await escribir("otra vez no");
+    await act(async () => fireEvent.click(screen.getByText("Discard mine and reload")));
+    expect(screen.queryByLabelText("editor")).toBeNull();
+    expect(asksOf("savePage")).toHaveLength(1);
+    expect(asksOf("openPage")).toEqual([{ owner: { kind: "list", id: "l1" }, pageId: "p2" }]);
+  });
+
+  // Rotura que atrapa: cambiar el origen antes de soltar el borrador manda a la
+  // página nueva lo tecleado en la vieja mientras viajaba un guardado.
+  it("lo escrito con un guardado en el aire va a su página aunque se abra otra", async () => {
+    let land: () => void = () => {};
+    answerLibrary(() => ({ value: "hash-1" }));
+    const ask = core.library.ask;
+    core.library.ask = async (asked) => {
+      const answer = await ask(asked);
+      if (asked.ask === "savePage" && asksOf("savePage").length === 1) await new Promise<void>((resolve) => (land = resolve));
+      return answer;
+    };
+    montar();
+    fireEvent.click(screen.getByText("Edit"));
+    await escribir("uno");
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "uno y dos" } });
+    await act(async () => {
+      useDocPages.setState({ activePageId: "p9", view: { page: { ...pagina("otra", "hash-9"), id: "p9" }, breadcrumb: [], children: [], orgId: "o1" } });
+    });
+    await act(async () => land());
+    expect(asksOf("savePage")).toMatchObject([
+      { pageId: "p2", body: "uno", baseHash: "hash-0" },
+      { pageId: "p2", body: "uno y dos", baseHash: "hash-1" },
+    ]);
   });
 
   it("dice de dónde cuelga, y la portada cierra la página", () => {

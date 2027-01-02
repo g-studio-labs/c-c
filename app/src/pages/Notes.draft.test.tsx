@@ -10,7 +10,11 @@ import { answerLibrary, asksOf } from "@/test-library";
  * Breakages it catches: a save that does not say which version it came out of
  * (a copy read offline would wipe out what changed since); a fresher version
  * that replaces what someone is writing, or that is not shown to who was only
- * reading; the last words lost, or sent to the next note, on leaving.
+ * reading; the last words lost, or sent to the next note, on leaving; what
+ * someone has just deleted coming back with the save that carried it.
+ *
+ * Reading the version when the save goes out instead of when it is written is
+ * an equivalent breakage: the pane sends what is left before changing notes.
  */
 vi.mock("@/components/markdown/MarkdownEditor", () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
@@ -21,6 +25,7 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({
 const { MemoryRouter, Route, Routes, useNavigate } = await import("react-router-dom");
 const { default: Notes } = await import("./Notes");
 const { useNotesStore } = await import("@/store/notes.store");
+const { core } = await import("@/lib/core/bridge");
 const { ConfirmProvider } = await import("@/components/ConfirmDialog");
 const { PromptProvider } = await import("@/components/PromptDialog");
 
@@ -83,8 +88,62 @@ describe("the draft of a note", () => {
     expect(asksOf("saveNote")).toEqual([{ id: "a", body: "half a phra", from: "h1" }]);
     await shows("b", "the other", "h9");
     expect(editor().value).toBe("the other");
+    await shows("b", "the other, fresh", "h9");
+    expect(editor().value).toBe("the other, fresh");
     write("the other, half");
     await act(async () => go("/"));
     expect(asksOf("saveNote")[1]).toEqual({ id: "b", body: "the other, half", from: "h9" });
+  });
+
+  /** A save of `a` that lands when the test says so. */
+  function heldSave() {
+    let land = () => {};
+    const ask = core.library.ask;
+    core.library.ask = async (asked) => {
+      const answer = await ask(asked);
+      if (asked.ask === "saveNote" && asksOf("saveNote").length === 1) await new Promise<void>((resolve) => (land = resolve));
+      return answer;
+    };
+    return () => act(async () => land());
+  }
+
+  it("what is written while a save travels goes out with the version of its note, once, on moving to another", async () => {
+    await open();
+    const land = heldSave();
+    write("kept copy, one");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    write("kept copy, one, two");
+    await land();
+    await act(async () => go("/notes/b"));
+    await shows("b", "the other", "h9");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(asksOf("saveNote")).toEqual([
+      { id: "a", body: "kept copy, one", from: "h1" },
+      { id: "a", body: "kept copy, one, two", from: "h1" },
+    ]);
+  });
+
+  it("what has just gone out is not sent again on leaving", async () => {
+    await open();
+    const land = heldSave();
+    write("kept copy, one");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    await act(async () => go("/"));
+    await land();
+    expect(asksOf("saveNote")).toHaveLength(1);
+  });
+
+  it("what is deleted while its save travels does not come back", async () => {
+    await open();
+    write("kept copyX");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    write("kept copy");
+    await shows("a", "kept copyX", "h2");
+    expect(editor().value).toBe("kept copy");
+    await act(() => vi.advanceTimersByTimeAsync(600));
+    expect(asksOf("saveNote")[1]).toMatchObject({ body: "kept copy" });
+    await shows("a", "kept copy", "h3");
+    await shows("a", "from another device", "h4");
+    expect(editor().value).toBe("kept copy");
   });
 });

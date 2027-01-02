@@ -27,7 +27,7 @@ use serde_json::{json, Value};
 use crate::doc_pages::DocPageItem;
 use crate::notes::NoteTreeItem;
 use crate::stream::ServerEvent;
-use crate::{ApiError, Core};
+use crate::{ApiError, AskError, Core};
 
 pub(crate) use notes::NoteDesk;
 
@@ -179,28 +179,6 @@ pub enum LibraryAsk {
     /// The `.md` a GitHub address names, if it is of a repo of the organization.
     FindRepoDoc { org_id: Option<String>, url: String },
     ForgetRepoLinks,
-    RepoDocsChanged { space_id: String, repo_id: i64 },
-}
-
-/// A failure with its `code`, which is what a screen can tell apart.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
-pub struct LibraryError {
-    pub code: String,
-    pub status: u16,
-    pub message: String,
-}
-
-impl From<&ApiError> for LibraryError {
-    fn from(error: &ApiError) -> Self {
-        let (code, status) = match error {
-            ApiError::Network(_) => ("network-error", 0),
-            ApiError::SessionExpired => ("session-expired", 401),
-            ApiError::Server { code, status, .. } => (code.as_str(), *status),
-            ApiError::Storage(_) => ("storage", 0),
-        };
-        Self { code: code.to_string(), status, message: error.to_string() }
-    }
 }
 
 /// What came of asking, with the state it left: whoever waits for it does not
@@ -210,7 +188,7 @@ impl From<&ApiError> for LibraryError {
 pub struct LibraryAnswer {
     #[cfg_attr(feature = "ts", tsify(type = "unknown"))]
     pub value: Value,
-    pub error: Option<LibraryError>,
+    pub error: Option<AskError>,
     /// How the last request went: its status, 0 if the server was not
     /// reached, nothing if none was made.
     pub reached: Option<u16>,
@@ -261,7 +239,7 @@ pub struct LibraryNotes {
     pub turn: u64,
     pub tree: Vec<NoteTreeItem>,
     pub loading_tree: bool,
-    pub error: Option<LibraryError>,
+    pub error: Option<AskError>,
     pub active_id: Option<String>,
     /// As the server sent it, with the text that is still waiting on top.
     #[cfg_attr(feature = "ts", tsify(type = "unknown"))]
@@ -433,7 +411,7 @@ impl Library {
         let data = self.core.own().library.lock().expect("library lock");
         let (value, error) = match outcome {
             Ok(value) => (value, None),
-            Err(error) => (Value::Null, Some(LibraryError::from(&error))),
+            Err(error) => (Value::Null, Some(AskError::from(&error))),
         };
         // Of someone who left there is nothing to paint.
         let state = if self.core.is_gone() { Vec::new() } else { heard.touched.iter().map(|part| data.part(*part)).collect() };
@@ -460,7 +438,7 @@ impl Library {
             DropNote { id, target, at } => Ok(self.drop_note(&id, &target, at).await),
             StepNote { id, up } => Ok(self.step_note(&id, up).await),
             FindNotes { query } => Ok(self.find_notes(&query).await),
-            AdoptNotes { record } => Ok(self.adopt_notes(record)),
+            AdoptNotes { record } => self.adopt_notes(record),
 
             LoadDocMarks { org_id } => Ok(self.load_marks(&org_id).await),
             OpenDoc { owner, turn } => self.open_doc(owner, turn).await,
@@ -498,7 +476,6 @@ impl Library {
             CloseRepoDoc { turn } => Ok(self.close_repo_doc(turn)),
             FindRepoDoc { org_id, url } => Ok(self.find_repo_doc(org_id, &url, false).await),
             ForgetRepoLinks => Ok(self.forget_repo_links()),
-            RepoDocsChanged { space_id, repo_id } => Ok(self.repo_docs_changed(&space_id, repo_id).await),
         }
     }
 

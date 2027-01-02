@@ -112,7 +112,7 @@ impl Library {
 
     /// The `.md` of a repo changed: only what shows them is asked for again,
     /// and what there was stays until it arrives.
-    pub(super) async fn repo_docs_changed(&self, space_id: &str, repo_id: i64) -> Value {
+    pub(super) async fn repo_docs_changed(&self, space_id: &str, repo_id: i64) {
         let (listed, open, org_id, links) = self.read(|data| {
             let open = data.repo.open.as_ref().filter(|doc| is_of(doc, repo_id)).and_then(|doc| doc["id"].as_str());
             let cited = data.repo.by_url.iter().filter(|(_, doc)| doc.as_ref().is_some_and(|doc| is_of(doc, repo_id)));
@@ -135,7 +135,6 @@ impl Library {
         for url in links {
             self.find_repo_doc(org_id.clone(), &url, true).await;
         }
-        Value::Null
     }
 }
 

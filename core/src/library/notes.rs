@@ -1,15 +1,15 @@
 //! Personal notes that save by themselves, with or without a network.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::{escaped, rows, text_of, with_descendants, Library, LibraryData, LibraryDrop, LibraryError, LibraryNoteConflict, LibraryNotes, Part, PendingWrite};
+use super::{escaped, rows, text_of, with_descendants, Library, LibraryData, LibraryDrop, LibraryNoteConflict, LibraryNotes, Part, PendingWrite};
 use crate::notes::{dropped, swapped, titles_matching, NoteTreeItem};
-use crate::{ApiError, Core};
+use crate::{ApiError, AskError, Core};
 
 fn storage_key(owner: &str) -> String {
     format!("library-{owner}")
@@ -46,7 +46,17 @@ pub(crate) struct NoteDesk {
     /// The versions that saves from here left behind.
     past: HashMap<String, HashSet<String>>,
     /// Where the text of a note goes after losing to another device.
-    diverted: HashMap<String, String>,
+    diverted: HashMap<String, Diversion>,
+    /// The record is read and written in one go: of two at once, one would
+    /// wipe out what the other has just put there.
+    record: Arc<Mutex<()>>,
+    /// Where the text of this tab waits, for each note, and what it put or saw
+    /// there. Another tab may have taken that place since.
+    places: HashMap<String, (String, PendingWrite)>,
+    /// Texts that may have reached the server without this tab being told: the
+    /// answer was lost, or another tab had them to send. The hash of each, and
+    /// the version it came out of.
+    doubtful: HashMap<String, HashMap<String, String>>,
     /// One save of each note at a time: one sent before the last one came back
     /// would carry the version from before it, and clash with it.
     turns: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
@@ -68,11 +78,48 @@ impl PendingWrite {
     }
 }
 
+/// A text that lost goes on in its copy. Only that one: what is written over
+/// what the other device left, once it is on screen, belongs to the note.
+struct Diversion {
+    copy: String,
+    /// The versions the text that lost came out of.
+    of: HashSet<String>,
+    /// What the note says since.
+    left: String,
+}
+
+impl Diversion {
+    fn takes(&self, from: Option<&String>) -> bool {
+        from.is_none_or(|from| *from != self.left && self.of.contains(from))
+    }
+}
+
 /// What to do with what is stored as pending.
 enum Keep<'a> {
     AsItIs,
     Queued(&'a str),
-    Sent(&'a str),
+    /// Only if that is still what waits there.
+    Sent(&'a str, &'a PendingWrite),
+}
+
+/// What waits to be sent goes by note, and by note and number when two tabs
+/// wrote the same one: neither wipes out the other, and the server leaves the
+/// second as a copy.
+fn note_of(place: &str) -> &str {
+    place.split('#').next().unwrap_or(place)
+}
+
+fn free_place(pending: &BTreeMap<String, PendingWrite>, note: &str) -> String {
+    let numbered = (1..).map(|number| format!("{note}#{number}"));
+    std::iter::once(note.to_string()).chain(numbered).find(|place| !pending.contains_key(place)).expect("there is always one more")
+}
+
+/// The place this tab already has, if what waits there is still its own.
+fn place_for(pending: &BTreeMap<String, PendingWrite>, own: Option<&(String, PendingWrite)>, note: &str) -> String {
+    match own {
+        Some((place, write)) if pending.get(place) == Some(write) => place.clone(),
+        _ => free_place(pending, note),
+    }
 }
 
 fn hash_of(body: &str) -> String {
@@ -83,15 +130,15 @@ fn note_id(detail: &Option<Value>) -> Option<&str> {
     detail.as_ref()?["note"]["id"].as_str()
 }
 
-/// A note as the server sent it, with the text that is still waiting to go:
-/// opening it again has to show what was written, and the version it came out
-/// of, or saving it on top would wipe out what another device wrote since.
-fn with_pending(mut detail: Value, pending: &BTreeMap<String, PendingWrite>) -> Value {
-    if let Some(write) = pending.get(text_of(&detail["note"], "id")) {
-        detail["note"]["body"] = json!(write.body);
-        detail["note"]["bodyHash"] = json!(write.base_hash);
-    }
-    detail
+fn record_of(owner: &str, notes: &LibraryNotes, pending: &BTreeMap<String, PendingWrite>) -> String {
+    let record = Record {
+        owner: Some(owner.to_string()),
+        tree: json!(notes.tree),
+        active_id: notes.active_id.clone(),
+        detail: notes.detail.clone(),
+        pending_writes: json!(pending),
+    };
+    json!(record).to_string()
 }
 
 fn count(data: Option<Value>, field: &str) -> Value {
@@ -121,7 +168,17 @@ impl Library {
         self.quietly(|data| take_up(data, &record));
     }
 
+    fn record_lock(&self) -> Arc<Mutex<()>> {
+        self.read(|data| data.desk.record.clone())
+    }
+
     fn keep_notes(&self, keep: Keep) {
+        let record = self.record_lock();
+        let _in_one_go = record.lock().expect("record lock");
+        self.write_record(keep);
+    }
+
+    fn write_record(&self, keep: Keep) {
         if self.core.is_gone() {
             return;
         }
@@ -131,47 +188,84 @@ impl Library {
         let before = self.stored();
         let raw = {
             let data = self.core.own().library.lock().expect("library lock");
-            let mut pending = match (&before, data.desk.unkept) {
-                (Some(record), false) => record.pending(),
-                _ => data.notes.pending_writes.clone(),
-            };
+            let mut pending = data.waiting(before.as_ref());
             match keep {
                 Keep::AsItIs => {}
-                Keep::Queued(id) => drop(data.notes.pending_writes.get(id).map(|write| pending.insert(id.to_string(), write.clone()))),
-                Keep::Sent(id) => drop(pending.remove(id)),
+                Keep::Queued(place) => drop(data.notes.pending_writes.get(place).map(|write| pending.insert(place.to_string(), write.clone()))),
+                Keep::Sent(place, write) => {
+                    if pending.get(place) == Some(write) {
+                        pending.remove(place);
+                    }
+                }
             }
-            let record = Record {
-                owner: Some(owner.clone()),
-                tree: json!(data.notes.tree),
-                active_id: data.notes.active_id.clone(),
-                detail: data.notes.detail.clone(),
-                pending_writes: json!(pending),
-            };
-            serde_json::to_string(&record)
+            record_of(&owner, &data.notes, &pending)
         };
-        let Ok(raw) = raw else { return };
         let stored = self.core.inner.storage.set(&storage_key(&owner), &raw);
         self.quietly(|data| data.desk.unkept = stored.is_err());
     }
 
     /// Another tab may have queued something, or sent what this one still has.
     fn follow_pending(&self) {
+        let record = self.record_lock();
+        let _in_one_go = record.lock().expect("record lock");
+        self.read_record();
+    }
+
+    fn read_record(&self) {
         let Some(record) = self.stored() else { return };
         let pending = record.pending();
         if self.read(|data| !data.desk.unkept && data.notes.pending_writes != pending) {
-            self.change(Part::Notes, |data| data.notes.pending_writes = pending);
+            self.change(Part::Notes, |data| {
+                let taken: Vec<String> = data.desk.places.iter().filter(|(_, (place, write))| pending.get(place) != Some(write)).map(|(note, _)| note.clone()).collect();
+                for note in taken {
+                    if let Some((_, write)) = data.desk.places.remove(&note) {
+                        data.desk.doubt(&note, &write.body, &write.base_hash);
+                    }
+                }
+                data.notes.pending_writes = pending;
+            });
         }
     }
 
-    /// Only if the core has nothing yet: what it has is newer.
-    pub(super) fn adopt_notes(&self, record: Value) -> Value {
-        let Ok(record) = serde_json::from_value::<Record>(record) else { return Value::Null };
-        if self.stored().is_none() {
-            self.change(Part::Notes, |data| take_up(data, &record));
-            self.quietly(|data| data.desk.unkept = true);
-            self.keep_notes(Keep::AsItIs);
+    /// What was waiting is always taken, next to what waits here: an earlier
+    /// start may have begun a record of its own without it. The tree and the
+    /// open note, only if there is nothing yet: what there is is newer. An
+    /// error is that it was not, and whoever gave it has to keep it.
+    pub(super) fn adopt_notes(&self, record: Value) -> Result<Value, ApiError> {
+        let Ok(record) = serde_json::from_value::<Record>(record) else { return Ok(Value::Null) };
+        let owner = self.note_owner().filter(|_| !self.core.is_gone()).ok_or(ApiError::SessionExpired)?;
+        let in_one_go = self.record_lock();
+        let _in_one_go = in_one_go.lock().expect("record lock");
+        let before = self.stored();
+        let (mut notes, mut pending) = self.read(|data| (data.notes.clone(), data.waiting(before.as_ref())));
+        let fill = |notes: &mut LibraryNotes| {
+            let empty = notes.tree.is_empty() && notes.active_id.is_none();
+            if empty {
+                notes.tree = rows(record.tree.clone());
+                notes.active_id = record.active_id.clone();
+                notes.detail = record.detail.clone().filter(|detail| detail["note"]["id"].is_string());
+            }
+            empty
+        };
+        fill(&mut notes);
+        for (place, write) in record.pending() {
+            let note = note_of(&place);
+            let here = |(at, kept): (&String, &PendingWrite)| note_of(at) == note && (&kept.body, &kept.base_hash) == (&write.body, &write.base_hash);
+            if !pending.iter().any(here) {
+                pending.insert(free_place(&pending, note), write);
+            }
         }
-        Value::Null
+        self.core.inner.storage.set(&storage_key(&owner), &record_of(&owner, &notes, &pending)).map_err(ApiError::Storage)?;
+        self.change(Part::Notes, |data| {
+            // Only what it brings: something else may have come meanwhile.
+            let filled = fill(&mut data.notes);
+            data.notes.pending_writes = pending;
+            data.desk.unkept = false;
+            if filled {
+                data.show_kept();
+            }
+        });
+        Ok(Value::Null)
     }
 
     pub(super) async fn load_notes(&self) -> Value {
@@ -192,7 +286,7 @@ impl Library {
                 }
                 Ok(_) => {}
                 // The tree there was still reads.
-                Err(error) => data.notes.error = Some(LibraryError::from(&error)),
+                Err(error) => data.notes.error = Some(AskError::from(&error)),
             }
         });
         self.keep_notes(Keep::AsItIs);
@@ -210,8 +304,10 @@ impl Library {
             notes.active_id = Some(id.to_string());
             notes.loading_detail = true;
             notes.saved_at = None;
-            notes.detail = notes.detail.take().filter(|detail| detail["note"]["id"] == id).map(|detail| with_pending(detail, &notes.pending_writes));
+            notes.detail = notes.detail.take().filter(|detail| detail["note"]["id"] == id);
             data.desk.diverted.remove(id);
+            data.take_place(id);
+            data.show_waiting();
             true
         });
         if !fresh {
@@ -234,10 +330,11 @@ impl Library {
                             data.desk.past.remove(id);
                         }
                         data.desk.hashes.insert(id.to_string(), hash);
-                        data.notes.detail = Some(with_pending(detail, &data.notes.pending_writes));
+                        data.notes.detail = Some(detail);
+                        data.show_waiting();
                     }
                     Ok(None) => {}
-                    Err(error) if data.notes.detail.is_none() => data.notes.error = Some(LibraryError::from(&error)),
+                    Err(error) if data.notes.detail.is_none() => data.notes.error = Some(AskError::from(&error)),
                     Err(_) => {}
                 }
                 data.notes.loading_detail = false;
@@ -271,7 +368,7 @@ impl Library {
                 note.unwrap_or_default()
             }
             Err(error) => {
-                self.change(Part::Notes, |data| data.notes.error = Some(LibraryError::from(&error)));
+                self.change(Part::Notes, |data| data.notes.error = Some(AskError::from(&error)));
                 Value::Null
             }
         }
@@ -302,7 +399,7 @@ impl Library {
         if let Err(error) = self.send("PATCH", &format!("/api/v1/notes/{id}"), Some(json!({ "favorite": !now }))).await {
             self.change(Part::Notes, |data| {
                 mark(data, now);
-                data.notes.error = Some(LibraryError::from(&error));
+                data.notes.error = Some(AskError::from(&error));
             });
         }
         self.keep_notes(Keep::AsItIs);
@@ -322,15 +419,29 @@ impl Library {
         if self.read(|data| data.desk.asked.get(id).is_some_and(|last| *last > turn)) {
             return Ok(Value::Null);
         }
-        let target = self.read(|data| data.desk.diverted.get(id).cloned()).unwrap_or_else(|| id.to_string());
-        if let Some(write) = self.read(|data| data.notes.pending_writes.get(&target).cloned()) {
-            if let Err(ApiError::Network(_)) = self.find_out(&target, &write).await {
-                self.queue(&target, body, write.base_hash);
-                return Ok(Value::Null);
+        let target = self.read(|data| data.desk.diverted.get(id).filter(|lost| lost.takes(from.as_ref())).map(|lost| lost.copy.clone())).unwrap_or_else(|| id.to_string());
+        let from = from.filter(|_| target == id);
+        let own = self.quietly(|data| {
+            let own = data.own(&target).cloned();
+            if own.as_ref().is_none_or(|(_, write)| data.goes_on_from(&target, write, from.as_ref())) {
+                return own;
+            }
+            // It came out of another text: what waits goes by itself.
+            data.desk.places.remove(&target);
+            None
+        });
+        if own.is_some() || self.read(|data| data.desk.doubtful.contains_key(&target)) {
+            if let Err(error) = self.find_out(&target, own.as_ref().map(|(_, write)| write), true).await {
+                // With no session the save itself will say so.
+                if error.in_doubt() && error != ApiError::SessionExpired {
+                    let base = own.map(|(_, write)| write.base_hash).unwrap_or_else(|| self.read(|data| data.base_of(&target, from.clone())));
+                    self.queue(&target, body, base);
+                    return Ok(Value::Null);
+                }
             }
         }
-        let base = self.read(|data| data.base_of(&target, from.filter(|_| target == id)));
-        match self.commit(&target, id, &body, &base).await {
+        let base = self.read(|data| data.base_of(&target, from));
+        match self.commit(&target, id, &body, &base, own.as_ref(), true).await {
             Err(ApiError::Network(_)) => {
                 self.queue(&target, body, base);
                 Ok(Value::Null)
@@ -349,12 +460,15 @@ impl Library {
     /// if they left by hand, which takes the record away.
     fn put_aside(&self, owner: &str, id: &str, body: String, base_hash: String) {
         let storage = &self.core.inner.storage;
+        let in_one_go = self.record_lock();
+        let _in_one_go = in_one_go.lock().expect("record lock");
         let Some(mut record) = storage.get(&storage_key(owner)).and_then(|raw| serde_json::from_str::<Record>(&raw).ok()) else { return };
         if record.owner.as_deref().is_some_and(|of| of != owner) {
             return;
         }
         let mut pending = record.pending();
-        pending.insert(id.to_string(), PendingWrite::now(body, base_hash));
+        let place = self.read(|data| place_for(&pending, data.desk.places.get(id), id));
+        pending.insert(place, PendingWrite::now(body, base_hash));
         record.pending_writes = json!(pending);
         if let Ok(raw) = serde_json::to_string(&record) {
             let _ = storage.set(&storage_key(owner), &raw);
@@ -362,65 +476,108 @@ impl Library {
     }
 
     fn queue(&self, id: &str, body: String, base_hash: String) {
-        self.change(Part::Notes, |data| {
-            data.notes.pending_writes.insert(id.to_string(), PendingWrite::now(body, base_hash));
-            let detail = data.notes.detail.take();
-            data.notes.detail = detail.map(|detail| with_pending(detail, &data.notes.pending_writes));
+        let record = self.record_lock();
+        let _in_one_go = record.lock().expect("record lock");
+        self.read_record();
+        let place = self.change(Part::Notes, |data| {
+            let place = place_for(&data.notes.pending_writes, data.desk.places.get(id), id);
+            let write = PendingWrite::now(body, base_hash);
+            // The other tab may be sending what is replaced here.
+            if let Some(before) = data.notes.pending_writes.insert(place.clone(), write.clone()) {
+                data.desk.doubt(id, &before.body, &before.base_hash);
+            }
+            data.desk.places.insert(id.to_string(), (place.clone(), write));
+            data.show_waiting();
+            place
         });
-        self.keep_notes(Keep::Queued(id));
+        self.write_record(Keep::Queued(&place));
     }
 
     /// A save with no answer may have arrived. If the note already says what
     /// was sent, that is the version to go on from: sending it again would
     /// clash with itself and leave a copy.
-    async fn find_out(&self, id: &str, write: &PendingWrite) -> Result<bool, ApiError> {
+    async fn find_out(&self, id: &str, own: Option<&PendingWrite>, ours: bool) -> Result<bool, ApiError> {
         let detail = self.fetch(&format!("/api/v1/notes/{id}")).await?.unwrap_or_default();
-        let arrived = text_of(&detail["note"], "body") == write.body;
-        let hash = text_of(&detail["note"], "bodyHash").to_string();
+        let (there, hash) = (text_of(&detail["note"], "body"), text_of(&detail["note"], "bodyHash").to_string());
+        let arrived = own.is_some_and(|write| write.body == there);
+        if !ours {
+            return Ok(arrived);
+        }
         self.quietly(|data| {
-            if arrived {
-                data.desk.advance(id, &write.base_hash, hash);
-            } else {
-                data.desk.hashes.insert(id.to_string(), write.base_hash.clone());
+            let doubtful = data.desk.doubtful.get(id).and_then(|sent| sent.get(&hash_of(there))).cloned();
+            match (own.filter(|_| arrived).map(|write| write.base_hash.clone()).or(doubtful), own) {
+                (Some(base), _) => data.desk.advance(id, &base, hash),
+                (None, Some(write)) => drop(data.desk.hashes.insert(id.to_string(), write.base_hash.clone())),
+                (None, None) => {}
             }
         });
         Ok(arrived)
     }
 
     /// `id` is where it goes and `editing` the note it was written in: they
-    /// differ after a conflict.
-    async fn commit(&self, id: &str, editing: &str, body: &str, base: &str) -> Result<(), ApiError> {
-        let saved = self.send("PATCH", &format!("/api/v1/notes/{id}"), Some(json!({ "body": body, "baseHash": base }))).await?.unwrap_or_default();
+    /// differ after a conflict. `waited` is what was in its place to be sent.
+    /// What is not `ours` was written in another tab: what is being written in
+    /// this one did not come out of it, and does not go on from it.
+    async fn commit(&self, id: &str, editing: &str, body: &str, base: &str, waited: Option<&(String, PendingWrite)>, ours: bool) -> Result<(), ApiError> {
+        let sent = self.send("PATCH", &format!("/api/v1/notes/{id}"), Some(json!({ "body": body, "baseHash": base }))).await;
+        if sent.as_ref().is_err_and(ApiError::in_doubt) {
+            self.quietly(|data| data.desk.doubt(id, body, base));
+        }
+        let saved = sent?.unwrap_or_default();
         let note = saved["note"].clone();
         let conflict = saved["conflict"]["id"].as_str().map(|conflict| LibraryNoteConflict {
             note_id: editing.to_string(),
             conflict_id: conflict.to_string(),
             conflict_title: text_of(&saved["conflict"], "title").to_string(),
         });
+        let record = self.record_lock();
+        let in_one_go = record.lock().expect("record lock");
         self.change(Part::Notes, |data| {
             data.desk.saves += 1;
-            data.desk.advance(id, base, text_of(&note, "bodyHash").to_string());
-            if let Some(conflict) = &conflict {
-                // What is written from now on goes on in that copy. In the
-                // note it would wipe out what the other device wrote.
-                data.desk.hashes.insert(conflict.conflict_id.clone(), hash_of(body));
-                data.desk.diverted.insert(editing.to_string(), conflict.conflict_id.clone());
+            if let Some((place, write)) = waited {
+                data.sent(place, write);
+            }
+            let left = text_of(&note, "bodyHash").to_string();
+            if ours {
+                data.desk.doubtful.remove(id);
+            }
+            match conflict.as_ref().filter(|_| ours) {
+                Some(conflict) => {
+                    // What goes on from this text goes on in that copy. In the
+                    // note it would wipe out what the other device wrote.
+                    let mut of = data.desk.past.remove(id).unwrap_or_default();
+                    of.insert(base.to_string());
+                    data.desk.hashes.insert(conflict.conflict_id.clone(), hash_of(body));
+                    data.desk.diverted.insert(editing.to_string(), Diversion { copy: conflict.conflict_id.clone(), of, left });
+                }
+                None if ours => data.desk.advance(id, base, left),
+                None => {}
             }
             if let Some(detail) = data.notes.detail.as_mut().filter(|detail| detail["note"]["id"] == id) {
                 detail["note"] = note;
             }
-            if data.notes.active_id.as_deref() == Some(editing) {
+            // Another text may still be waiting: it is the one being written.
+            data.show_waiting();
+            if ours && data.notes.active_id.as_deref() == Some(editing) {
                 data.notes.saved_at = Some(chrono::Utc::now().timestamp_millis());
             }
-            data.notes.pending_writes.remove(id);
         });
-        self.keep_notes(Keep::Sent(id));
+        self.write_record(waited.map_or(Keep::AsItIs, |(place, write)| Keep::Sent(place, write)));
+        drop(in_one_go);
         // It may have just got its first text, or a copy under it.
         self.load_notes().await;
         if let Some(conflict) = conflict {
             self.change(Part::Notes, |data| data.notes.conflict_notice = Some(conflict));
         }
         Ok(())
+    }
+
+    /// It does not wait any more.
+    fn sent(&self, place: &str, write: &PendingWrite) {
+        let record = self.record_lock();
+        let _in_one_go = record.lock().expect("record lock");
+        self.change(Part::Notes, |data| data.sent(place, write));
+        self.write_record(Keep::Sent(place, write));
     }
 
     pub(super) async fn drain_notes(&self) -> Value {
@@ -441,21 +598,21 @@ impl Library {
         Value::Null
     }
 
-    async fn drain_one(&self, id: &str) -> Result<(), ApiError> {
+    async fn drain_one(&self, place: &str) -> Result<(), ApiError> {
+        let id = note_of(place);
         let waiting = self.quietly(|data| data.desk.turns.entry(id.to_string()).or_default().clone());
         let _one_at_a_time = waiting.lock().await;
         self.follow_pending();
-        let Some(write) = self.read(|data| data.notes.pending_writes.get(id).cloned()) else { return Ok(()) };
-        if self.find_out(id, &write).await? {
-            self.change(Part::Notes, |data| {
-                data.desk.saves += 1;
-                data.notes.pending_writes.remove(id);
-            });
-            self.keep_notes(Keep::Sent(id));
+        let Some(write) = self.read(|data| data.notes.pending_writes.get(place).cloned()) else { return Ok(()) };
+        let ours = self.read(|data| data.own(id).is_some_and(|(at, _)| at == place));
+        if self.find_out(id, Some(&write), ours).await? {
+            self.quietly(|data| data.desk.saves += 1);
+            self.sent(place, &write);
             self.load_notes().await;
             return Ok(());
         }
-        self.commit(id, id, &write.body, &write.base_hash).await
+        let base = if ours { self.read(|data| data.base_of(id, Some(write.base_hash.clone()))) } else { write.base_hash.clone() };
+        self.commit(id, id, &write.body, &base, Some(&(place.to_string(), write.clone())), ours).await
     }
 
     pub(super) fn dismiss_note_conflict(&self) -> Value {
@@ -483,7 +640,7 @@ impl Library {
             data.notes.loading_trash = false;
             match answer {
                 Ok(list) => data.notes.trash = rows(list),
-                Err(error) => data.notes.error = Some(LibraryError::from(&error)),
+                Err(error) => data.notes.error = Some(AskError::from(&error)),
             }
         });
         Value::Null
@@ -534,7 +691,7 @@ impl Library {
         if let Err(error) = self.send("PUT", "/api/v1/notes/tree", Some(json!(body))).await {
             self.change(Part::Notes, |data| {
                 data.notes.tree = before;
-                data.notes.error = Some(LibraryError::from(&error));
+                data.notes.error = Some(AskError::from(&error));
             });
         }
         self.keep_notes(Keep::AsItIs);
@@ -564,18 +721,73 @@ fn shown_by_hand(data: &mut LibraryData) {
 }
 
 fn take_up(data: &mut LibraryData, record: &Record) {
-    let pending = record.pending();
     data.notes = LibraryNotes {
         revision: data.notes.revision,
         tree: rows::<NoteTreeItem>(record.tree.clone()),
         active_id: record.active_id.clone(),
-        detail: record.detail.clone().filter(|detail| detail["note"]["id"].is_string()).map(|detail| with_pending(detail, &pending)),
-        pending_writes: pending,
+        detail: record.detail.clone().filter(|detail| detail["note"]["id"].is_string()),
+        pending_writes: record.pending(),
         ..LibraryNotes::default()
     };
+    data.show_kept();
 }
 
 impl LibraryData {
+    fn waiting(&self, stored: Option<&Record>) -> BTreeMap<String, PendingWrite> {
+        match stored {
+            Some(record) if !self.desk.unkept => record.pending(),
+            _ => self.notes.pending_writes.clone(),
+        }
+    }
+
+    /// What this tab has waiting for a note, if nobody took its place.
+    fn own(&self, note: &str) -> Option<&(String, PendingWrite)> {
+        self.desk.places.get(note).filter(|(place, write)| self.notes.pending_writes.get(place) == Some(write))
+    }
+
+    fn sent(&mut self, place: &str, write: &PendingWrite) {
+        if self.notes.pending_writes.get(place) == Some(write) {
+            self.notes.pending_writes.remove(place);
+        }
+        self.desk.places.retain(|_, own| (own.0.as_str(), &own.1) != (place, write));
+    }
+
+    /// Whether what is saved now came out of what waits, and replaces it.
+    fn goes_on_from(&self, note: &str, write: &PendingWrite, from: Option<&String>) -> bool {
+        from.is_none_or(|from| *from == write.base_hash || self.desk.past.get(note).is_some_and(|past| past.contains(from)))
+    }
+
+    /// The note is opened: what waits for it is shown, so from here on it is
+    /// what is being written here. Of several, the last one.
+    fn take_place(&mut self, note: &str) {
+        if self.own(note).is_some() {
+            return;
+        }
+        let waits = self.notes.pending_writes.iter().filter(|(place, _)| note_of(place) == note).max_by_key(|(_, write)| write.queued_at);
+        match waits.map(|(place, write)| (place.clone(), write.clone())) {
+            Some(own) => drop(self.desk.places.insert(note.to_string(), own)),
+            None => drop(self.desk.places.remove(note)),
+        }
+    }
+
+    /// The open note has to say what was written in it, and the version it
+    /// came out of, or saving it on top would wipe out what another device
+    /// wrote since.
+    fn show_waiting(&mut self) {
+        let Some(write) = note_id(&self.notes.detail).and_then(|note| self.own(note)).map(|(_, write)| write.clone()) else { return };
+        if let Some(detail) = self.notes.detail.as_mut() {
+            detail["note"]["body"] = json!(write.body);
+            detail["note"]["bodyHash"] = json!(write.base_hash);
+        }
+    }
+
+    fn show_kept(&mut self) {
+        if let Some(note) = note_id(&self.notes.detail).map(str::to_string) {
+            self.take_place(&note);
+        }
+        self.show_waiting();
+    }
+
     /// Which version a save comes out of: the one its text was taken from, or
     /// the latest one if what came between was saved from here.
     fn base_of(&self, id: &str, from: Option<String>) -> String {
@@ -594,6 +806,10 @@ impl LibraryData {
 }
 
 impl NoteDesk {
+    fn doubt(&mut self, note: &str, body: &str, base: &str) {
+        self.doubtful.entry(note.to_string()).or_default().insert(hash_of(body), base.to_string());
+    }
+
     fn advance(&mut self, id: &str, base: &str, hash: String) {
         self.past.entry(id.to_string()).or_default().insert(base.to_string());
         self.hashes.insert(id.to_string(), hash);

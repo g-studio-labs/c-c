@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { LibraryAnswer, LibraryChange, LibraryError } from "cac-web";
+import type { AskError, LibraryAnswer, LibraryChange } from "cac-web";
 
 /**
  * Documents and notes, seen from the stores: they are the mirror of the core.
@@ -21,7 +21,7 @@ const notes = (revision: number, more: object = {}, turn = 0) =>
 const row = (id: string) => ({ id, title: id, updatedAt: "" });
 const answer = (more: Partial<LibraryAnswer> = {}): LibraryAnswer => ({ value: null, error: null, reached: 200, state: [], ...more }) as LibraryAnswer;
 const refused = (code: string, status: number, message = ""): Partial<LibraryAnswer> => ({
-  error: { code, status, message } as LibraryError,
+  error: { code, status, message } as AskError,
   reached: status,
 });
 
@@ -126,10 +126,10 @@ describe("the notes the desktop kept in the page", () => {
   const kept = (version: number) =>
     localStorage.setItem("cac-notes", JSON.stringify({ state: { tree: [], detail: { old: true }, pendingWrites: { n: { body: "x" } } }, version }));
 
-  async function desktop(session: object | null, error: LibraryError | null = null) {
+  async function desktop(session: object | null, error: AskError | null = null, later: AskError | null = error) {
     vi.resetModules();
     const { core } = await import("@/lib/core/bridge");
-    const ask = vi.fn(async (_: object) => answer({ error }));
+    const ask = vi.fn(async (_: object) => answer({ error: ask.mock.calls.length > 1 ? later : error }));
     core.library = { ask, state: async () => [], adoptsNotes: true };
     (await import("@/store/auth.store")).useAuthStore.setState({ session } as never);
     await (await import("./library")).connectLibraryToCore();
@@ -150,5 +150,21 @@ describe("the notes the desktop kept in the page", () => {
     expect(await desktop(null)).not.toHaveBeenCalled();
     await desktop({ id: "u1" }, { code: "storage", status: 0, message: "" });
     expect(localStorage.getItem("cac-notes")).not.toBeNull();
+  });
+
+  // The app may ask to sign in again right after updating: the notes written
+  // in that run would leave the old ones for a start that no longer looks.
+  it("are given as soon as someone comes in, and again if the core did not know them yet", async () => {
+    kept(2);
+    const ask = await desktop(null, { code: "session-expired", status: 401, message: "" }, null);
+    const { useAuthStore } = await import("@/store/auth.store");
+    useAuthStore.setState({ session: { id: "u1" } } as never);
+    useAuthStore.setState({ session: { id: "u1" }, accessToken: "t" } as never);
+    useAuthStore.setState({ session: { id: "u1" }, accessToken: "t1" } as never);
+    await vi.waitFor(() => expect(localStorage.getItem("cac-notes")).toBeNull());
+    expect(ask).toHaveBeenCalledTimes(2);
+    useAuthStore.setState({ accessToken: "t2" } as never);
+    await Promise.resolve();
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 });
