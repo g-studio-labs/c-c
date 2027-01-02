@@ -34,6 +34,7 @@ pub const POST_BODY_MAX: usize = 20_000;
 pub const POST_COMMENT_MAX: usize = 8_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum PostKind {
@@ -45,6 +46,7 @@ pub enum PostKind {
 
 /// `platform`: su organización y el equipo de cac. `everyone`: todas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(rename_all = "lowercase")]
 pub enum PostAudience {
@@ -66,6 +68,7 @@ impl PostAudience {
 /// Una publicación (`domain.PostResponse`). Con `comment_list` si viene del
 /// detalle; la lista del muro no la trae.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WallPost {
@@ -100,6 +103,7 @@ pub struct WallPost {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct WallComment {
@@ -122,8 +126,10 @@ struct Page {
 }
 
 /// El muro, como lo pinta una pantalla.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct WallState {
     pub posts: Vec<WallPost>,
     pub next_cursor: Option<String>,
@@ -159,8 +165,10 @@ impl WallPermissions {
 }
 
 /// Lo que se escribe en «Publicar».
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
+#[serde(rename_all = "camelCase")]
 pub struct NewPost {
     pub announce: bool,
     pub audience: PostAudience,

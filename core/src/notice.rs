@@ -65,6 +65,7 @@ const WAIT: Duration = Duration::from_secs(30);
 
 /// Por qué se avisa. El orden es el peso: en una tanda gana el primero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 pub enum NoticeKind {
     /// Te nombraron.
@@ -79,6 +80,7 @@ pub enum NoticeKind {
 
 /// A dónde lleva pulsar el aviso.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct NoticeTarget {
@@ -98,6 +100,7 @@ pub struct NoticeTarget {
 /// (`title` y `body`), y no al decidirlo: el core no sabe en qué idioma
 /// pinta cada plataforma.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct Announcement {

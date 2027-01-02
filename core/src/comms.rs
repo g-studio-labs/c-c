@@ -31,7 +31,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::comms_text::{instant, list_time, presence_title, preview_line, seen_recently, was_read, LastLine};
-use crate::comms_wire::{ChatLatest, ChatMessageEvent, DmReadEvent, DmSummary, Person, PresenceChangedEvent};
+use crate::comms_wire::{ChatLatest, ChatMessageEvent, ChatUnread, DmReadEvent, DmSummary, Person, PresenceChangedEvent};
 use crate::counters::{count_badge, RAIL_CAP};
 use crate::dm_group::{ClosedGroup, GroupData, GroupInfo};
 use crate::error::ApiError;
@@ -56,6 +56,7 @@ const PEOPLE_LIMIT: usize = 50;
 
 /// Una conversación: el canal de un espacio o un directo con alguien.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Conversation {
@@ -215,6 +216,8 @@ pub(crate) struct CommsData {
     presence_watchers: usize,
     /// Lo último que se avisó, para no avisar de lo mismo.
     published: CommsState,
+    /// The same of [`Comms::view`], for the page.
+    published_whole: Option<CommsView>,
 }
 
 /// Something that says when a person was last seen: a row of the people list,
@@ -312,6 +315,23 @@ impl Drop for PeopleRequest {
     }
 }
 
+/// What is behind the list, whole: see `Comms::view`. `None` is what has not
+/// arrived, which is not the same as nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
+#[serde(rename_all = "camelCase")]
+pub struct CommsView {
+    pub unread: Option<Vec<ChatUnread>>,
+    pub conversations: Option<Vec<DmSummary>>,
+    pub latest: Option<Vec<ChatLatest>>,
+    pub following: Option<Vec<String>>,
+}
+
+/// As the server says it, also of one that is somebody else's.
+fn not_found() -> ApiError {
+    ApiError::Server { status: 404, code: "not-found".into(), message: "Not found".into() }
+}
+
 /// Keeps presence fresh while it is alive: see `Comms::watch_presence`.
 pub struct PresenceWatch {
     comms: Comms,
@@ -369,7 +389,15 @@ impl Comms {
         // Until the list says whether one is still in it, a group that was in
         // front has nothing in its place: that would be opened and marked read.
         let unknown = listed.is_none() && matches!(place, Some(Conversation::Direct { conversation_id }) if self.is_group(conversation_id));
-        let selected = if closed_group.is_some() || unknown { None } else { resolve_conversation(&channels, &directs, place) };
+        let selected = if self.core.inner.config.page {
+            // Its address says it, and it was looked for: see `find`. Falling
+            // to another while the lists are read again would open that one.
+            place.cloned()
+        } else if closed_group.is_some() || unknown {
+            None
+        } else {
+            resolve_conversation(&channels, &directs, place)
+        };
         let group = match &selected {
             Some(Conversation::Direct { conversation_id }) => data.groups.details.get(conversation_id).cloned(),
             _ => None,
@@ -444,12 +472,16 @@ impl Comms {
     /// el árbol (los canales) y el cambio de organización.
     pub(crate) fn publish(&self) {
         let state = self.state();
+        // The page is told of every organization's, and also before the
+        // channels of this one are known.
+        let whole = self.core.inner.config.page.then(|| self.view());
         {
             let mut data = self.data();
-            if data.published == state {
+            if data.published == state && data.published_whole == whole {
                 return;
             }
             data.published = state.clone();
+            data.published_whole = whole;
         }
         self.core.tell(|to| to.comms_changed(state));
         // La conversación que se pinta depende de cuál marca la lista y de
@@ -511,7 +543,9 @@ impl Comms {
             self.data().following = Some(following.into_iter().collect());
             self.publish();
         }
-        self.learn_groups().await;
+        if !self.core.inner.config.page {
+            self.learn_groups().await;
+        }
     }
 
     /// Trae la última línea de cada canal. Si falla se queda lo que hubiera:
@@ -604,6 +638,50 @@ impl Comms {
         None
     }
 
+    /// Everything behind the list, of every organization, as it arrived.
+    pub fn view(&self) -> CommsView {
+        let (unread, conversations) = self.core.counters().conversations();
+        let data = self.data();
+        let following = data.following.as_ref().map(|following| {
+            let mut following: Vec<String> = following.iter().cloned().collect();
+            following.sort();
+            following
+        });
+        CommsView { unread, conversations, latest: data.latest.clone(), following }
+    }
+
+    fn lists(&self, conversation: &Conversation) -> bool {
+        let state = self.state();
+        match conversation {
+            Conversation::Channel { space_id } => state.channels.iter().any(|channel| &channel.space_id == space_id),
+            Conversation::Direct { conversation_id } => state.directs.iter().any(|direct| &direct.conversation_id == conversation_id),
+        }
+    }
+
+    /// Looks for that conversation in the organization being looked at, and
+    /// asks for the list again if it is not in the one there is: an address
+    /// can come before its list, or name something born since.
+    pub(crate) async fn find(&self, conversation: &Conversation) -> Result<(), ApiError> {
+        if self.lists(conversation) {
+            return Ok(());
+        }
+        match conversation {
+            Conversation::Channel { .. } => {
+                let Some(org_id) = self.core.orgs().state().current_org_id else { return Err(not_found()) };
+                let spaces: Vec<SpaceTree> = self.core.get_list(&format!("/api/v1/task-spaces/?orgId={org_id}")).await?;
+                self.core.counters().spaces_loaded(&org_id, spaces.iter().map(|space| space.id.clone()).collect());
+                self.spaces_loaded(&org_id, &spaces);
+            }
+            Conversation::Direct { .. } => {
+                self.core.counters().reload_directs().await;
+                if self.core.counters().conversations().1.is_none() {
+                    return Err(ApiError::Network("the conversations did not arrive".into()));
+                }
+            }
+        }
+        if self.lists(conversation) { Ok(()) } else { Err(not_found()) }
+    }
+
     /// De qué organización es un canal y cómo se llama, si ha llegado su
     /// árbol.
     pub(crate) fn channel_place(&self, space_id: &str) -> (Option<String>, Option<String>) {
@@ -664,6 +742,7 @@ impl Comms {
                         kind: said.kind,
                         body: said.preview,
                         created_at: Utc::now().to_rfc3339(),
+                        agent_name: said.agent_name.filter(|name| !name.is_empty()),
                     };
                     {
                         let mut data = self.data();
@@ -1146,7 +1225,7 @@ mod tests {
     }
 
     fn line(space: &str, author: &str, name: &str, kind: &str, body: &str, at: &str) -> ChatLatest {
-        ChatLatest { space_id: space.into(), author_user_id: author.into(), author_name: name.into(), kind: kind.into(), body: body.into(), created_at: at.into() }
+        ChatLatest { space_id: space.into(), author_user_id: author.into(), author_name: name.into(), kind: kind.into(), body: body.into(), created_at: at.into(), ..Default::default() }
     }
 
     fn now() -> DateTime<FixedOffset> {

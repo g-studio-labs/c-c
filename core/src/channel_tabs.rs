@@ -81,6 +81,7 @@ pub fn channel_tabs(recordings_enabled: bool) -> Vec<ChannelTab> {
 /// Un fichero que enseña un mensaje vivo del canal. Espejo de
 /// `domain.ChatMediaItem`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMediaItem {
@@ -110,6 +111,7 @@ impl ChatMediaItem {
 /// Un enlace que se pegó en el canal, con las palabras que le pusieron.
 /// Espejo de `domain.ChatLinkItem`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatLinkItem {

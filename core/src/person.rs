@@ -74,6 +74,7 @@ pub(crate) struct Person {
     /// canales: ver `Comms::reload_soon`.
     pub(crate) comms_reloads: AtomicU64,
     pub(crate) chat: Mutex<chat::ChatData>,
+    pub(crate) comms_page: Mutex<crate::comms_page::PageData>,
     pub(crate) notices: Mutex<notice::NoticeData>,
     pub(crate) prefs: Mutex<notice_prefs::PrefsData>,
     pub(crate) inbox: Mutex<inbox::InboxData>,

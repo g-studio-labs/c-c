@@ -21,6 +21,7 @@ const PATH: &str = "/api/v1/notifications/preferences";
 /// columna nueva sobre filas que ya existen nace en el cero de su tipo, y al
 /// derecho habría llegado apagada a quien ya tenía preferencias.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[serde(rename_all = "camelCase", default)]
 pub struct NotificationPrefs {
     pub mentions: bool,
@@ -210,8 +211,12 @@ impl PrefsHandle {
     /// cual, y la respuesta del servidor gana; si falla, se vuelve a lo de
     /// antes y se dice por qué.
     pub async fn toggle(&self, key: PrefKey) -> Result<NotificationPrefs, ApiError> {
+        self.save(key.toggled(&self.current().unwrap_or_default())).await
+    }
+
+    /// Saves them all at once, in the same way.
+    pub async fn save(&self, wanted: NotificationPrefs) -> Result<NotificationPrefs, ApiError> {
         let before = self.current().unwrap_or_default();
-        let wanted = key.toggled(&before);
         self.data().prefs = Some(wanted.clone());
         let body = serde_json::to_value(&wanted).map_err(|error| ApiError::Storage(error.to_string()))?;
         match self.core.call::<NotificationPrefs>("PATCH", PATH, Some(body)).await {

@@ -50,6 +50,7 @@ const COALESCE: Duration = Duration::from_millis(400);
 
 /// Un aviso de la bandeja (`domain.Notification`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct InboxItem {
@@ -73,6 +74,7 @@ pub struct InboxItem {
 
 /// Cuántos hay de una conversación en **toda** la bandeja.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct GroupTally {
@@ -84,6 +86,7 @@ pub struct GroupTally {
 
 /// Lo que contesta el servidor (`domain.NotificationFeed`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase", default)]
 pub struct InboxFeed {
@@ -94,6 +97,7 @@ pub struct InboxFeed {
 
 /// La bandeja de la organización que se mira.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct InboxState {
@@ -572,10 +576,15 @@ impl Inbox {
     /// el panel tiene que poder decir que no lo sabe, y no «Nada pendiente».
     pub async fn load(&self) {
         self.data().wanted = true;
-        let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else { return };
+        let Some(org_id) = self.core.orgs().state().current_org_id.filter(|id| !id.is_empty()) else {
+            return self.load_without_org().await;
+        };
         let path = format!("/api/v1/notifications/?orgId={org_id}&limit={PAGE}");
         let asked = self.core.asked();
-        let answer = self.core.get::<InboxFeed>(&path).await;
+        let mut answer = self.core.get::<InboxFeed>(&path).await;
+        if let Ok(feed) = &mut answer {
+            self.leave_out_groups(feed).await;
+        }
         // La respuesta de una organización que ya no es la que se mira no se
         // pone.
         if self.core.orgs().state().current_org_id.as_deref() != Some(org_id.as_str()) {
@@ -595,6 +604,41 @@ impl Inbox {
                 }
                 state.failed = !state.loaded;
             }),
+        }
+    }
+
+    /// Whoever is in no organization yet still gets the bell of the page: an
+    /// invitation rings there. The server answers with whatever they have.
+    async fn load_without_org(&self) {
+        if !self.core.inner.config.page {
+            return;
+        }
+        let Ok(feed) = self.core.get::<InboxFeed>(&format!("/api/v1/notifications/?limit={PAGE}")).await else { return };
+        if self.core.orgs().state().current_org_id.is_none() {
+            self.change(|state| *state = InboxState { org_id: None, loaded: true, failed: false, feed });
+        }
+    }
+
+    /// The server rings for a group as for any direct (`dm:message`), and the
+    /// page has nowhere to take whoever presses it: what is not in the list
+    /// of directs, once it is read again, is one.
+    async fn leave_out_groups(&self, feed: &mut InboxFeed) {
+        if !self.core.inner.config.page {
+            return;
+        }
+        let of_item = |item: &InboxItem| group_key_of(item).strip_prefix("dm:").map(str::to_string);
+        let of_tally = |tally: &GroupTally| tally.key.strip_prefix("dm:").map(str::to_string);
+        let rung: HashSet<String> = feed.items.iter().filter_map(of_item).chain(feed.groups.iter().filter_map(of_tally)).collect();
+        let strangers = |counters: crate::counters::Counters| {
+            let listed = counters.conversations().1?;
+            Some(rung.iter().filter(|id| !listed.iter().any(|direct| &direct.conversation_id == *id)).cloned().collect::<Vec<_>>())
+        };
+        if strangers(self.core.counters()).is_some_and(|unknown| unknown.is_empty()) {
+            return;
+        }
+        self.core.counters().reload_directs().await;
+        for conversation_id in strangers(self.core.counters()).unwrap_or_default() {
+            without_group(feed, &conversation_id);
         }
     }
 
@@ -727,7 +771,8 @@ impl Inbox {
     /// Un evento que deja fila en la campana: si alguna vez se abrió, se
     /// vuelve a pedir.
     pub(crate) fn server_event(&self, event: &ServerEvent) {
-        if self.data().wanted && rings_bell(&event.event, &event.data) {
+        // In the page `counters` brings it: see `Counters::load_one`.
+        if self.data().wanted && !self.core.inner.config.page && rings_bell(&event.event, &event.data) {
             self.reload_soon();
         }
     }
@@ -748,7 +793,7 @@ impl Inbox {
 
     /// Al volver de una caída o al cambiar de organización, si se quiere.
     pub(crate) async fn refresh(&self) {
-        if self.data().wanted {
+        if self.data().wanted && !self.core.inner.config.page {
             self.load().await;
         }
     }

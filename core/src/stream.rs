@@ -412,33 +412,14 @@ impl Stream {
             // toca (`Docs::refresh`).
             core.docs().refresh().await;
         });
-        // Los contadores aparte, para que no esperen a «Mi trabajo».
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.counters().refresh().await });
-        // Y las últimas líneas de los canales: lo que se dijo durante el
-        // corte no llegó por evento.
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.comms().load().await });
-        // Y la conversación que se tiene delante: el stream no repite lo que
-        // se dijo mientras no estaba.
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.chat().refresh().await });
+        self.catch_up_comms(true);
         // Y los servidores, si se están mirando: su estado no llega por
         // evento.
         let core = self.core.clone();
         crate::rt::spawn(async move {
             core.platform().catch_up().await;
         });
-        // Y la bandeja, si se ha mirado.
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.inbox().refresh().await });
-        // Y los pedidos de los agentes: un pedido nuevo sólo llega por evento.
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.requests().refresh().await });
-        // Y el muro y el resumen: lo publicado y lo cambiado durante el corte
-        // no llegó por evento.
-        let core = self.core.clone();
-        crate::rt::spawn(async move { core.wall().refresh().await });
+        // Y el resumen: lo cambiado durante el corte no llegó por evento.
         let core = self.core.clone();
         crate::rt::spawn(async move { core.overview().refresh().await });
         // A brief built during the gap only came as an event.
@@ -450,6 +431,35 @@ impl Stream {
         // Y lo que se dijo en el chat de la llamada mientras no estaba.
         let core = self.core.clone();
         crate::rt::spawn(async move { core.voice().load_chat().await });
+    }
+
+    /// The part of it that is Communication, the bell and «Por atender».
+    /// Without a cut (the window came back to the front) the requests and the
+    /// wall are left alone: their events did arrive.
+    pub(crate) fn catch_up_comms(&self, after_cut: bool) {
+        // Los contadores aparte, para que no esperen a «Mi trabajo».
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.counters().refresh().await });
+        // Y las últimas líneas de los canales: lo que se dijo durante el
+        // corte no llegó por evento.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.comms().load().await });
+        // Y la conversación que se tiene delante: el stream no repite lo que
+        // se dijo mientras no estaba.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.chat().refresh().await });
+        // Y la bandeja, si se ha mirado.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.inbox().refresh().await });
+        if !after_cut {
+            return;
+        }
+        // Y los pedidos de los agentes: un pedido nuevo sólo llega por evento.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.requests().refresh().await });
+        // Y el muro: lo publicado durante el corte tampoco llegó.
+        let core = self.core.clone();
+        crate::rt::spawn(async move { core.wall().refresh().await });
     }
 
     /// Un evento que llegó por otro camino que este stream: un push al
@@ -487,24 +497,34 @@ impl Stream {
                 }
             }
         }
-        self.core.counters().server_event(&event);
         self.core.orgs().server_event(&event);
-        self.core.comms().server_event(&event);
-        // Después de la lista: es ella quien apunta hasta dónde leyó el otro.
-        self.core.chat().server_event(&event);
-        // Después de la lista: decide con la conversación que se tiene delante
-        // y con lo que se sigue.
-        self.core.notices().server_event(&event);
-        self.core.inbox().server_event(&event);
+        self.comms_event(&event);
         self.core.alert_event(&event);
-        self.core.requests().server_event(&event);
-        self.core.wall().server_event(&event);
         self.core.overview().server_event(&event);
         self.core.voice().server_event(&event);
         self.core.platform().deploy_event(&event);
         self.core.platform().backup_event(&event);
         self.core.platform().activity_event(&event);
         self.core.tell(|to| to.server_event(event));
+    }
+
+    /// What an event moves in Communication, the bell and «Por atender». The
+    /// Tauri app hands over here what its own stream hears: the rest of it is
+    /// not the core's there.
+    pub(crate) fn comms_event(&self, event: &ServerEvent) {
+        if self.core.inner.config.page && event.event.starts_with("dm-group:") {
+            return;
+        }
+        self.core.counters().server_event(event);
+        self.core.comms().server_event(event);
+        // Después de la lista: es ella quien apunta hasta dónde leyó el otro.
+        self.core.chat().server_event(event);
+        // Después de la lista: decide con la conversación que se tiene delante
+        // y con lo que se sigue.
+        self.core.notices().server_event(event);
+        self.core.inbox().server_event(event);
+        self.core.requests().server_event(event);
+        self.core.wall().server_event(event);
     }
 }
 

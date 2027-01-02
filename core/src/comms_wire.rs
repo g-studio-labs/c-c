@@ -24,6 +24,7 @@ pub const SYSTEM_KIND: &str = "system";
 
 /// Un emoji de un mensaje, ya contado. Espejo de `domain.ReactionSummary`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ReactionSummary {
@@ -38,6 +39,7 @@ pub struct ReactionSummary {
 
 /// Lo que una respuesta enseña de lo que cita. Espejo de `domain.MessageQuote`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct MessageQuote {
@@ -58,6 +60,7 @@ pub struct MessageQuote {
 /// La identidad del token que escribió una línea (`domain.MessageAgent`).
 /// Se copia al escribir: renombrar el token no repinta lo viejo.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 pub struct MessageAgent {
     pub name: String,
@@ -65,6 +68,7 @@ pub struct MessageAgent {
 
 /// Una línea del canal de un espacio. Espejo de `domain.ChatMessageResponse`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessage {
@@ -143,6 +147,7 @@ pub struct DmMessage {
 /// La última línea de un canal, para su fila en la lista. Espejo de
 /// `domain.ChatLatest`. El texto llega recortado: es un adelanto.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatLatest {
@@ -156,6 +161,9 @@ pub struct ChatLatest {
     #[serde(default)]
     pub body: String,
     pub created_at: String,
+    /// The agent that wrote it, if its token has a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_name: Option<String>,
 }
 
 impl ChatLatest {
@@ -166,6 +174,7 @@ impl ChatLatest {
 
 /// Lo sin leer de un canal. Espejo de `domain.ChatUnread`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct ChatUnread {
@@ -179,6 +188,7 @@ pub struct ChatUnread {
 /// **Es de una organización** (`org_id`): dos personas que trabajan juntas en
 /// dos tienen dos conversaciones, y el servidor las manda todas.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(tsify::Tsify))]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Record))]
 #[serde(rename_all = "camelCase")]
 pub struct DmSummary {
@@ -346,6 +356,8 @@ pub struct ChatMessageEvent {
     /// A quién se contesta. Vacío si a nadie.
     pub replied_to: String,
     pub edited: bool,
+    /// El agente que lo escribió, si su token tiene nombre.
+    pub agent_name: Option<String>,
 }
 
 impl ChatMessageEvent {
