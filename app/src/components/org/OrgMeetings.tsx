@@ -1,7 +1,7 @@
 import { fechaLegible, horaCorta } from "@/lib/fechas";
 import { useLocaleStore } from "@/store/locale.store";
 import { useT } from "@/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { CalendarClock, CalendarDays, List, Loader2, Pause, Pencil, Play, Plus, Trash2, Users } from "lucide-react";
 
@@ -35,12 +35,15 @@ export default function OrgMeetings({ canManage }: { canManage: boolean }) {
   const orgId = useOrgsStore((s) => s.currentOrgId);
   const teamZone = useOrgsStore((s) => s.orgs.find((o) => o.id === s.currentOrgId)?.timezone) || undefined;
   const listMembers = useOrgsStore((s) => s.listMembers);
-  const meetings = useMeetingsStore((s) => s.meetings);
+  const allMeetings = useMeetingsStore((s) => s.meetings);
+  // The store keeps those of the organization of before until the new ones come.
+  const meetings = useMemo(() => allMeetings.filter((m) => m.orgId === orgId), [allMeetings, orgId]);
   const loading = useMeetingsStore((s) => s.loading);
   const fetch = useMeetingsStore((s) => s.fetch);
   const create = useMeetingsStore((s) => s.create);
 
-  const agenda = useMeetingsStore((s) => s.agenda);
+  const allOccurrences = useMeetingsStore((s) => s.agenda);
+  const agenda = allOccurrences.filter((o) => meetings.some((m) => m.id === o.meetingId));
   const fetchAgenda = useMeetingsStore((s) => s.fetchAgenda);
 
   const [members, setMembers] = useState<OrgMember[]>([]);
@@ -210,10 +213,11 @@ function MeetingForm({
   onSave: (d: MeetingDraft) => void;
 }) {
   const { t } = useT();
-  const tree = useTasksStore((s) => s.tree);
+  const orgId = useOrgsStore((s) => s.currentOrgId);
+  const tree = useTasksStore((s) => s.tree).filter((space) => space.orgId === orgId);
   // La sala general primero: es la que va a querer la mayoría de reuniones de
   // toda la organización.
-  const rooms = [...tree].sort((a, b) => (a.kind === "general" ? -1 : b.kind === "general" ? 1 : 0));
+  const rooms = tree.sort((a, b) => (a.kind === "general" ? -1 : b.kind === "general" ? 1 : 0));
 
   const defaults = formFromMeeting(existing, teamZone || myZone());
   const [title, setTitle] = useState(defaults.title);

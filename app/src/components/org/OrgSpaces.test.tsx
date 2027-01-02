@@ -10,7 +10,7 @@ import type { SpaceCard } from "cac-web";
  */
 const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
 vi.mock("@/lib/core/org", async (real) => ({ ...(await real<object>()), askOrg: ask }));
-const TREE = [{ id: "esp-a" }];
+const TREE = [{ id: "esp-a", orgId: "org-1" }];
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel({ tree: TREE, fetchTree: vi.fn().mockResolvedValue(undefined), createSpace: vi.fn() }),

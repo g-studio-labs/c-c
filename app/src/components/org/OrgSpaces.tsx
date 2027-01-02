@@ -1,6 +1,6 @@
 import { hueVar } from "@/lib/person-color";
 import { useT } from "@/lib/i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -38,12 +38,14 @@ export default function OrgSpaces({ canManage = false }: { canManage?: boolean }
   const { t } = useT();
   const navigate = useNavigate();
   const prompt = usePrompt();
-  const tree = useTasksStore((s) => s.tree);
+  const allSpaces = useTasksStore((s) => s.tree);
   const fetchTree = useTasksStore((s) => s.fetchTree);
   const createSpace = useTasksStore((s) => s.createSpace);
   const projects = useReportsStore((s) => s.projects);
   const fetchProjects = useReportsStore((s) => s.fetchProjects);
   const orgId = useOrgsStore((s) => s.currentOrgId);
+  // The tree stays as it was until the one of another organization arrives.
+  const tree = useMemo(() => allSpaces.filter((space) => space.orgId === orgId), [allSpaces, orgId]);
   const [creando, setCreando] = useState(false);
   const [cards, setCards] = useState<SpaceCard[]>([]);
   const accessText = useAccessText();

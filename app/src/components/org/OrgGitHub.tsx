@@ -42,8 +42,7 @@ export default function OrgGitHub({ canManage }: { canManage: boolean }) {
   const load = useCallback(async () => {
     if (!orgId) return;
     try {
-      const answer = await askOrg<GitHubStatus>({ ask: "gitHub", orgId });
-      if (useOrgsStore.getState().currentOrgId === orgId) setStatus(answer);
+      setStatus(await askOrg<GitHubStatus>({ ask: "gitHub", orgId }));
     } catch (e) {
       toast.error(phraseFor(codigoDe(e), t("org:github.loadFailed")));
     }
