@@ -197,3 +197,28 @@ describe("descargar una grabación", () => {
     }
   });
 });
+
+/** Roturas que atrapa: callar el fallo; decirlo también cuando sí se borró. */
+describe("deleting a recording", () => {
+  beforeEach(() => Object.values(toastMock).forEach((f) => f.mockClear()));
+
+  it.each([
+    ["says why when it stays", () => Promise.reject(new Error("Only whoever started it can delete it")), 1],
+    ["says nothing when it goes", () => Promise.resolve(), 0],
+  ])("%s", async (_, answer, told) => {
+    const before = useRecordings.getState().remove;
+    const remove = vi.fn(answer);
+    useRecordings.setState({ remove });
+    renderPanel([rec()]);
+    const button = screen.getByRole("button", { name: "Delete" }) as HTMLButtonElement;
+    fireEvent.click(button);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("rec-1", "esp-1"));
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(toastMock.error).toHaveBeenCalledTimes(told);
+    if (told)
+      expect(toastMock.error).toHaveBeenCalledWith("Could not delete the recording", {
+        description: "Only whoever started it can delete it",
+      });
+    useRecordings.setState({ remove: before });
+  });
+});

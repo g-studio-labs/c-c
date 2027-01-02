@@ -68,17 +68,28 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
    * tarde, y para entonces puede haber otra sala abierta: esa no se toca.
    */
   let abandoned = 0;
+  /** Qué entrada es la de ahora: la que se dejó lo sabe antes de pedir nada más. */
+  let entry: symbol | null = null;
+  /**
+   * Lo que esta página abrió para la sala de ahora. Se cierra aquí, al dejarla:
+   * LiveKit sólo para lo que llegó a publicarse, y lo que se quedó a medias
+   * seguiría grabando sin nada en pantalla que lo diga.
+   */
+  const opened = new Set<LK.LocalTrack>();
   const audios = new Map<string, HTMLMediaElement>();
   const oyentes = new Set<() => void>();
   const avisar = () => oyentes.forEach((cb) => cb());
 
-  let medidor: {
+  interface Meter {
     ctx: AudioContext;
     analyser: AnalyserNode;
     track: MediaStreamTrack;
     propia: boolean;
     ultima: number;
-  } | null = null;
+  }
+  let medidor: Meter | null = null;
+
+  let opening: Promise<Meter> | null = null;
 
   const fuenteDe = (s: LK.Track.Source): VideoSource | "mic" | null => {
     if (!lk) return null;
@@ -202,7 +213,10 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     reloj = null;
     for (const el of audios.values()) el.remove();
     audios.clear();
+    for (const track of opened) track.stop();
+    opened.clear();
     room = null;
+    entry = null;
     // Un permiso que nadie contestó en la sala de antes no retiene la siguiente.
     delete busy.Camera;
     delete busy.Screen;
@@ -210,22 +224,59 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
   };
 
   /**
+   * Publica lo que se acaba de abrir. Si no llega a publicarse, o ya no se
+   * quiere, no se queda abierto.
+   */
+  const publishOpened = async (r: LK.Room, tracks: LK.LocalTrack[], wanted: () => boolean, closed = false) => {
+    try {
+      for (const track of tracks) opened.add(track);
+      if (closed) await Promise.all(tracks.map((track) => track.mute()));
+      if (!wanted()) throw new Error("voice-abandoned");
+      await Promise.all(tracks.map((track) => r.localParticipant.publishTrack(track)));
+      if (room !== r) throw new Error("voice-abandoned");
+    } catch (e) {
+      for (const track of tracks) {
+        track.stop();
+        // La pantalla va en dos pistas, y una pudo publicarse.
+        if (opened.delete(track)) void r.localParticipant.unpublishTrack(track).catch(() => {});
+      }
+      throw e;
+    }
+  };
+
+  /**
+   * Lo que puede volver a abrir un aparato (quitar el silencio, cambiar de
+   * micrófono, el ruido). Si la sala se dejó mientras, se cierra otra vez.
+   */
+  const inRoom = async (act: (r: LK.Room) => Promise<unknown>) => {
+    const r = room;
+    if (!r) return;
+    const mine = [...opened];
+    try {
+      await act(r);
+    } finally {
+      if (room !== r) for (const track of mine) track.stop();
+    }
+  };
+
+  /**
    * Encender o apagar lo tuyo, de uno en uno: entre pulsar y que salga imagen
    * hay un permiso que alguien puede tardar en contestar, y apagar mientras
    * tanto tiene que ganar. Se cuenta cómo quedó de verdad, y sólo lo último.
    */
-  const publish = (source: VideoSource, on: boolean, act: (r: LK.Room) => Promise<unknown>) => {
+  const publish = (source: VideoSource, on: boolean, act: (r: LK.Room, wanted: () => boolean) => Promise<unknown>) => {
     const r = room;
     if (!r) return;
     const turn = (asked[source] = Symbol());
+    const wanted = () => room === r && asked[source] === turn;
     const say = (e: VoiceEvent) => {
-      if (room === r && asked[source] === turn) heard(e);
+      if (wanted()) heard(e);
     };
     const identity = r.localParticipant.identity;
     busy[source] = (busy[source] ?? Promise.resolve()).then(async () => {
       if (room !== r) return;
       try {
-        await act(r);
+        await inRoom(() => act(r, wanted));
         say({ kind: "video", identity, source, enabled: on });
       } catch (e) {
         // Si lo que falló fue apagarla, se sigue viendo: pintarla apagada
@@ -246,40 +297,42 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
 
     async join(url, token, noise) {
       preferido.ruido = noise;
-      const L = (lk ??= await load());
-      const r = new L.Room({
-        adaptiveStream: true,
-        dynacast: true,
-        audioCaptureDefaults: captura(),
-        videoCaptureDefaults: preferido.cam ? { deviceId: preferido.cam } : undefined,
-      });
       const before = room;
       limpiar();
-      room = r;
-      conectar(r, L);
       void before?.disconnect();
-      let mic: LK.LocalTrack | undefined;
+      const mine = (entry = Symbol());
+      const here = () => entry === mine;
+      const stillHere = () => {
+        if (!here()) throw new Error("voice-abandoned");
+      };
+      let L: LKModule;
+      let r: LK.Room;
       try {
+        L = lk ??= await load();
+        stillHere();
+        r = new L.Room({
+          adaptiveStream: true,
+          dynacast: true,
+          audioCaptureDefaults: captura(),
+          videoCaptureDefaults: preferido.cam ? { deviceId: preferido.cam } : undefined,
+        });
+        room = r;
+        conectar(r, L);
         await r.connect(url, token);
         // El clic de «entrar» es el gesto que el navegador exige para sonar.
         // Si aun así no deja, la siguiente interacción lo desbloquea.
         await r.startAudio().catch(() => {});
+        // Antes de pedir el micrófono: a quien ya colgó no se le pregunta.
+        stillHere();
         try {
-          [mic] = await r.localParticipant.createTracks({ audio: captura() });
+          // Cerrado: lo abre el core, que sabe si la persona se silenció
+          // mientras conectaba.
+          await publishOpened(r, await r.localParticipant.createTracks({ audio: captura() }), here, true);
         } catch (e) {
           throw new Error(errorDeMedios(e, "mic"));
         }
-        if (room !== r) throw new Error("voice-abandoned");
-        // Cerrado: lo abre el core, que sabe si la persona se silenció
-        // mientras conectaba.
-        await mic.mute();
-        await r.localParticipant.publishTrack(mic);
-        if (room !== r) throw new Error("voice-abandoned");
       } catch (e) {
-        if (room !== r) {
-          abandoned += 1;
-          mic?.stop();
-        }
+        if (!here()) abandoned += 1;
         throw e;
       }
 
@@ -312,7 +365,7 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     },
 
     setMic(on) {
-      void room?.localParticipant.setMicrophoneEnabled(on).catch(() => {});
+      void inRoom((r) => r.localParticipant.setMicrophoneEnabled(on)).catch(() => {});
     },
 
     setDeaf(on) {
@@ -321,14 +374,20 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
     },
 
     setCamera(on) {
-      publish("Camera", on, (r) =>
-        r.localParticipant.setCameraEnabled(on, preferido.cam ? { deviceId: preferido.cam } : undefined),
-      );
+      publish("Camera", on, async (r, wanted) => {
+        const from = preferido.cam ? { deviceId: preferido.cam } : undefined;
+        // La que ya está publicada sólo se apaga y se enciende.
+        if (!on || r.localParticipant.getTrackPublication(lk!.Track.Source.Camera))
+          return r.localParticipant.setCameraEnabled(on, from);
+        return publishOpened(r, await r.localParticipant.createTracks({ video: from ?? true }), wanted);
+      });
     },
 
     // Cuál, lo elige el diálogo del navegador.
     shareScreen() {
-      publish("Screen", true, (r) => r.localParticipant.setScreenShareEnabled(true, { audio: true }));
+      publish("Screen", true, async (r, wanted) =>
+        publishOpened(r, await r.localParticipant.createScreenTracks({ audio: true }), wanted),
+      );
     },
 
     stopShare() {
@@ -358,14 +417,16 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
       preferido.ruido = on;
       // En caliente: se reinicia la pista del micro con las restricciones
       // nuevas. Fuera de una llamada basta con recordarlo para la siguiente.
-      const pista = lk && room?.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track;
-      if (pista && "restartTrack" in pista)
-        void (pista as { restartTrack: (o: object) => Promise<void> }).restartTrack(captura()).catch(() => {});
+      void inRoom(async (r) => {
+        const pista = r.localParticipant.getTrackPublication(lk!.Track.Source.Microphone)?.track;
+        if (pista && "restartTrack" in pista)
+          await (pista as { restartTrack: (o: object) => Promise<void> }).restartTrack(captura());
+      }).catch(() => {});
     },
 
     async setDevice(kind, deviceId) {
       preferido[kind] = deviceId;
-      if (room) await room.switchActiveDevice(kind === "mic" ? "audioinput" : "videoinput", deviceId);
+      await inRoom((r) => r.switchActiveDevice(kind === "mic" ? "audioinput" : "videoinput", deviceId));
       // El medidor escucha el micrófono viejo; se rehace con el nuevo.
       if (kind === "mic") soltarMedidor();
     },
@@ -426,7 +487,14 @@ export function createBrowserEngine(load: () => Promise<LKModule> = () => import
    * micrófono de prueba que se cierra solo cuando nadie lo mira. Es lo que hace
    * el de Rust (`PRUEBA_HASTA`) y por lo mismo: no hay comando de parar.
    */
-  async function abrirMedidor() {
+  function abrirMedidor(): Promise<Meter> {
+    // Quien lo mira pregunta varias veces por segundo sin esperar la
+    // respuesta: mientras el permiso está en pantalla, todas son la misma. Si
+    // no, cada una abriría un micrófono y sólo el último se cerraría.
+    return (opening ??= openMeter().finally(() => (opening = null)));
+  }
+
+  async function openMeter(): Promise<Meter> {
     const enSala =
       room && lk
         ? room.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track?.mediaStreamTrack

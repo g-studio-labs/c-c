@@ -11,6 +11,10 @@ let tell: (event: CoreEvent) => void = () => {};
 /** What the core would tell the page. */
 export const say = (event: CoreEvent) => tell(event);
 
+/** The same, apart: the core of whoever has an account, and the one of a guest. */
+const apart = () => ({ asked: [] as [string, ...unknown[]][], say: (_: CoreEvent) => {} });
+export const cores: Record<"member" | "guest", ReturnType<typeof apart>> = { member: apart(), guest: apart() };
+
 export const noWork: MyWorkState = {
   lens: "assigned", scope: null, orgId: null, includeClosed: false, tasks: [],
   loading: false, error: null, loadedKey: null, brief: null,
@@ -48,16 +52,18 @@ const defaults: Record<string, unknown> = { session: { session: null, accessToke
 export class CacCore {
   static guest(baseUrl: string, onEvent: (event: CoreEvent) => void) {
     asked.push(["guest", baseUrl]);
-    return new CacCore(baseUrl, onEvent);
+    return new CacCore(baseUrl, onEvent, "guest");
   }
-  constructor(baseUrl: string, onEvent: (event: CoreEvent) => void) {
+  constructor(baseUrl: string, onEvent: (event: CoreEvent) => void, whose: keyof typeof cores = "member") {
     asked.push(["new", baseUrl]);
     tell = onEvent;
+    const mine = (cores[whose] = { ...apart(), say: onEvent });
     return new Proxy(this, {
       get: (_, method: string) => {
         if (method === "then") return undefined;
         return (...args: unknown[]) => {
           asked.push([method, ...args]);
+          mine.asked.push([method, ...args]);
           const answer = method in answers ? answers[method] : defaults[method];
           return typeof answer === "function" ? answer(...args) : answer;
         };
