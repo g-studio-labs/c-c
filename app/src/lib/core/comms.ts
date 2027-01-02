@@ -10,10 +10,8 @@ import type {
   AnnouncementView,
 } from "cac-web";
 
-import { apiError } from "@/lib/api-error";
-import { useConnectionStore } from "@/store/connection.store";
 
-import type { Whole } from "./answers";
+import { failed, type Whole } from "./answers";
 import { core, isSessionExpired } from "./bridge";
 
 /**
@@ -45,12 +43,7 @@ export async function act<T = void>(action: CommsAction): Promise<T> {
   } catch (e) {
     if (isSessionExpired(e)) throw new Error("session-expired");
     const { code = "", status = 0, message = String(e) } = (e ?? {}) as { code?: string; status?: number; message?: string };
-    if (code === "network-error") {
-      useConnectionStore.getState().markFail("Can't reach the server");
-      throw new Error("network-error");
-    }
-    if (status >= 500) useConnectionStore.getState().markFail(`Server error (${status})`);
-    throw apiError(code, message);
+    throw failed({ code, status, message });
   }
 }
 
