@@ -18,6 +18,7 @@ const saveDoc = vi.fn(async () => "hash-nuevo");
 vi.mock("@/lib/api", () => ({
   api: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() },
   apiUrl: (p: string) => p,
+  codigoDe: (e: { code?: string }) => e.code ?? "",
 }));
 vi.mock("@/components/markdown/MarkdownEditor", () => ({
   default: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
@@ -27,6 +28,7 @@ vi.mock("@/components/markdown/MarkdownEditor", () => ({
 vi.mock("@/components/markdown/Markdown", () => ({
   default: ({ children }: { children: string }) => <div>{children}</div>,
 }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@/components/docs/DocHeader", () => ({ default: () => null }));
 vi.mock("@/components/docs/DocHistory", () => ({ default: () => null }));
 vi.mock("@/components/docs/ShareDoc", () => ({ default: () => null }));
@@ -48,6 +50,7 @@ const estado = {
   saveDoc,
   uploadDocAttachment: vi.fn(),
   closeDoc: vi.fn(),
+  openDoc: vi.fn(async () => {}),
   board: null,
   docVersions: vi.fn(async () => []),
   restoreDoc: vi.fn(),
@@ -60,11 +63,13 @@ vi.mock("@/store/tasks.store", () => ({
   ),
 }));
 
+const { toast } = await import("sonner");
 const DocTabs = (await import("@/components/docs/DocTabs")).default;
 
 afterEach(() => {
   cleanup();
   saveDoc.mockClear();
+  vi.mocked(toast.error).mockClear();
 });
 
 describe("cambiar de sección con algo escrito", () => {
@@ -125,5 +130,37 @@ describe("cambiar de sección con algo escrito", () => {
     expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("sin red");
     await act(async () => fireEvent.click(screen.getByText("Done")));
     expect(screen.queryByLabelText("editor")).toBeNull();
+  });
+
+  // Rotura que atrapa: el choque de la sección que se dejó se pinta en la que
+  // se acaba de abrir, que deja de guardarse; o no lo dice nadie.
+  it("si lo último de la sección que se deja no entra, se dice, y la nueva se guarda", async () => {
+    saveDoc.mockRejectedValueOnce(Object.assign(new Error("clash"), { code: "doc-conflict" }));
+    render(<DocTabs onView={() => {}} />);
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "a medias" } });
+    await act(async () => fireEvent.click(screen.getByText("Runbook")));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/someone else got there first/i)).toBeNull();
+    fireEvent.click(screen.getByText("Edit"));
+    expect(screen.queryByText(/someone else got there first/i)).toBeNull();
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "sigo aquí" } });
+    await waitFor(() => expect(saveDoc).toHaveBeenLastCalledWith("sigo aquí", "runbook", "hash-runbook", expect.anything()), { timeout: 3000 });
+  });
+
+  // Roturas que atrapa: a quien sólo lee se le queda el editor abierto sin
+  // decirle por qué, o descartar vuelve a mandar lo que se descarta.
+  it("si el servidor no deja guardar, dice por qué y se puede descartar", async () => {
+    saveDoc.mockRejectedValueOnce(Object.assign(new Error("You can only read this"), { code: "not-yours" }));
+    render(<DocTabs onView={() => {}} />);
+    fireEvent.click(screen.getByText("Edit"));
+    fireEvent.change(screen.getByLabelText("editor"), { target: { value: "lo mío" } });
+    await act(async () => fireEvent.click(screen.getByText("Done")));
+    expect((screen.getByLabelText("editor") as HTMLTextAreaElement).value).toBe("lo mío");
+    expect(screen.getByText("You can only read this")).toBeTruthy();
+    await act(async () => fireEvent.click(screen.getByText("Discard mine and reload")));
+    expect(screen.queryByLabelText("editor")).toBeNull();
+    expect(saveDoc).toHaveBeenCalledTimes(1);
+    expect(estado.openDoc).toHaveBeenCalledWith("list", "l1", "Portento");
   });
 });

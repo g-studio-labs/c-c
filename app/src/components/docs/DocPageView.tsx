@@ -7,6 +7,7 @@ import { VersionMenu } from "@/components/docs/DocHistory";
 import DocToc from "@/components/docs/DocToc";
 import { docLinks } from "@/components/docs/doc-links";
 import { useTrashPage } from "@/components/docs/use-trash-page";
+import NotSaved from "@/components/docs/NotSaved";
 import SaveChip from "@/components/docs/SaveChip";
 import Markdown from "@/components/markdown/Markdown";
 import SectionDecisionsMark from "@/components/docs/SectionDecisionsMark";
@@ -68,6 +69,8 @@ export default function DocPageView({
   const [editando, setEditando] = useState(false);
   const [borrador, setBorrador] = useState("");
   const [chocado, setChocado] = useState(false);
+  /** Por qué el servidor no lo guardó: sin esto, «Sin guardar» no dice qué hacer. */
+  const [refused, setRefused] = useState<string | null>(null);
   /** De qué página y de qué versión salió el borrador. Ver `DocTabs`. */
   const origin = useRef(originOf<{ owner: typeof owner; id: string } | null>(null));
   const inside = useRef(true);
@@ -93,15 +96,18 @@ export default function DocPageView({
       if (!from.place) return;
       try {
         await saveInOrder(from, (to, hash) => savePage(to!.owner, to!.id, { body: texto }, hash));
+        if (origin.current === from) setRefused(null);
       } catch (e) {
         // Of a page that is not the one on the screen any more.
         if (origin.current !== from || !inside.current) return void toast.error(t("work:docs.errSave"), { description: String((e as Error)?.message ?? e) });
         // Alguien —o un agente por MCP— guardó esta página mientras se
         // escribía. El borrador se queda; se para el autoguardado.
         if (codigoDe(e) === "doc-page-conflict") {
+          setRefused(null);
           setChocado(true);
           return false;
         }
+        setRefused(codigoDe(e) ? (e as Error).message : null);
         throw e;
       }
     },
@@ -112,6 +118,7 @@ export default function DocPageView({
   useEffect(() => {
     setEditando(false);
     setChocado(false);
+    setRefused(null);
   }, [page?.id]);
 
   // Adoptar lo guardado, nunca encima de lo que se escribe.
@@ -140,6 +147,16 @@ export default function DocPageView({
       toast.error(String((e as Error)?.message ?? e));
       setTitulo(page.title);
     }
+  };
+
+  const discard = () => {
+    // Antes de apagar el editor, que manda lo que quede sin guardar.
+    setBorrador(page.body);
+    adoptar(page.body);
+    setChocado(false);
+    setRefused(null);
+    setEditando(false);
+    void openPage(owner, page.id);
   };
 
   // Una plantilla se escribe ya y se abre el editor encima: lo que da es la
@@ -200,23 +217,13 @@ export default function DocPageView({
                   placeholder={t("work:docs.pagePlaceholder")}
                   autoFocus
                 />
-                {chocado && (
-                  <div className="rounded-md border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-xs">
-                    <p className="font-medium text-foreground">{t("work:docs.conflict")}</p>
-                    <p className="mt-0.5 text-muted-foreground">{t("work:docs.conflictWhy")}</p>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="mt-2 h-6 text-xs"
-                      onClick={() => {
-                        setChocado(false);
-                        setEditando(false);
-                        void openPage(owner, page.id);
-                      }}
-                    >
-                      {t("work:docs.discardAndReload")}
-                    </Button>
-                  </div>
+                {(chocado || refused) && (
+                  <NotSaved
+                    title={t(chocado ? "work:docs.conflict" : "work:docs.errSave")}
+                    why={refused ?? t("work:docs.conflictWhy")}
+                    busy={estado === "guardando"}
+                    onDiscard={discard}
+                  />
                 )}
                 <div className="flex items-center gap-2">
                   <Button size="sm" variant="outline" disabled={chocado} onClick={() => void flush().then((wentIn) => wentIn && setEditando(false))}>

@@ -11,6 +11,7 @@ import IncidentList from "@/components/incidents/IncidentList";
 import DocHeader from "@/components/docs/DocHeader";
 import DocHistory from "@/components/docs/DocHistory";
 import ShareDoc from "@/components/docs/ShareDoc";
+import NotSaved from "@/components/docs/NotSaved";
 import SaveChip from "@/components/docs/SaveChip";
 import TemplatePicker from "@/components/docs/TemplatePicker";
 import { originOf, saveInOrder, useAutoguardado } from "@/hooks/use-autoguardado";
@@ -135,6 +136,8 @@ export default function DocTabs({
   }, []);
   // Alguien guardó esta sección mientras se escribía. Ver el `catch` de abajo.
   const [conflicted, setConflicted] = useState(false);
+  /** Por qué el servidor no lo guardó: sin esto, «Sin guardar» no dice qué hacer. */
+  const [refused, setRefused] = useState<string | null>(null);
 
   // El guardado va por tiempo, no por botón. Ver `use-autoguardado`: lo delicado
   // no es el temporizador, es no perder lo que se escribe mientras uno viaja.
@@ -144,6 +147,7 @@ export default function DocTabs({
       const from = origin.current;
       try {
         await saveInOrder(from, ({ owner, section }, hash) => saveDoc(text, section, hash, owner ?? undefined));
+        if (origin.current === from) setRefused(null);
       } catch (e) {
         // Of a section that is not the one on the screen any more.
         if (origin.current !== from || !inside.current) return void toast.error(t("work:docs.errSave"), { description: String((e as Error)?.message ?? e) });
@@ -154,9 +158,11 @@ export default function DocTabs({
         // otra, que es cambiar una pérdida por otra. Lo que se para es el
         // autoguardado: seguir intentándolo con cada tecla es fallar en bucle.
         if (codigoDe(e) === "doc-conflict") {
+          setRefused(null);
           setConflicted(true);
           return false;
         }
+        setRefused(codigoDe(e) ? (e as Error).message : null);
         throw e;
       }
     },
@@ -170,6 +176,7 @@ export default function DocTabs({
   useEffect(() => {
     setEditing(false);
     setConflicted(false);
+    setRefused(null);
   }, [target?.kind, target?.id, activeTab]);
 
   // Adoptar lo guardado, pero **nunca encima de lo que se está escribiendo**.
@@ -205,6 +212,16 @@ export default function DocTabs({
   }, [nodeKind, nodeId, enterPages]);
 
   if (!target) return null;
+
+  const discard = () => {
+    // Antes de apagar el editor, que manda lo que quede sin guardar.
+    setDraft(body);
+    adopt(body);
+    setConflicted(false);
+    setRefused(null);
+    setEditing(false);
+    void openDoc(target.kind, target.id, target.name).catch(() => {});
+  };
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
@@ -333,23 +350,13 @@ export default function DocTabs({
                     placeholder={t("work:docs.placeholder")}
                     autoFocus
                   />
-                  {conflicted && (
-                    <div className="rounded-md border border-destructive/40 bg-destructive/[.07] px-3 py-2 text-xs">
-                      <p className="font-medium text-foreground">{t("work:docs.conflict")}</p>
-                      <p className="mt-0.5 text-muted-foreground">{t("work:docs.conflictWhy")}</p>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-2 h-6 text-xs"
-                        onClick={() => {
-                          setConflicted(false);
-                          setEditing(false);
-                          if (target) void openDoc(target.kind, target.id, target.name).catch(() => {});
-                        }}
-                      >
-                        {t("work:docs.discardAndReload")}
-                      </Button>
-                    </div>
+                  {(conflicted || refused) && (
+                    <NotSaved
+                      title={t(conflicted ? "work:docs.conflict" : "work:docs.errSave")}
+                      why={refused ?? t("work:docs.conflictWhy")}
+                      busy={saveState === "guardando"}
+                      onDiscard={discard}
+                    />
                   )}
                   {/* Ya no hay «Guardar» ni «Cancelar»: se guarda solo, así que
                 cancelar no cancelaría nada. Para deshacer está el historial,
