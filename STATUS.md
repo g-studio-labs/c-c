@@ -13,6 +13,11 @@ tablero: **App** `ca0bfd49-0909-43eb-8135-bc8ecd0f282c` y **Backend**
 
 ## 🟢 Al día
 
+**02-01, en qué navegadores corre la web** (command-and-control-714): mínimo
+Safari 17.4, Chrome y Edge 119 y Firefox 128, con un aviso por debajo en vez de
+una pantalla en blanco. Recorrida en Firefox y WebKit; **falta Safari de
+verdad**, con `web-browsers.yml` (a mano). El porqué, en `docs/web-browsers.md`.
+
 **22-dic, cac en iOS** (command-and-control-727): `ios/` es la app en SwiftUI
 sobre la misma fachada, con lo mismo que Android: entrar, organizaciones, Mi
 trabajo con su búsqueda y sus ámbitos, y «Más». La sesión va en el llavero y no
