@@ -40,15 +40,6 @@ export interface NoticeTarget {
 }
 
 /**
- * A failure with its `code`, which is what a screen can tell apart.
- */
-export interface LibraryError {
-    code: string;
-    status: number;
-    message: string;
-}
-
-/**
  * A notice to show, already written in each language the page has.
  */
 export interface AnnouncementView {
@@ -454,7 +445,7 @@ export interface TaskTag {
  * that at once and numbers it; the state says which number it already counts
  * with, so that one told from before does not take the screen back.
  */
-export type LibraryAsk = { ask: "loadNotes" } | { ask: "openNote"; id: string; turn: number } | { ask: "closeNote"; turn: number } | { ask: "createNote"; parentId: string | null; title: string } | { ask: "renameNote"; id: string; title: string } | { ask: "toggleNoteFavorite"; id: string } | { ask: "saveNote"; id: string; body: string; from: string | null; turn: number } | { ask: "drainNotes" } | { ask: "dismissNoteConflict" } | { ask: "deleteNote"; id: string } | { ask: "loadNoteTrash" } | { ask: "restoreNote"; id: string } | { ask: "purgeNote"; id: string } | { ask: "emptyNoteTrash" } | { ask: "dropNote"; id: string; target: string; at: LibraryDrop } | { ask: "stepNote"; id: string; up: boolean } | { ask: "findNotes"; query: string } | { ask: "adoptNotes"; record: unknown } | { ask: "loadDocMarks"; orgId: string } | { ask: "openDoc"; owner: LibraryOwner; turn: number } | { ask: "closeDoc"; turn: number } | { ask: "patchDoc"; owner: LibraryOwner; fields: unknown } | { ask: "saveDocTab"; owner: LibraryOwner; tab: string; body: string; baseHash: string | null } | { ask: "appendToDocTab"; owner: LibraryOwner; tab: string; text: string } | { ask: "addDecision"; owner: LibraryOwner; decision: unknown } | { ask: "linkDecision"; decisionId: string; taskIds: string[]; sectionIds: string[] } | { ask: "unlinkDecision"; decisionId: string; linkId: string } | { ask: "docTabVersions"; owner: LibraryOwner; tab: string } | { ask: "restoreDocTab"; owner: LibraryOwner; versionId: string } | { ask: "findDocSections"; orgId: string; query: string } | { ask: "findDocs"; orgId: string | null; query: string } | { ask: "findDocPages"; orgId: string; query: string } | { ask: "loadPages"; owner: LibraryOwner } | { ask: "peekPages"; owner: LibraryOwner } | { ask: "enterPages"; owner: LibraryOwner; turn: number } | { ask: "leavePages"; turn: number } | { ask: "openPage"; owner: LibraryOwner; pageId: string; turn: number } | { ask: "closePage"; turn: number } | { ask: "createPage"; owner: LibraryOwner; parentId: string | null; title: string } | { ask: "savePage"; owner: LibraryOwner; pageId: string; title: string | null; body: string | null; baseHash: string | null } | { ask: "movePage"; owner: LibraryOwner; pageId: string; to: LibraryMove } | { ask: "dropPage"; owner: LibraryOwner; pageId: string; target: string; at: LibraryDrop } | { ask: "trashPage"; owner: LibraryOwner; pageId: string } | { ask: "loadPageTrash"; owner: LibraryOwner } | { ask: "restorePage"; owner: LibraryOwner; pageId: string } | { ask: "pageVersions"; owner: LibraryOwner; pageId: string } | { ask: "restorePageVersion"; owner: LibraryOwner; pageId: string; versionId: string } | { ask: "loadRepoDocs"; spaceId: string; force: boolean } | { ask: "openRepoDoc"; id: string; turn: number } | { ask: "closeRepoDoc"; turn: number } | { ask: "findRepoDoc"; orgId: string | null; url: string } | { ask: "forgetRepoLinks" } | { ask: "repoDocsChanged"; spaceId: string; repoId: number };
+export type LibraryAsk = { ask: "loadNotes" } | { ask: "openNote"; id: string; turn: number } | { ask: "closeNote"; turn: number } | { ask: "createNote"; parentId: string | null; title: string } | { ask: "renameNote"; id: string; title: string } | { ask: "toggleNoteFavorite"; id: string } | { ask: "saveNote"; id: string; body: string; from: string | null; turn: number } | { ask: "drainNotes" } | { ask: "dismissNoteConflict" } | { ask: "deleteNote"; id: string } | { ask: "loadNoteTrash" } | { ask: "restoreNote"; id: string } | { ask: "purgeNote"; id: string } | { ask: "emptyNoteTrash" } | { ask: "dropNote"; id: string; target: string; at: LibraryDrop } | { ask: "stepNote"; id: string; up: boolean } | { ask: "findNotes"; query: string } | { ask: "adoptNotes"; record: unknown } | { ask: "loadDocMarks"; orgId: string } | { ask: "openDoc"; owner: LibraryOwner; turn: number } | { ask: "closeDoc"; turn: number } | { ask: "patchDoc"; owner: LibraryOwner; fields: unknown } | { ask: "saveDocTab"; owner: LibraryOwner; tab: string; body: string; baseHash: string | null } | { ask: "appendToDocTab"; owner: LibraryOwner; tab: string; text: string } | { ask: "addDecision"; owner: LibraryOwner; decision: unknown } | { ask: "linkDecision"; decisionId: string; taskIds: string[]; sectionIds: string[] } | { ask: "unlinkDecision"; decisionId: string; linkId: string } | { ask: "docTabVersions"; owner: LibraryOwner; tab: string } | { ask: "restoreDocTab"; owner: LibraryOwner; versionId: string } | { ask: "findDocSections"; orgId: string; query: string } | { ask: "findDocs"; orgId: string | null; query: string } | { ask: "findDocPages"; orgId: string; query: string } | { ask: "loadPages"; owner: LibraryOwner } | { ask: "peekPages"; owner: LibraryOwner } | { ask: "enterPages"; owner: LibraryOwner; turn: number } | { ask: "leavePages"; turn: number } | { ask: "openPage"; owner: LibraryOwner; pageId: string; turn: number } | { ask: "closePage"; turn: number } | { ask: "createPage"; owner: LibraryOwner; parentId: string | null; title: string } | { ask: "savePage"; owner: LibraryOwner; pageId: string; title: string | null; body: string | null; baseHash: string | null } | { ask: "movePage"; owner: LibraryOwner; pageId: string; to: LibraryMove } | { ask: "dropPage"; owner: LibraryOwner; pageId: string; target: string; at: LibraryDrop } | { ask: "trashPage"; owner: LibraryOwner; pageId: string } | { ask: "loadPageTrash"; owner: LibraryOwner } | { ask: "restorePage"; owner: LibraryOwner; pageId: string } | { ask: "pageVersions"; owner: LibraryOwner; pageId: string } | { ask: "restorePageVersion"; owner: LibraryOwner; pageId: string; versionId: string } | { ask: "loadRepoDocs"; spaceId: string; force: boolean } | { ask: "openRepoDoc"; id: string; turn: number } | { ask: "closeRepoDoc"; turn: number } | { ask: "findRepoDoc"; orgId: string | null; url: string } | { ask: "forgetRepoLinks" };
 
 /**
  * Everything the page can ask for.
@@ -2928,7 +2919,7 @@ export interface GroupEvent {
  */
 export interface LibraryAnswer {
     value: unknown;
-    error: LibraryError | null;
+    error: AskError | null;
     /**
      * How the last request went: its status, 0 if the server was not
      * reached, nothing if none was made.
@@ -3234,7 +3225,7 @@ export interface LibraryNotes {
     turn: number;
     tree: NoteTreeItem[];
     loadingTree: boolean;
-    error: LibraryError | null;
+    error: AskError | null;
     activeId: string | null;
     /**
      * As the server sent it, with the text that is still waiting on top.
@@ -3564,6 +3555,12 @@ export class IntoUnderlyingSource {
     pull(controller: ReadableStreamDefaultController): Promise<any>;
 }
 
+/**
+ * For the page to call when the core breaks: nothing is dropped then, and the
+ * lock of a tab that stays open would leave every other one without renewing.
+ */
+export function giveBackTurn(): void;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -3616,6 +3613,7 @@ export interface InitOutput {
     readonly caccore_updateSession: (a: number, b: any) => [number, number];
     readonly caccore_users: (a: number) => any;
     readonly caccore_voice: (a: number) => any;
+    readonly giveBackTurn: () => void;
     readonly intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
     readonly intounderlyingbytesource_cancel: (a: number) => void;
     readonly intounderlyingbytesource_pull: (a: number, b: any) => any;
