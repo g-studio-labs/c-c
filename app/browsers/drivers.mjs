@@ -22,6 +22,7 @@ export async function playwrightDriver(name, from) {
     run: (expression) => page.evaluate(expression),
     click: async (expression) => (await element(expression)).click(),
     type: async (expression, text) => (await element(expression)).type(text),
+    clear: async (expression) => (await element(expression)).fill(""),
     async newTab() {
       tabs.push((page = await context.newPage()));
       return tabs.length - 1;
@@ -72,6 +73,7 @@ export async function webDriver(endpoint, browserName, stop = () => {}) {
     run,
     click: async (expression) => ask("POST", `${at}/element/${await element(expression)}/click`, {}),
     type: async (expression, text) => ask("POST", `${at}/element/${await element(expression)}/value`, { text }),
+    clear: async (expression) => ask("POST", `${at}/element/${await element(expression)}/clear`, {}),
     async newTab() {
       const { handle } = await ask("POST", `${at}/window/new`, { type: "tab" });
       tabs.push(handle);

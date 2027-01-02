@@ -52,7 +52,7 @@ const RECORDER = `(() => {
 const NGINX_PAGE = "text/html";
 
 /** One page with a black square on it. */
-export const PDF = (() => {
+const PDF = (() => {
   const ink = "0 0 0 rg 20 20 100 100 re f";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
@@ -70,7 +70,7 @@ export const PDF = (() => {
   text += `xref\n0 5\n0000000000 65535 f \n${starts.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
   return Buffer.from(text);
 })();
-export const PDF_PATH = "/api/v1/dm/c-1/attachments/a-1/raw";
+const PDF_PATH = "/api/v1/dm/c-1/attachments/a-1/raw";
 
 const PASSWORD = "made-up-password";
 const PEOPLE = {

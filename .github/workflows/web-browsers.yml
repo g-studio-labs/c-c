@@ -81,7 +81,7 @@ jobs:
         working-directory: app
         run: |
           sudo safaridriver --enable
-          node browsers/journey.mjs --browser safari --probe-pdf
+          node browsers/journey.mjs --browser safari
       - name: Screenshots and what the page complained about
         if: always()
         uses: actions/upload-artifact@v4

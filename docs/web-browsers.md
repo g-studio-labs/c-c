@@ -115,6 +115,18 @@ y es `macos-15` y no `macos-latest`, porque en ésa Safari
 las capturas salen en blanco. Sólo prueba esa versión: 17.4 de verdad no se ha
 probado.
 
+**Lo que la prueba no puede comprobar, lo dice** (una nota en el registro y en
+`<navegador>-state.json`) y no lo da por bueno:
+
+- **Los píxeles de un PDF en esa Mac.** Ahí Safari no deja leer ningún canvas, ni
+  uno suelto sin nada nuestro (`InvalidStateError`, 2-ene-2027). Se comprueba que
+  pdf.js termina y que pide el cuadro negro sobre papel blanco. Donde un canvas
+  suelto sí se lee, los píxeles se exigen. Si es cosa de la máquina o de Safari
+  27.2 no se sabe: hace falta abrir un PDF en una Mac de verdad.
+- **Las teclas que pierde el robot.** Si una letra falta y su tecla llegó a la
+  página, es un fallo de la web y la prueba falla. Si no llegó, la perdió el
+  robot: lo dice y la escribe otra vez, una sola.
+
 **iPhone:** nada de esto lo abre. Comparte motor con Safari, pero no se ven el
 teclado, el tamaño, la suspensión en segundo plano ni la web instalada. Haría
 falta arrancar el simulador de iOS de la misma máquina y manejarlo con

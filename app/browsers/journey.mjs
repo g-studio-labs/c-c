@@ -2,11 +2,11 @@
 // with the headers of production and a made-up backend (`server.mjs`).
 //
 //   node journey.mjs --dist <dist-web> --browser safari|firefox|webkit|chromium
-//        [--out <folder>] [--playwright <module> | --webdriver <url>] [--expect works|public-only|nothing] [--probe-pdf]
+//        [--out <folder>] [--playwright <module> | --webdriver <url>] [--expect works|public-only|nothing]
 //
 // It leaves a screenshot of each step in the folder. When a step fails, also
-// the page as it was; the rest are walked all the same. `--probe-pdf` writes down
-// how the browser draws a PDF, piece by piece (`pdf-probe.mjs`).
+// the page as it was; the rest are walked all the same. What could
+// not be checked is said in the log and kept in `<browser>-state.json`.
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -14,8 +14,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 import { playwrightDriver, safariDriver, webDriver } from "./drivers.mjs";
-import { probePdf, watchCanvas } from "./pdf-probe.mjs";
-import { PDF, PDF_PATH, startServer } from "./server.mjs";
+import { looseCanvas, pixelsOf, watchCanvas, watchKeys } from "./page-watch.mjs";
+import { startServer } from "./server.mjs";
 
 const { values: options } = parseArgs({
   options: {
@@ -25,7 +25,6 @@ const { values: options } = parseArgs({
     playwright: { type: "string", default: "playwright" },
     webdriver: { type: "string" },
     expect: { type: "string", default: "works" },
-    "probe-pdf": { type: "boolean", default: false },
   },
 });
 const catalogs = ["en", "es"].map((language) => JSON.parse(readFileSync(new URL(`../src/locales/${language}/common.json`, import.meta.url), "utf8")));
@@ -61,10 +60,37 @@ const shows = (text) => `document.body.innerText.includes(${JSON.stringify(text)
 const LOGIN = q('input[type="password"]');
 const INSIDE = `${q("main")} && !location.pathname.endsWith("/login")`;
 
+/** What this run has to say and is not a failure. */
+const notes = [];
+function note(text) {
+  notes.push(text);
+  console.log(`${process.env.GITHUB_ACTIONS ? "::warning::" : "   NOTE: "}${browser.version}: ${text}`);
+}
+
+/**
+ * Types as a person does: a click and the keys. A letter that is missing is the
+ * fault of the web if its key reached the page, and then it fails. If the key
+ * never did, the robot lost it: that is said, and it types once more.
+ */
+async function write(field, text) {
+  for (const last of [false, true]) {
+    await browser.click(field);
+    await seen("the field with the focus", `document.activeElement === ${field}`);
+    await browser.run(watchKeys);
+    await browser.type(field, text);
+    const { value, keys, focused } = await browser.run(`({ value: ${field}.value, keys: window.__keys, focused: document.hasFocus() })`);
+    if (value === text) return;
+    const arrived = keys.map(({ key }) => key).join("");
+    if (arrived === text || last) throw new Error(`«${text}» was typed and the field has «${value}»; what reached the page: ${JSON.stringify(keys)}`);
+    note(`the robot typed «${text}» and only «${arrived}» reached the page (which ${focused ? "had" : "did not have"} the focus); typed again`);
+    await browser.clear(field);
+  }
+}
+
 async function enter(username) {
   await seen("the sign-in form", LOGIN);
-  await browser.type(q('input[name="username"]'), username);
-  await browser.type(LOGIN, "made-up-password");
+  await write(q('input[name="username"]'), username);
+  await write(LOGIN, "made-up-password");
   await browser.click(q('button[type="submit"]'));
   await seen(`${username} inside`, INSIDE);
 }
@@ -118,26 +144,22 @@ const supported = {
     await browser.run(watchCanvas);
     await control(`message?text=${encodeURIComponent("[invented.pdf](/api/v1/dm/c-1/attachments/a-1/raw)")}`);
     const canvas = q('[data-pdf-card="invented.pdf"] canvas');
-    const pixels = `((canvas) => [[0.3, 0.7], [0.9, 0.1]].map(([x, y]) => [...canvas.getContext("2d").getImageData(canvas.width * x, canvas.height * y, 1, 1).data]))(${canvas})`;
-    // The card shows its page when pdf.js says it is done. The pixels are read
-    // after that and once: reading them while it draws is not what a person does.
-    try {
-      await seen("the card with its page", `${canvas}?.offsetHeight > 0`);
-      await shot("the card");
-      const [square, paper] = await browser.run(pixels);
-      assert.ok(square[0] < 50 && square[3] === 255 && paper[0] > 200 && paper[3] === 255, `a black square on white paper: ${JSON.stringify({ square, paper })}`);
-    } finally {
-      // Whether what was wrong puts itself right.
-      await sleep(1000);
-      const later = await browser.run(pixels).catch(String);
-      const drawing = await browser.run(`({ later: ${JSON.stringify(later)}, visibility: document.visibilityState, focused: document.hasFocus(), ...window.__canvas })`);
-      save("pdf-card.json", JSON.stringify(drawing, null, 1));
-      if (options["probe-pdf"]) {
-        await browser.run(probePdf(PDF.toString("latin1"), `${PDF_PATH}?token=made-up-ticket`));
-        await seen("the answer of the probe", "window.__probe");
-        save("pdf-probe.json", JSON.stringify(await browser.run("window.__probe"), null, 1));
-      }
-    }
+    await seen("the card with its page, which it shows when pdf.js is done", `${canvas}?.offsetHeight > 0`);
+    await shot("the card");
+    const fills = await browser.run(`window.__fills(${canvas})`);
+    const drawn = (point) => fills.findLast((fill) => fill[point]);
+    assert.deepEqual([drawn("square")?.color, drawn("paper")?.color], ["#000000", "#ffffff"], `pdf.js asked for a black square on white paper: ${JSON.stringify(fills)}`);
+
+    const black = ({ square, paper }) => square?.[0] < 50 && square[3] === 255 && paper[0] > 200 && paper[3] === 255;
+    const card = await browser.run(pixelsOf(canvas));
+    if (black(card)) return;
+    // Is it the card, or can this browser not do it with any canvas?
+    await browser.run(looseCanvas);
+    await shot("a canvas with nothing of ours");
+    const loose = await browser.run(pixelsOf(q("#loose")));
+    await browser.run(`${q("#loose")}.remove()`);
+    assert.ok(card.unreadable && loose.unreadable, `the pixels of the card: ${JSON.stringify(card)}; of a canvas with nothing of ours: ${JSON.stringify(loose)}`);
+    note(`the pixels of the PDF were NOT checked: here no canvas can be read, not even one with nothing of ours (${loose.unreadable}). What was checked is that pdf.js finished and what it asked to draw.`);
   },
   async "leaving leaves nothing behind, here and in the other tab"() {
     const second = await browser.newTab();
@@ -166,9 +188,7 @@ const supported = {
   },
   async "the page complained about nothing"() {
     const { log } = await control("state");
-    // zod asks once whether the page lets it `eval`; it is told no, and goes on.
-    const asked = ({ kind, text }) => kind === "csp" && /^script-src(-elem)? eval$/.test(text);
-    assert.deepEqual(log.filter((one) => one.kind !== "warn" && !asked(one)), []);
+    assert.deepEqual(log.filter(({ kind }) => kind !== "warn"), []);
   },
 };
 
@@ -218,7 +238,7 @@ try {
     }
   }
 } finally {
-  save("state.json", JSON.stringify({ browser: browser.version, ...(await control("state")) }, null, 2));
+  save("state.json", JSON.stringify({ browser: browser.version, notes, ...(await control("state")) }, null, 2));
   await browser.close();
   server.close();
 }
