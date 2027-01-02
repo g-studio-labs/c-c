@@ -58,7 +58,7 @@ jobs:
         working-directory: mobile
         run: |
           source scripts/box-env.sh
-          cargo test --locked --lib --test facade
+          cargo test --locked --lib --test facade --test exported_names
 
       - name: Kotlin and Swift bindings
         run: |

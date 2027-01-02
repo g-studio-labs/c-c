@@ -416,12 +416,16 @@ fn leaving_asks_and_goes_back_to_the_list(cx: &mut TestAppContext) {
 /// sheet, or nothing being said.
 #[gpui_kit::test]
 fn being_taken_out_says_so(cx: &mut TestAppContext) {
-    let (server, fake) = server(|_| {});
+    let (server, fake) = server(|group| group.refuse = Some((404, "not-found")));
     let window = open(&server, cx);
     open_sheet(window, cx);
-    fake.0.lock().unwrap().inside = false;
+    let gate = fake.hold();
     click(window, "group-rename", cx);
     press(window, "enter", cx);
+    wait_until(cx, "it is on its way", |_| gate.held() == 1);
+    // Only now: a read of the group before the click would take the sheet away.
+    fake.set(|group| group.inside = false);
+    gate.open();
     wait_until(cx, "told", |cx| on_screen(window, "conversation-closed", cx));
     assert_eq!(label(window, "conversation-closed", cx), "Ya no estás en este grupo.");
     assert!(!on_screen(window, "group-sheet", cx) && !on_screen(window, "comms-direct-g1", cx));

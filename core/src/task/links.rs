@@ -48,7 +48,7 @@ impl LinkRelation {
 /// What a link points at when it is written: a page or one of its sections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "uniffi", derive(uniffi::Enum))]
-pub enum LinkTarget {
+pub enum DocLinkTarget {
     Page { id: String },
     Section { id: String },
 }
@@ -60,7 +60,7 @@ pub struct SheetLink {
     pub relation: LinkRelation,
     /// The same destination, to change its relation. `None` when the link is
     /// not this task's to change (inherited) or its destination is gone.
-    pub retarget: Option<LinkTarget>,
+    pub retarget: Option<DocLinkTarget>,
     pub title: String,
     pub heading: Option<String>,
     pub path: String,
@@ -114,8 +114,8 @@ fn sheet_link(link: &TaskDocLink, relation: LinkRelation, locale: Locale, can_ed
     let section = link.section_id.clone().filter(|id| !id.is_empty());
     let page = link.page_id.clone().filter(|id| !id.is_empty());
     let target = match (&section, page) {
-        (Some(id), _) => Some(LinkTarget::Section { id: id.clone() }),
-        (None, Some(id)) => Some(LinkTarget::Page { id }),
+        (Some(id), _) => Some(DocLinkTarget::Section { id: id.clone() }),
+        (None, Some(id)) => Some(DocLinkTarget::Page { id }),
         (None, None) => None,
     };
     // A home tab is said by its own name, like everywhere else.
@@ -193,11 +193,11 @@ impl Tasks {
 
     /// Links the open task to a page or section. A destination already linked
     /// changes its relation and keeps the version it recorded.
-    pub async fn set_link(&self, target: &LinkTarget, relation: LinkRelation) -> Result<(), ApiError> {
+    pub async fn set_link(&self, target: &DocLinkTarget, relation: LinkRelation) -> Result<(), ApiError> {
         let path = self.links_path()?;
         let body = match target {
-            LinkTarget::Page { id } => json!({ "rel": relation.wire(), "pageId": id }),
-            LinkTarget::Section { id } => json!({ "rel": relation.wire(), "sectionId": id }),
+            DocLinkTarget::Page { id } => json!({ "rel": relation.wire(), "pageId": id }),
+            DocLinkTarget::Section { id } => json!({ "rel": relation.wire(), "sectionId": id }),
         };
         self.core.call_ok("PUT", &path, Some(body)).await?;
         self.refresh().await;

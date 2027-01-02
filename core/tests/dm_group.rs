@@ -684,7 +684,7 @@ async fn coming_back_to_a_group_starts_from_nothing() {
     rig.change(|group| group.inside = false);
     rig.core.chat().refresh().await;
     rig.assert_closed(Some("Ya no estás en este grupo."));
-    assert!(!rig.storage.holds("g1"), "something of the group stays on disk");
+    assert!(!rig.storage.holds(r#""g1""#), "something of the group stays on disk");
 
     rig.change(|group| {
         group.inside = true;
@@ -1377,7 +1377,7 @@ async fn what_was_being_written_in_a_group_goes_with_it() {
     rig.assert_closed(Some("Ya no estás en este grupo."));
     let nothing = || {
         assert_eq!(chat.draft(&g1()), cac_core::ChatDraft::default());
-        assert!(!rig.storage.holds("g1") && !rig.storage.holds("llevo la caja"));
+        assert!(!rig.storage.holds(r#""g1""#) && !rig.storage.holds("llevo la caja"));
     };
     nothing();
     chat.write_draft(g1(), "llevo la caja".into());

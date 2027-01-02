@@ -1,6 +1,6 @@
 //! Typed links and page coverage, from the contract fixtures.
 
-use cac_core::{coverage_sheet, task_sheet_with_access, DocCoverage, LinkRelation, LinkTarget, Locale, TaskDetail, TaskSheet};
+use cac_core::{coverage_sheet, task_sheet_with_access, DocCoverage, LinkRelation, DocLinkTarget, Locale, TaskDetail, TaskSheet};
 use chrono::NaiveDate;
 
 fn detail(edit: impl FnOnce(&mut serde_json::Value)) -> TaskDetail {
@@ -24,7 +24,7 @@ fn links_are_grouped_by_what_they_are_for_and_say_what_happened_to_them() {
 
     let changed = &links.groups[0].links[0];
     assert_eq!(changed.changed.as_deref(), Some("La sección cambió desde que se enlazó"));
-    assert_eq!(changed.retarget, Some(LinkTarget::Section { id: "sec1".into() }));
+    assert_eq!(changed.retarget, Some(DocLinkTarget::Section { id: "sec1".into() }));
     assert!(changed.can_review && changed.can_remove);
     assert!(changed.url.contains("section=sec1"));
     assert_eq!(changed.reviewed, None, "a review is stale once the section changed again");
