@@ -368,6 +368,22 @@ describe("nothing stays open", () => {
     expect(me.mic.stop).toHaveBeenCalled();
   });
 
+  // Dada por buena, el core la colgaría, y para entonces la sala es otra.
+  it("an entry that was published after moving on is not taken as good, and the new room stays", async () => {
+    const publishing = held();
+    const { engine, ended, me } = await enteringWith((r) =>
+      r.localParticipant.publishTrack.mockReturnValue(publishing.promise),
+    );
+    await vi.waitFor(() => expect(me.publishTrack).toHaveBeenCalled());
+    await engine.leave();
+    await engine.join("wss://rtc.example", "two", true);
+    const second = FakeRoom.last;
+    publishing.letGo();
+    expect(await ended).toBe("voice-abandoned");
+    await engine.leave(); // the core's, for the late one
+    expect(second.disconnect).not.toHaveBeenCalled();
+  });
+
   it("whoever hung up while it connected is not asked for the microphone", async () => {
     const connecting = held();
     const { engine, ended, me } = await enteringWith((r) => r.startAudio.mockReturnValue(connecting.promise));
