@@ -408,3 +408,216 @@ async fn what_my_agent_writes_shows_and_is_not_announced() {
     until("it is in the thread", || rig.core.chat().state().messages.len() == 2).await;
     assert!(rig.recorder.announced.lock().unwrap().is_empty());
 }
+
+fn request(number: usize, status: &str) -> Value {
+    json!({ "id": format!("r{number}"), "code": format!("pa-{number}"), "orgId": "o1", "kind": "decide", "status": status, "canAnswer": status == "open" })
+}
+
+/// The page has no «more»: what the server has is what it paints.
+///
+/// Catches: asking by pages, on entering or when one changes; losing the
+/// answered ones after the first page.
+#[tokio::test]
+async fn every_request_reaches_the_page() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    let whole = |status: &str| json!((0..120).map(|n| request(n, status)).collect::<Vec<_>>());
+    for (query, status) in [("scope=mine&status=open", "open"), ("scope=team&status=open", "open"), ("scope=mine&status=closed&orgId=o1", "answered")] {
+        rig.answers.set(&format!("GET /api/v1/requests?{query}"), whole(status));
+    }
+    // By pages, as the server does when it is given a cursor.
+    rig.answers.set("GET /api/v1/requests", json!({ "requests": (0..50).map(|n| request(n, "open")).collect::<Vec<_>>(), "next": "c1" }));
+    rig.act(CommsAction::LoadRequests { highlight: None }).await.unwrap();
+    let state = rig.core.requests().state();
+    assert_eq!((state.open.len(), state.closed.len()), (120, 120));
+    let all = json!((0..130).map(|n| request(n, "open")).collect::<Vec<_>>());
+    rig.answers.set("GET /api/v1/requests?scope=mine&status=open", all);
+    rig.hear("request:updated", json!({ "code": "pa-1" }));
+    until("the new ones are there", || rig.core.requests().state().open.len() != 120).await;
+    assert_eq!(rig.core.requests().state().open.len(), 130);
+}
+
+/// Catches: an address opened with the server down that stays empty once it is
+/// back; opening it over the place they went to meanwhile; insisting on one
+/// that is not there; saying «it does not exist» of one that could not be
+/// looked for.
+#[tokio::test]
+async fn what_was_asked_for_with_the_server_down_opens_when_it_is_back() {
+    for (here, list, back, thread) in [
+        (channel("a"), "GET /api/v1/task-spaces/?orgId=o1", json!([{ "id": "a", "orgId": "o1", "name": "a", "color": "#888", "kind": null, "folders": [], "lists": [], "people": [] }]), "GET /api/v1/task-spaces/a/chat"),
+        (private("d2"), "GET /api/v1/dm/", json!([direct("d1", 0), direct("d2", 0)]), "GET /api/v1/dm/d2/messages"),
+    ] {
+        let rig = rig().await;
+        rig.follow(Some("o1")).await;
+        rig.answers.set(thread, json!([message("m1", 1)]));
+        rig.answers.fail(list, 503, "down");
+        assert_ne!(code(rig.look(here.clone(), "o1").await), "not-found");
+        rig.act(CommsAction::CatchUp { after_cut: false }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!rig.core.comms().state().on_screen);
+
+        rig.answers.set(list, back);
+        rig.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+        until("it opens", || {
+            let thread = rig.core.chat().state();
+            thread.conversation.as_ref() == Some(&here) && thread.messages.len() == 1
+        })
+        .await;
+        assert!(rig.core.comms().state().on_screen);
+    }
+
+    let gone = rig().await;
+    gone.follow(Some("o1")).await;
+    gone.answers.fail("GET /api/v1/dm/", 503, "down");
+    assert_ne!(code(gone.look(private("d2"), "o1").await), "not-found");
+    gone.act(CommsAction::Look { at: CommsPlace::Elsewhere }).await.unwrap();
+    gone.answers.set("GET /api/v1/dm/", json!([direct("d2", 0)]));
+    gone.act(CommsAction::CatchUp { after_cut: true }).await.unwrap();
+    until("the list is back", || gone.core.comms().view().conversations.is_some_and(|all| all[0].conversation_id == "d2")).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!gone.core.comms().state().on_screen);
+}
+
+/// The Tauri page brings its organizations by itself, and the core has to ask.
+///
+/// Catches: staying without an organization after starting with the server
+/// down; losing the place that was asked for in it.
+#[tokio::test]
+async fn an_organization_followed_with_the_server_down_is_followed_when_it_is_back() {
+    let rig = rig().await;
+    let orgs = rig.answers.0.lock().unwrap()["GET /api/v1/organizations/"].1.clone();
+    rig.answers.fail("GET /api/v1/organizations/", 503, "down");
+    rig.follow(Some("o2")).await;
+    assert_ne!(code(rig.look(channel("z"), "o2").await), "not-found");
+    assert_eq!(rig.core.orgs().state().current_org_id, None);
+    rig.answers.set("GET /api/v1/organizations/", orgs);
+    rig.act(CommsAction::CatchUp { after_cut: false }).await.unwrap();
+    until("it opens", || rig.core.comms().state().on_screen).await;
+    assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o2"));
+    until("its numbers are asked for", || rig.core.counters().state().org_id.as_deref() == Some("o2")).await;
+}
+
+/// Catches: the button doing nothing for whoever is in no organization; the
+/// organization left out for whoever is in one.
+#[tokio::test]
+async fn all_is_marked_read_with_an_organization_and_without() {
+    for (org, query) in [(None, ""), (Some("o1"), "orgId=o1")] {
+        let rig = rig().await;
+        rig.answers.set("GET /api/v1/notifications/", json!({ "items": [{ "id": "i1", "orgId": "", "kind": "org:invited", "title": "t", "body": "b", "link": "/", "createdAt": "2027-01-01T10:00:00Z" }], "unread": 1, "groups": [] }));
+        rig.follow(org).await;
+        rig.core.inbox().load().await;
+        rig.act(CommsAction::MarkAllRead).await.unwrap();
+        assert_eq!(rig.asked("POST", "/api/v1/notifications/read-all").await, [query]);
+        let feed = rig.core.inbox().state().feed;
+        assert_eq!((feed.unread, feed.items[0].read_at.is_some()), (0, true));
+    }
+}
+
+/// Who can write is the server's to say: the role here may be the one of
+/// before.
+///
+/// Catches: refusing by the role that came with the organizations; swallowing
+/// the refusal of the server.
+#[tokio::test]
+async fn whoever_was_a_viewer_writes_as_soon_as_the_server_lets_them() {
+    let rig = rig().await;
+    rig.answers.set("GET /api/v1/organizations/", json!([{ "id": "o1", "name": "o1", "slug": "o1", "role": "viewer", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }]));
+    rig.follow(Some("o1")).await;
+    rig.look(channel("a"), "o1").await.unwrap();
+    let say = || CommsAction::SendMessage { conversation: channel("a"), body: "hola".into(), reply_to_id: None };
+    rig.act(say()).await.unwrap();
+    assert_eq!(rig.asked("POST", "/api/v1/task-spaces/a/chat").await.len(), 1);
+    rig.answers.fail("POST /api/v1/task-spaces/a/chat", 403, "viewer-read-only");
+    assert_eq!(code(rig.act(say()).await), "viewer-read-only");
+}
+
+/// Catches: going on with the role of before when it changes while they are
+/// inside; refusing what the new one allows.
+#[tokio::test]
+async fn whoever_goes_from_viewer_to_member_can_write() {
+    let rig = rig().await;
+    let org = |role: &str| json!([{ "id": "o1", "name": "o1", "slug": "o1", "role": role, "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }]);
+    rig.answers.set("GET /api/v1/organizations/", org("viewer"));
+    rig.follow(Some("o1")).await;
+    rig.look(channel("a"), "o1").await.unwrap();
+    let role = || rig.core.orgs().state().current().map(|org| org.role.clone());
+    assert_eq!(role().as_deref(), Some("viewer"));
+    rig.answers.set("GET /api/v1/organizations/", org("member"));
+    rig.hear("org:role", json!({ "orgId": "o1", "role": "member" }));
+    until("the role is the new one", || role().as_deref() == Some("member")).await;
+    assert!(rig.core.chat().state().can_write);
+    rig.act(CommsAction::SendMessage { conversation: channel("a"), body: "hola".into(), reply_to_id: None }).await.unwrap();
+    assert_eq!(rig.asked("POST", "/api/v1/task-spaces/a/chat").await.len(), 1);
+}
+
+/// Catches: a request of the organization they have just joined that is not
+/// told of until another one changes.
+#[tokio::test]
+async fn a_request_of_an_organization_just_joined_is_told_of() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    rig.answers.set("GET /api/v1/requests", json!([{ "id": "r9", "code": "pa-9", "orgId": "o3", "kind": "decide", "status": "open", "canAnswer": true }]));
+    rig.act(CommsAction::CountRequests).await.unwrap();
+    let elsewhere = || rig.core.requests().state().elsewhere.into_iter().map(|there| there.org_name).collect::<Vec<_>>();
+    assert!(elsewhere().is_empty());
+    let mut orgs = rig.answers.0.lock().unwrap()["GET /api/v1/organizations/"].1.clone();
+    orgs.as_array_mut().unwrap().push(json!({ "id": "o3", "name": "Norte", "slug": "o3", "role": "member", "memberCount": 2, "createdAt": "2026-06-09T12:00:00Z" }));
+    rig.answers.set("GET /api/v1/organizations/", orgs);
+    rig.hear("org:membership", json!({ "orgId": "o3" }));
+    until("it is told of", || elsewhere() == ["Norte"]).await;
+}
+
+/// Catches: two organizations asked for while the list is on its way, and the
+/// core staying in the first because its list arrived last.
+#[tokio::test]
+async fn the_last_organization_asked_for_wins_however_the_lists_arrive() {
+    let rig = rig().await;
+    let orgs = rig.answers.0.lock().unwrap()["GET /api/v1/organizations/"].1.clone();
+    let follow = |org: &str| {
+        let (core, org_id) = (rig.core.clone(), Some(org.to_string()));
+        tokio::spawn(async move { core.comms_action(CommsAction::FollowOrg { org_id }).await })
+    };
+    let slow = rig.answers.held("GET /api/v1/organizations/", orgs.clone());
+    let first = follow("o1");
+    until("the first list is on its way", || slow.held() > 0).await;
+    rig.answers.set("GET /api/v1/organizations/", orgs);
+    follow("o2").await.unwrap().unwrap();
+    slow.open();
+    first.await.unwrap().unwrap();
+    assert_eq!(rig.core.orgs().state().current_org_id.as_deref(), Some("o2"));
+    assert_eq!(rig.core.counters().state().org_id.as_deref(), Some("o2"));
+}
+
+/// Catches: going on in the organization they were taken out of, when it was
+/// the only one.
+#[tokio::test]
+async fn whoever_is_left_without_an_organization_is_in_none() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    rig.answers.set("GET /api/v1/organizations/", json!([]));
+    rig.follow(None).await;
+    assert_eq!(rig.core.orgs().state().current_org_id, None);
+}
+
+/// Catches: a channel made since the page opened shown as not followed; the
+/// list that was on its way undoing what they have just pressed.
+#[tokio::test]
+async fn opening_a_channel_says_whether_it_is_followed() {
+    let rig = rig().await;
+    rig.follow(Some("o1")).await;
+    let follows = || rig.core.comms().following().is_some_and(|all| all.contains("a"));
+    assert!(!follows());
+    rig.answers.set("GET /api/v1/chat/following", json!(["a"]));
+    rig.look(channel("a"), "o1").await.unwrap();
+    until("it is followed", follows).await;
+
+    let late = rig.answers.held("GET /api/v1/chat/following", json!(["a"]));
+    rig.act(CommsAction::Look { at: CommsPlace::Elsewhere }).await.unwrap();
+    rig.look(channel("a"), "o1").await.unwrap();
+    until("the list is on its way", || late.held() > 0).await;
+    rig.answers.set("GET /api/v1/chat/following", json!([]));
+    rig.act(CommsAction::SetFollowing { space_id: "a".into(), on: false }).await.unwrap();
+    late.open();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!follows());
+}

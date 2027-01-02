@@ -38,6 +38,7 @@ export default function VoiceChat({ spaceId, spaceName }: { spaceId: string; spa
   const openSpaceId = useChatStore((s) => s.spaceId);
   const open = useChatStore((s) => s.open);
   const post = useChatStore((s) => s.post);
+  const close = useChatStore((s) => s.close);
 
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -51,9 +52,21 @@ export default function VoiceChat({ spaceId, spaceName }: { spaceId: string; spa
   // Sólo si el hilo cargado es otro. Estando en el canal ya suele estar puesto
   // —`ChannelView` lo pidió al entrar— y volver a pedirlo por abrir el panel
   // sería una petición por cada vez que se pulsa el botón.
+  const mine = useRef(false);
   useEffect(() => {
-    if (openSpaceId !== spaceId) void open(spaceId).catch(() => {});
+    if (openSpaceId === spaceId) return;
+    mine.current = true;
+    void open(spaceId).catch(() => {});
   }, [openSpaceId, spaceId, open]);
+  // What this opened stays in front for the core, unannounced and read as it
+  // arrives, until it is let go of. What the channel opened is the channel's.
+  useEffect(
+    () => () => {
+      if (mine.current && useChatStore.getState().spaceId === spaceId) close();
+      mine.current = false;
+    },
+    [spaceId, close],
+  );
 
   // Al fondo con cada mensaje: en una llamada lo que importa es lo último, y
   // aquí no cabe el historial de todos modos.

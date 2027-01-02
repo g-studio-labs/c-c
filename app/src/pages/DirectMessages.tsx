@@ -58,6 +58,15 @@ export default function DirectMessages() {
     show(true);
     return () => show(false);
   }, [isOpen, conversationId, show]);
+  // Also one that was asked for and never got to be shown.
+  const here = useRef(false);
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+      show(false);
+    };
+  }, [show]);
 
   // Lo ya atendido, para no reabrir en cada repintado — y sobre todo para no
   // volver a abrirlo si alguien cierra el hilo con la dirección todavía puesta.
@@ -74,6 +83,7 @@ export default function DirectMessages() {
     const openConversation = async (id: string) => {
       const dm = useDMStore.getState();
       if (!dm.conversations.some((x) => x.conversationId === id)) await dm.fetchConversations();
+      if (!here.current) return;
       const owner = useDMStore.getState().conversations.find((x) => x.conversationId === id)?.orgId;
       if (!enterOrg(owner)) return;
       await open(id, owner);
@@ -81,6 +91,7 @@ export default function DirectMessages() {
     const opening = c ? openConversation(c) : openWith(orgId ?? "", u as string);
     void Promise.resolve(opening)
       .then(() => {
+        if (!here.current) return;
         // La dirección se limpia en cuanto cumplió. Se queda el hilo abierto,
         // no la orden de abrirlo: dejarla haría que volver atrás en el
         // historial reabriera conversaciones que ya habías cerrado.

@@ -31,7 +31,7 @@ vi.mock("@/store/dm.store", () => {
   return {
     useDMStore: Object.assign(
       (sel?: (s: Record<string, unknown>) => unknown) => {
-        const s = { conversationId: null, open, openWith };
+        const s = { conversationId: null, open, openWith, show: () => {} };
         return sel ? sel(s) : s;
       },
       { setState: vi.fn(), getState: () => conversaciones },

@@ -84,14 +84,20 @@ const nothing = {
   loading: false, hasMore: true, loadingOlder: false,
 };
 
+/** How many times the screen has said that it shows none. */
+let hidden = 0;
+
 export const useDMStore = create<DMState>((set, get) => ({
   ...nothing,
 
   fetchConversations: () => act({ do: "reloadDirects" }),
 
   openWith: async (orgId, userId) => {
+    const before = hidden;
     const id = await act<string>({ do: "openDirect", orgId, userId });
-    await get().open(id, orgId);
+    if (hidden === before) await get().open(id, orgId);
+    // They left meanwhile: its screen puts it in front when it is back.
+    else set({ conversationId: id, conversationOrgId: orgId, messages: [], hasMore: true, loading: true });
     return id;
   },
 
@@ -112,11 +118,14 @@ export const useDMStore = create<DMState>((set, get) => ({
   },
 
   show: (on) => {
+    if (!on) hidden += 1;
     const { conversationId, conversationOrgId: orgId } = get();
     const at = on && conversationId
       ? { on: "conversation" as const, conversation: inDirect(conversationId), orgId }
       : { on: "elsewhere" as const };
-    void lookAt(at).catch(() => {});
+    void lookAt(at).catch(() => {
+      if (on && get().conversationId === conversationId) set({ loading: false });
+    });
   },
 
   fetchOlder: () => act({ do: "olderMessages" }),
@@ -140,6 +149,13 @@ export const useDMStore = create<DMState>((set, get) => ({
   react: (conversationId, messageId, emoji, on) =>
     act({ do: "react", conversation: inDirect(conversationId), messageId, emoji, on }),
 }));
+
+export function mirrorDirects(conversations: DMSummary[]): void {
+  const { conversationId, conversationOrgId } = useDMStore.getState();
+  // One opened by its address before the list was there.
+  const owner = conversationOrgId ?? conversations.find((c) => c.conversationId === conversationId)?.orgId ?? null;
+  useDMStore.setState({ conversations, conversationOrgId: owner });
+}
 
 export function mirrorDirect(thread: Whole<ThreadState>): void {
   const { conversation } = thread;

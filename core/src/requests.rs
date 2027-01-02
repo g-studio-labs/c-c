@@ -1099,8 +1099,13 @@ impl Requests {
         }
     }
 
-    fn list_path(scope: RequestScope, filter: &RequestFilter, status: &str, limit: usize, cursor: &str, org: Option<&str>) -> String {
-        let mut path = format!("/api/v1/requests?scope={}&status={status}{}&limit={limit}&cursor={}", scope.query(), filter.query(), crate::chat::query_escaped(cursor));
+    /// The page has nowhere to ask for more: without a cursor the server
+    /// answers the whole list.
+    fn list_path(&self, scope: RequestScope, filter: &RequestFilter, status: &str, limit: usize, cursor: &str, org: Option<&str>) -> String {
+        let mut path = format!("/api/v1/requests?scope={}&status={status}{}", scope.query(), filter.query());
+        if !self.core.inner.config.page {
+            path.push_str(&format!("&limit={limit}&cursor={}", crate::chat::query_escaped(cursor)));
+        }
         if let Some(org) = org {
             path.push_str("&orgId=");
             path.push_str(&crate::chat::query_escaped(org));
@@ -1123,7 +1128,7 @@ impl Requests {
             (data.state.scope, data.state.filter.clone(), data.list_turn)
         });
         let open = match filter.status.shows_open() {
-            true => Some(self.fetch(&Self::list_path(scope, &filter, "open", OPEN_PAGE, "", None)).await),
+            true => Some(self.fetch(&self.list_path(scope, &filter, "open", OPEN_PAGE, "", None)).await),
             false => None,
         };
         let applied = self.change_with(|data| {
@@ -1191,7 +1196,7 @@ impl Requests {
         }) else {
             return;
         };
-        let page = self.fetch(&Self::list_path(scope, &filter, "open", OPEN_PAGE, &cursor, None)).await;
+        let page = self.fetch(&self.list_path(scope, &filter, "open", OPEN_PAGE, &cursor, None)).await;
         self.change(|data| {
             if data.list_turn != turn || data.open_next != cursor {
                 return;
@@ -1234,7 +1239,7 @@ impl Requests {
         };
         // Sin organización no hay de cuál pedirlos.
         let page = match here.as_deref() {
-            Some(org) => self.fetch(&Self::list_path(scope, &filter, status, if self.core.inner.config.page { MAX_PAGE } else { CLOSED_PAGE }, &cursor, Some(org))).await,
+            Some(org) => self.fetch(&self.list_path(scope, &filter, status, CLOSED_PAGE, &cursor, Some(org))).await,
             None => Ok((Vec::new(), String::new())),
         };
         self.change(|data| {
@@ -1498,7 +1503,7 @@ impl Requests {
             Next::Open(scope, filter, turn, count, loading) => (scope, filter, turn, count, loading),
         };
         let limit = count.clamp(OPEN_PAGE, MAX_PAGE);
-        let path = Self::list_path(scope, &filter, "open", limit, "", None);
+        let path = self.list_path(scope, &filter, "open", limit, "", None);
         let (open, _) = tokio::join!(self.fetch(&path), self.refresh_marks());
         self.change(|data| {
             if data.list_turn != turn || data.state.scope != scope || data.state.filter != filter {

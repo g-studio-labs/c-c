@@ -653,7 +653,13 @@ impl Orgs {
     pub(crate) fn server_event(&self, event: &crate::stream::ServerEvent) {
         if matches!(event.event.as_str(), "org:membership" | "org:role") {
             let orgs = self.core.orgs();
-            crate::rt::spawn(async move { orgs.reload_membership().await });
+            crate::rt::spawn(async move {
+                orgs.reload_membership().await;
+                // The requests of one just joined had no name to go by.
+                if orgs.core.inner.config.page {
+                    orgs.core.requests().org_changed();
+                }
+            });
         }
     }
 

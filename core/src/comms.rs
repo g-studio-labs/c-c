@@ -328,7 +328,7 @@ pub struct CommsView {
 }
 
 /// As the server says it, also of one that is somebody else's.
-fn not_found() -> ApiError {
+pub(crate) fn not_found() -> ApiError {
     ApiError::Server { status: 404, code: "not-found".into(), message: "Not found".into() }
 }
 
@@ -604,6 +604,21 @@ impl Comms {
         answer
     }
 
+    /// Asks again which channels are followed. A change made by hand
+    /// meanwhile wins: it asks for the list by itself.
+    pub(crate) async fn reload_following(&self) {
+        let edit = self.data().follow_edits;
+        let Ok(following) = self.core.get_list::<String>("/api/v1/chat/following").await else { return };
+        {
+            let mut data = self.data();
+            if data.follow_edits != edit {
+                return;
+            }
+            data.following = Some(following.into_iter().collect());
+        }
+        self.publish();
+    }
+
     /// Los canales que se siguen, si se sabe. La carga de `load` los pone
     /// después de las últimas líneas: con esto ya puesto, los avisos saben
     /// qué es avanzar.
@@ -673,8 +688,7 @@ impl Comms {
                 self.spaces_loaded(&org_id, &spaces);
             }
             Conversation::Direct { .. } => {
-                self.core.counters().reload_directs().await;
-                if self.core.counters().conversations().1.is_none() {
+                if !self.core.counters().reload_directs().await {
                     return Err(ApiError::Network("the conversations did not arrive".into()));
                 }
             }
