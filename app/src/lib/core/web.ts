@@ -65,10 +65,14 @@ export const webBridge: CoreBridge = {
     setIncludeClosed: async (on) => (await up).setMyWorkIncludeClosed(on),
     setScope: async (scope) => (await up).setMyWorkScope(scope),
     setWatching: async (taskId, on) => (await up).setWatching(taskId, on),
-    forget: async (taskId) => (await up).forgetTask(taskId),
-    setDueLocal: async (taskId, dueAt) => void (await up).setDueLocal(taskId, dueAt ?? undefined),
-    // Nothing to tell it: the stream is the core's, it heard it first.
-    taskEvent: async () => {},
+  },
+
+  tasks: {
+    ask: async (question) => (await up).askTasks(question),
+    state: async () => {
+      const core = await up;
+      return { tree: core.tree(), openList: core.openList(), task: core.task(), activity: core.activity() };
+    },
   },
 
   orgs: {

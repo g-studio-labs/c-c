@@ -16,8 +16,8 @@ vi.mock("@/lib/platform", async (orig) => ({
   openExternal: (u: string) => openExternal(u),
 }));
 
-const post = vi.fn(async (_p: string, _b: unknown) => ({ success: true }));
-vi.mock("@/lib/api", () => ({ api: { post: (p: string, b: unknown) => post(p, b) } }));
+const ask = vi.fn(async (_question: unknown) => null);
+vi.mock("@/lib/core/tasks", () => ({ ask: (question: unknown) => ask(question) }));
 
 const { default: TaskGitPanel, PrChip } = await import("@/components/TaskGitPanel");
 
@@ -171,10 +171,9 @@ describe("enlazar una PR a mano", () => {
     expect(screen.getByText("Link a PR")).toBeTruthy();
   });
 
-  it("sólo manda lo que parece una PR de GitHub, y avisa al terminar", async () => {
-    post.mockClear();
-    const enlazada = vi.fn();
-    render(<TaskGitPanel git={git({})} taskId="t1" onLinked={enlazada} />);
+  it("sólo manda lo que parece una PR de GitHub, y se cierra al terminar", async () => {
+    ask.mockClear();
+    render(<TaskGitPanel git={git({})} taskId="t1" />);
     fireEvent.click(screen.getByText("Link a PR"));
     const caja = screen.getByLabelText("PR URL");
     const boton = screen.getByRole("button", { name: "Link" }) as HTMLButtonElement;
@@ -183,8 +182,8 @@ describe("enlazar una PR a mano", () => {
     fireEvent.change(caja, { target: { value: "https://github.com/acme/web/pull/3" } });
     expect(boton.disabled).toBe(false);
     fireEvent.click(boton);
-    await waitFor(() => expect(enlazada).toHaveBeenCalled());
-    expect(post).toHaveBeenCalledWith("/api/v1/tasks/t1/git/prs", { url: "https://github.com/acme/web/pull/3" });
+    await waitFor(() => expect(screen.queryByLabelText("PR URL")).toBeNull());
+    expect(ask).toHaveBeenCalledWith({ ask: "linkPullRequest", url: "https://github.com/acme/web/pull/3" });
   });
 
   it("con PRs, el botón está en la cabecera del panel", () => {

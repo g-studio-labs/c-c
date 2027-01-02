@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { answerTasks } from "@/test-tasks";
+
 /**
  * Cada org recuerda dónde estabas (pedido por jose, 29-sep).
  *
@@ -22,6 +24,7 @@ const { useTasksStore } = await import("./tasks.store");
 const { useDMStore } = await import("./dm.store");
 const { useAuthStore } = await import("./auth.store");
 
+await (await import("@/lib/core-session")).startCoreSession();
 installOrgSwitch();
 installPlaces();
 
@@ -30,6 +33,7 @@ let orgDelDoc = "org-a";
 const hasta = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
+  answerTasks();
   api.get.mockImplementation(async (url: string) =>
     url.startsWith("/api/v1/docs/")
       ? { success: true, data: { doc: null, tabs: [], decisions: [], attachments: [], orgId: orgDelDoc } }

@@ -23,9 +23,137 @@ export interface WorkScope {
 }
 
 /**
+ * Cómo fue el fichado de una tarjeta.
+ */
+export type Filed = "No" | "Filing" | "Done" | "Failed";
+
+/**
+ * De qué tarea depende otra. Espejo de `domain.TaskBlocker`.
+ */
+export interface TaskBlocker {
+    id: string;
+    ref?: string;
+    title: string;
+    status?: string;
+    /**
+     * Si sigue abierta: mientras lo esté, la que depende de ella espera.
+     */
+    open?: boolean;
+}
+
+/**
+ * Dónde cae un nodo soltado sobre otro: antes, después (hermanos) o dentro
+ * (sólo una carpeta). Son las tres zonas de `Reorderable` en
+ * `SpacesNavigator.tsx`.
+ */
+export type DropWhere = "before" | "after" | "inside";
+
+/**
  * En qué está la conexión con el servidor.
  */
 export type Connection = "idle" | "connecting" | "open" | "down";
+
+/**
+ * Espejo de `domain.CommentAuthor`.
+ */
+export interface CommentAuthor {
+    kind: string;
+    name?: string;
+    userId?: string;
+    projectId?: string;
+    projectName?: string;
+    externalId?: string;
+}
+
+/**
+ * Espejo de `domain.GitSummary`.
+ */
+export interface GitSummary {
+    branches?: number;
+    prs?: number;
+    commits?: number;
+    prBadge?: string;
+}
+
+/**
+ * Espejo de `domain.ItemAttachment`.
+ */
+export interface TaskAttachment {
+    id: string;
+    createdAt?: string;
+    updatedAt?: string;
+    itemId?: string;
+    /**
+     * Sin esto es de la tarea; con esto, del comentario donde se puso.
+     */
+    commentId?: string;
+    /**
+     * Relativa al servidor (`/api/v1/tasks/…/raw`), y pide sesión.
+     */
+    url?: string;
+    fileName?: string;
+    contentType?: string;
+    bytes?: number;
+    uploadedBy?: string;
+}
+
+/**
+ * Espejo de `domain.ReleaseRef`.
+ */
+export interface ReleaseRef {
+    tag: string;
+    at?: string;
+    url?: string;
+}
+
+/**
+ * Espejo de `domain.TaskCommentResponse`.
+ */
+export interface TaskComment {
+    id: string;
+    author?: CommentAuthor;
+    authorUserId?: string;
+    authorName?: string;
+    /**
+     * `internal` o `public`: quién lo lee.
+     */
+    visibility?: string;
+    /**
+     * `system` son las líneas que escribió el servidor («status: x → y»).
+     */
+    kind?: string;
+    /**
+     * De dónde vino una línea de sistema escrita desde fuera (`gh`, `deploy`).
+     */
+    source?: string;
+    /**
+     * `mcp` si lo escribió un agente con el token de `author_name`: esas
+     * notas van aparte del hilo (command-and-control-359).
+     */
+    via?: string;
+    /**
+     * Con `via: mcp`, el agente de quién y cuál.
+     */
+    agent?: AgentSignature;
+    body?: string;
+    /**
+     * Con algo dentro, este comentario es el que se registró como decisión.
+     */
+    decisionId?: string;
+    attachments?: TaskAttachment[];
+    createdAt: string;
+    updatedAt?: string;
+}
+
+/**
+ * Espejo de `domain.TaskGitLinks`.
+ */
+export interface TaskGitLinks {
+    summary?: GitSummary;
+    branches?: TaskGitLink[];
+    prs?: TaskGitLink[];
+    commits?: TaskGitLink[];
+}
 
 /**
  * Espejo de `domain.TaskTag`.
@@ -40,9 +168,305 @@ export interface TaskTag {
 }
 
 /**
+ * La tarea en sí. Espejo de `domain.Item`.
+ */
+export interface Task {
+    id: string;
+    createdAt: string;
+    updatedAt: string;
+    orgId?: string;
+    listId: string;
+    spaceId?: string;
+    /**
+     * Con algo dentro, la tarea vive en el canal de un cliente.
+     */
+    projectId?: string;
+    seq: number;
+    title: string;
+    description?: string;
+    /**
+     * El estado crudo: `pending`, `in_progress`, `resolved`, `closed`.
+     */
+    status: string;
+    category?: string;
+    /**
+     * Con el nombre de la API: la media es `normal`. El core la normaliza al
+     * leer (`canonical_priority`), venga como venga.
+     */
+    priority?: string;
+    area?: string;
+    origin?: string;
+    url?: string;
+    userAgent?: string;
+    viewport?: string;
+    telemetryPurgeAt?: string;
+    reporterName?: string;
+    reporterEmail?: string;
+    reporterId?: string;
+    assigneeUserId?: string;
+    /**
+     * `internal` o `public`: si el cliente del canal la ve.
+     */
+    visibility?: string;
+    parentId?: string;
+    startAt?: string;
+    /**
+     * Una fecha guardada como instante. **No se lee**: está `due_day`.
+     */
+    dueAt?: string;
+    /**
+     * El día del vencimiento, `YYYY-MM-DD`. Lo pone el core; el servidor no
+     * lo manda.
+     */
+    dueDay?: string;
+    resolvedAt?: string;
+    /**
+     * El «dónde quedó» de la última sesión que la tocó.
+     */
+    handoff?: string;
+    handoffAt?: string;
+    handoffById?: string;
+    /**
+     * Cuánto puede hacer un agente solo: `manual`, `approve` o `auto`
+     * (command-and-control-501). El servidor la manda siempre.
+     */
+    autonomy?: string;
+    /**
+     * La meta de la que es pieza, si lo es (command-and-control-606).
+     */
+    goalId?: string;
+    /**
+     * Las rutas o módulos que la pieza declara tocar.
+     */
+    touches?: string[];
+    /**
+     * Quién fusionará su PR.
+     */
+    reviewerUserId?: string;
+    createdById?: string;
+    archivedAt?: string;
+}
+
+/**
  * Las preguntas que se le hacen a «Mi trabajo».
  */
 export type WorkLens = "assigned" | "created" | "watching" | "clients" | "all";
+
+/**
+ * Live documentation page returned by `GET /api/v1/docs/pages`.
+ */
+export interface DocPageHit {
+    id: string;
+    title?: string;
+    ownerKind?: string;
+    ownerId?: string;
+    ownerName?: string;
+    path?: string;
+    url?: string;
+}
+
+/**
+ * Live metadata for a documentation page linked from a task.
+ */
+export interface TaskDocPage {
+    pageId: string;
+    title?: string;
+    ownerKind?: string;
+    ownerId?: string;
+    path?: string;
+    url?: string;
+}
+
+/**
+ * Lo que contesta `GET /api/v1/task-lists/{id}/board`.
+ */
+export interface ListBoardData {
+    list: ListHead;
+    statuses?: TaskStatus[];
+    tasks?: TaskCard[];
+}
+
+/**
+ * Lo que se cambia de una tarea. Sólo viaja lo que se puso.
+ */
+export interface TaskPatch {
+    title?: string | null;
+    description?: string | null;
+    priority?: string | null;
+    due?: DueChange;
+    /**
+     * La lista entera de etiquetas; vacía las quita todas.
+     */
+    tagIds?: string[] | null;
+    /**
+     * La lista entera de responsables; vacía los quita todos.
+     */
+    assigneeIds?: string[] | null;
+    /**
+     * La lista entera de identidades de agente; vacía las quita todas.
+     */
+    agentIds?: string[] | null;
+    /**
+     * Llevarla a otra lista.
+     */
+    listId?: string | null;
+    /**
+     * El «dónde quedó», entero; vacío lo quita.
+     */
+    handoff?: string | null;
+    /**
+     * `internal` la retira de la vista del cliente; `public` se la enseña.
+     */
+    visibility?: string | null;
+}
+
+/**
+ * Lo que se edita de las reglas del canal, tal como está en las cajas.
+ */
+export interface ChannelRules {
+    name?: string;
+    perHour?: string;
+    perReporter?: string;
+    webhookUrl?: string;
+    webhookSecret?: string;
+}
+
+/**
+ * Lo que se manda al guardar. Omitir un campo lo deja como está.
+ */
+export interface ProjectPatch {
+    name?: string;
+    rateLimitPerHour?: number;
+    rateLimitPerReporterPerHour?: number;
+    webhookUrl?: string;
+    webhookSecret?: string;
+    defaultAssigneeUserId?: string;
+    listId?: string;
+    isActive?: boolean;
+    telemetryConfig?: unknown;
+}
+
+/**
+ * Lo que se manda al soltar: la columna de destino y sus vecinos.
+ */
+export interface MovePlan {
+    taskId: string;
+    statusId: string;
+    afterId: string | null;
+    beforeId: string | null;
+}
+
+/**
+ * Lo que se pinta de Actividad.
+ */
+export interface ActivityState {
+    orgId: string;
+    filter: ActivityFilter;
+    entries: ActivityEntry[];
+    hasMore: boolean;
+    loading: boolean;
+    /**
+     * Si ya llegó la primera página: sin ella, «nada todavía» sería mentira.
+     */
+    loaded: boolean;
+    error: string | null;
+    /**
+     * `error` whole: its code finds the phrase, its status says if it is the server.
+     */
+    failure: AskError | null;
+}
+
+/**
+ * Lo que se sabe del documento de un nodo sin cargarlo. Espejo de
+ * `domain.DocMark`.
+ */
+export interface DocMark {
+    /**
+     * Si hay algo escrito. Una portada vacía con páginas debajo **está**
+     * escrita: lo decide el servidor.
+     */
+    written?: boolean;
+    /**
+     * La línea que el documento fija sobre el tablero de su lista.
+     */
+    pinnedLine?: string;
+    /**
+     * Lleva demasiado sin que nadie lo confirme.
+     */
+    stale?: boolean;
+    maintainerId?: string;
+    maintainerName?: string;
+    reviewedAt?: string;
+    /**
+     * Si alguien pidió cambios y no se ha vuelto a pedir revisión.
+     */
+    changesRequested?: DocChangesRequested;
+    pages?: number;
+}
+
+/**
+ * Los cambios pedidos de un documento, como los dice el servidor fuera de
+ * él: en su marca del índice y en una de sus páginas. Espejo de
+ * `domain.DocChangesRequested`.
+ */
+export interface DocChangesRequested {
+    at: string;
+    byName?: string;
+    note?: string;
+}
+
+/**
+ * One typed link of a task. `rel` is `satisfies`, `planned_in` or `documents`.
+ */
+export interface TaskDocLink {
+    id: string;
+    rel: string;
+    pageId?: string;
+    tab?: string;
+    sectionId?: string;
+    ownerKind?: string;
+    ownerId?: string;
+    /**
+     * The current title and heading; a removed target keeps its last one.
+     */
+    title?: string;
+    heading?: string;
+    /**
+     * The requirement itself: only on `satisfies` links to a section, capped.
+     */
+    text?: string;
+    textTruncated?: boolean;
+    path?: string;
+    url?: string;
+    /**
+     * The version read when linking, or when last reviewed.
+     */
+    linkedHash?: string;
+    linkedAt?: string;
+    changed?: boolean;
+    removed?: boolean;
+    reviewedAt?: string;
+    reviewedBy?: string;
+    inherited?: boolean;
+    fromTaskId?: string;
+    fromTaskRef?: string;
+}
+
+/**
+ * Quién escribió un comentario: alguien del equipo, el cliente o el sistema.
+ * Espejo de `domain.AgentSignature`: lo escribió un agente con el token de
+ * `of`, y cuál, si lo dijo (command-and-control-522).
+ */
+export interface AgentSignature {
+    /**
+     * The token's own identity (`foundry-jose`); without one the comment is signed as its owner's agent.
+     */
+    name?: string;
+    of?: string;
+    role?: string;
+    model?: string;
+    session?: string;
+}
 
 /**
  * Quién está dentro. Espejo de `domain.Session` del backend.
@@ -69,6 +493,206 @@ export interface Session {
 }
 
 /**
+ * Quién está en un espacio. Espejo de `domain.SpacePerson`.
+ */
+export interface SpacePerson {
+    userId: string;
+    /**
+     * Para buscar, mencionar e identificar.
+     */
+    username: string;
+    /**
+     * Para enseñar. Puede faltar: quien pinte cae al usuario.
+     */
+    name?: string;
+}
+
+/**
+ * Qué parte de la actividad se pide. Vacío es toda la organización.
+ */
+export interface ActivityFilter {
+    /**
+     * `owner/repo`.
+     */
+    repo?: string;
+    deployableId?: string;
+}
+
+/**
+ * Qué se hace con el vencimiento en un cambio.
+ */
+export type DueChange = "keep" | { set: { day: string } } | "clear";
+
+/**
+ * Recorded outbound message tied to an approved `approve_message` request on a task.
+ */
+export interface OutboundMessage {
+    requestCode: string;
+    destination?: string;
+    destinationUrl?: string;
+    finalText?: string;
+    edited?: boolean;
+    approvedById?: string;
+    approvedBy?: string;
+    approvedAt?: string;
+    approvedVia?: string;
+    sentUrl?: string;
+    sentAt?: string;
+}
+
+/**
+ * The activity as a screen on the other side of a bridge paints it: with the
+ * attempts of a run already in one row.
+ */
+export interface ActivityView {
+    orgId: string;
+    filter: ActivityFilter;
+    rows: ActivityRow[];
+    /**
+     * The name of the service of the filter, if a row says it.
+     */
+    deployableName: string;
+    hasMore: boolean;
+    loading: boolean;
+    loaded: boolean;
+    error: string | null;
+    failure: AskError | null;
+}
+
+/**
+ * Todo lo que enseña el detalle de una tarea. Espejo de `domain.TaskDetail`.
+ *
+ * `telemetry` es el rastro de un reporte de fallo: un JSON sin forma fija,
+ * que aquí se guarda como texto y `telemetry_view` lee.
+ */
+export interface TaskDetail {
+    task: Task;
+    listName?: string;
+    spaceName?: string;
+    /**
+     * La columna en la que está.
+     */
+    status: TaskStatus;
+    tags?: TaskTag[];
+    assignees?: UserSummary[];
+    /**
+     * Las identidades de token a las que se asignó. Sin pintar todavía.
+     */
+    agents?: TaskAgent[];
+    comments?: TaskComment[];
+    attachments?: TaskAttachment[];
+    subtasks?: TaskCard[];
+    /**
+     * Si ésta es una subtarea, su madre.
+     */
+    parent?: TaskCard;
+    /**
+     * El número que ve el cliente (`portento-89`), si entró por su canal.
+     */
+    folio?: string;
+    projectSlug?: string;
+    /**
+     * Cómo se nombra en un commit para que cac la enlace (`proteus-12`).
+     */
+    ref?: string;
+    /**
+     * Las claves de fuera que nombra (`PROTEUS-165`).
+     */
+    keys?: string[];
+    /**
+     * De ésas, las que son su ticket.
+     */
+    tickets?: string[];
+    /**
+     * Quién escribió el «dónde quedó», con su nombre visible.
+     */
+    handoffBy?: string;
+    /**
+     * Si el «dónde quedó» lo escribió un agente con el token de `handoff_by`,
+     * cuál. Sin pintar todavía.
+     */
+    handoffAgent?: AgentSignature;
+    blockedBy?: TaskBlocker[];
+    decisions?: DecisionRef[];
+    git?: TaskGitLinks;
+    telemetry?: unknown;
+    pages?: TaskDocPage[];
+    outboundMessages?: OutboundMessage[];
+    /**
+     * Typed links to pages and sections (command-and-control-764).
+     */
+    links?: TaskDocLink[];
+    /**
+     * Linked requirements whose text did not fit under the total cap.
+     */
+    requirementsWithoutText?: number;
+}
+
+/**
+ * Un despliegue como lo enseña la actividad: con el servicio al que
+ * pertenece.
+ */
+export interface ActivityDeployment extends Deployment {
+    orgId?: string;
+    deployableName?: string;
+    deployableEnv?: string;
+    /**
+     * El run que lo disparó, si vino de la GitHub App.
+     */
+    workflowRunId?: string;
+}
+
+/**
+ * Un despliegue. El log no viene en el historial: llega por el stream o al
+ * pedir uno.
+ */
+export interface Deployment {
+    id?: string;
+    createdAt?: string;
+    deployableId?: string;
+    serverId?: string;
+    image?: string;
+    finalImage?: string;
+    previousImage?: string;
+    /**
+     * `user`, `ci` o `github`.
+     */
+    requestedBy?: string;
+    requestedByUserId?: string;
+    /**
+     * Sólo en el historial: el evento no lo trae.
+     */
+    requestedByName?: string | null;
+    status?: DeployStatus;
+    error?: string;
+    startedAt?: string | null;
+    finishedAt?: string | null;
+    rollbackOfId?: string;
+}
+
+/**
+ * Un espacio entero. Espejo de `domain.SpaceTree`.
+ */
+export interface SpaceTree {
+    id: string;
+    /**
+     * La clave con la que se nombran sus tareas (`command-and-control`).
+     */
+    key?: string;
+    orgId: string;
+    name: string;
+    color?: string;
+    projectId?: string;
+    /**
+     * `general` es la sala general de la organización: un canal, sin tareas.
+     */
+    kind?: string;
+    folders?: FolderTree[];
+    lists?: ListSummary[];
+    people?: SpacePerson[];
+}
+
+/**
  * Un evento del servidor, tal como llegó.
  */
 export interface ServerEvent {
@@ -80,6 +704,156 @@ export interface ServerEvent {
      * Casi siempre JSON, sin leer.
      */
     data: string;
+}
+
+/**
+ * Un intento de una ejecución de GitHub Actions (`domain.WorkflowRun`).
+ */
+export interface WorkflowRun {
+    id?: string;
+    orgId?: string;
+    repoFullName?: string;
+    runId?: number;
+    runAttempt?: number;
+    runNumber?: number;
+    workflowName?: string;
+    /**
+     * `.github/workflows/prod.yml`.
+     */
+    path?: string;
+    event?: string;
+    /**
+     * requested | queued | in_progress | waiting | pending | completed.
+     */
+    status?: string;
+    /**
+     * Sólo con `completed`.
+     */
+    conclusion?: string;
+    headSha?: string;
+    headBranch?: string;
+    commitTitle?: string;
+    actor?: string;
+    htmlUrl?: string;
+    /**
+     * El `created_at` del run en GitHub: ordena el feed y no se mueve.
+     */
+    occurredAt?: string;
+}
+
+/**
+ * Una carpeta: listas y más carpetas. Espejo de `domain.FolderTree`.
+ */
+export interface FolderTree {
+    id: string;
+    name: string;
+    folders?: FolderTree[];
+    lists?: ListSummary[];
+}
+
+/**
+ * Una columna a la que se podría mover la tarea abierta, y si se puede.
+ */
+export interface StatusOption {
+    status: TaskStatus;
+    /**
+     * Si la máquina de la tarea deja ir ahí desde donde está. Una que no se
+     * puede se enseña apagada: ofrecerla es un botón que contesta 409.
+     */
+    allowed: boolean;
+    /**
+     * Por qué no se puede, con el código del catálogo de errores
+     * (`bad-transition`, `subtasks-open`). Sin él, una opción apagada es un
+     * «no» que no dice por qué.
+     */
+    refusal?: string;
+}
+
+/**
+ * Una columna de una lista. Espejo de `domain.TaskStatus`.
+ */
+export interface TaskStatus {
+    id: string;
+    createdAt?: string;
+    updatedAt?: string;
+    listId?: string;
+    name: string;
+    color?: string;
+    /**
+     * `open`, `active` o `done`. `done` mete lo resuelto y lo cerrado en el
+     * mismo saco: para decidir se mira `status`.
+     */
+    kind?: string;
+    /**
+     * El estado crudo al que corresponde la columna.
+     */
+    status?: string;
+}
+
+/**
+ * Una decisión enlazada. Espejo de `domain.DecisionRef`.
+ */
+export interface DecisionRef {
+    id: string;
+    title: string;
+    ownerKind?: string;
+    ownerId?: string;
+    decidedAt?: string;
+    /**
+     * Con algo dentro, otra decisión la sustituyó.
+     */
+    supersededById?: string;
+}
+
+/**
+ * Una identidad de token en una tarea (`domain.TaskAgent`): el nombre del
+ * agente y de quién es el token.
+ */
+export interface TaskAgent {
+    id: string;
+    name: string;
+    ownerId?: string;
+    ownerName?: string;
+}
+
+/**
+ * Una lista de tareas, con sus cuentas. Espejo de `domain.ListSummary`.
+ */
+export interface ListSummary {
+    id: string;
+    name: string;
+    openCount?: number;
+    /**
+     * Si la lista es el canal de un cliente, cuál: lo ve alguien de fuera.
+     */
+    projectId?: string;
+    taskCount?: number;
+}
+
+/**
+ * Una línea del feed: o un run (con los despliegues que disparó) o un
+ * despliegue suelto. `at` es por lo que van ordenadas.
+ */
+export interface ActivityEntry {
+    /**
+     * `run` o `deployment`.
+     */
+    kind?: string;
+    at?: string;
+    run?: WorkflowRun | null;
+    deployments?: ActivityDeployment[];
+    deployment?: ActivityDeployment | null;
+}
+
+/**
+ * Una línea tal como se pinta: los intentos de un mismo run, juntos.
+ */
+export interface ActivityRow {
+    entry: ActivityEntry;
+    /**
+     * Los intentos anteriores del mismo run, del primero al penúltimo.
+     */
+    earlier: WorkflowRun[];
 }
 
 /**
@@ -107,6 +881,59 @@ export interface Organization {
      * «no la han puesto»: entonces «hoy» es el de quien mira.
      */
     timezone?: string;
+}
+
+/**
+ * Una persona, lo justo para enseñarla. Espejo de `domain.UserSummary`.
+ */
+export interface UserSummary {
+    id: string;
+    /**
+     * Para buscar, mencionar e identificar.
+     */
+    username: string;
+    /**
+     * Para enseñar. Puede faltar: quien pinte cae al usuario.
+     */
+    name?: string;
+}
+
+/**
+ * Una rama, una PR o un commit enlazado. Espejo de `domain.TaskGitLink`.
+ */
+export interface TaskGitLink {
+    id: string;
+    createdAt?: string;
+    updatedAt?: string;
+    itemId?: string;
+    repoId?: number;
+    repoFullName?: string;
+    /**
+     * `branch`, `pr` o `commit`.
+     */
+    kind: string;
+    /**
+     * El nombre de la rama, el número de la PR o el sha del commit.
+     */
+    key: string;
+    title?: string;
+    htmlUrl?: string;
+    authorLogin?: string;
+    state?: string;
+    headBranch?: string;
+    baseBranch?: string;
+    headSha?: string;
+    via?: string;
+    mergedAt?: string;
+    /**
+     * En una PR fusionada, el login de GitHub de quien la fusionó.
+     */
+    mergedByLogin?: string;
+    occurredAt?: string;
+    /**
+     * En un commit, la release en la que salió.
+     */
+    releasedIn?: ReleaseRef;
 }
 
 /**
@@ -176,6 +1003,66 @@ export interface OpenTask {
 }
 
 /**
+ * Una tarea por crear.
+ */
+export interface NewTask {
+    title?: string;
+    description?: string | null;
+    priority?: string | null;
+    dueDay?: string | null;
+    assigneeIds?: string[];
+    /**
+     * Con esto nace como subtarea de ésa.
+     */
+    parentId?: string | null;
+    /**
+     * `internal` o `public`, sólo cuando alguien eligió: sin esto decide el
+     * servidor, que en la lista de un cliente es «la ve».
+     */
+    visibility?: string | null;
+    /**
+     * La columna donde nace (sin ella, la primera de la lista).
+     */
+    statusId?: string | null;
+}
+
+/**
+ * Una tarjeta: una subtarea, o la tarea madre. Espejo de `domain.TaskCard`.
+ */
+export interface TaskCard {
+    id: string;
+    seq: number;
+    title: string;
+    priority?: string;
+    /**
+     * En qué columna está. El estado sale de la columna, no de aquí.
+     */
+    statusId?: string;
+    dueAt?: string;
+    hasDescription?: boolean;
+    commentCount?: number;
+    attachmentCount?: number;
+    subtaskCount?: number;
+    subtaskDone?: number;
+    tags?: TaskTag[];
+    assignees?: UserSummary[];
+    updatedAt?: string;
+    category?: string;
+    area?: string;
+    createdAt?: string;
+    /**
+     * Qué máquina la gobierna: `client` o `internal`.
+     */
+    flow?: string;
+    git?: GitSummary;
+    keys?: string[];
+    /**
+     * Who its open requests wait for: the «waiting on…» mark of the card.
+     */
+    waitingOn?: string[];
+}
+
+/**
  * What `GET /api/v1/me/brief` answers.
  */
 export interface Brief {
@@ -188,11 +1075,32 @@ export interface Brief {
 }
 
 /**
+ * What a comment also leaves in the decisions of the project.
+ */
+export interface NewDecision {
+    title: string;
+    body: string;
+    tag: string;
+}
+
+/**
  * What the server answered. An error status is an answer too.
  */
 export interface ReplyView {
     status: number;
     body: string;
+}
+
+/**
+ * Which tasks point at a page or tab, section by section. A section with an
+ * empty list is one no task covers.
+ */
+export interface DocCoverage {
+    pageId?: string;
+    tab?: string;
+    title?: string;
+    tasks?: CoverageTask[];
+    sections?: CoverageSection[];
 }
 
 /**
@@ -202,6 +1110,16 @@ export interface ReplyView {
 export interface SessionView {
     session: Session | null;
     accessToken: string | null;
+}
+
+/**
+ * Why something asked was not done: the `code` a catalogue finds its phrase
+ * by, and the phrase of the server for a code nobody knows.
+ */
+export interface AskError {
+    code: string;
+    status: number;
+    message: string;
 }
 
 /**
@@ -289,6 +1207,39 @@ export interface ConnectionState {
     lastError?: string | null;
 }
 
+export interface CoverageSection {
+    sectionId: string;
+    heading?: string;
+    level?: number;
+    tasks?: CoverageTask[];
+}
+
+export interface CoverageTask {
+    linkId: string;
+    rel: string;
+    taskId: string;
+    ref?: string;
+    title?: string;
+    status?: string;
+    changed?: boolean;
+}
+
+export interface ListHead {
+    id: string;
+    name: string;
+}
+
+export interface OpenListState {
+    listId: string | null;
+    board: ListBoardData | null;
+    loading: boolean;
+    error: string | null;
+    /**
+     * `error` whole: its code finds the phrase, its status says if it is the server.
+     */
+    failure: AskError | null;
+}
+
 export interface OrgsState {
     orgs: Organization[];
     currentOrgId: string | null;
@@ -296,9 +1247,81 @@ export interface OrgsState {
     error: string | null;
 }
 
-export type CoreEvent = { kind: "session"; state: SessionView } | { kind: "orgs"; state: OrgsState } | { kind: "myWork"; state: MyWorkState } | { kind: "connection"; state: ConnectionState } | { kind: "server"; state: ServerEvent };
+export interface TaskState {
+    /**
+     * La tarea que está abierta, aunque todavía no haya llegado.
+     */
+    taskId: string | null;
+    detail: TaskDetail | null;
+    /**
+     * Las columnas de su lista, en su orden.
+     */
+    statuses: StatusOption[];
+    /**
+     * Las etiquetas de su organización: las que se le pueden poner.
+     */
+    tags: TaskTag[];
+    /**
+     * El equipo de su organización: a quién se le puede dar.
+     */
+    team: UserSummary[];
+    /**
+     * Las identidades de agente que sus dueños, miembros de la organización,
+     * ofrecen: a quién más se le puede dar.
+     */
+    agents: TaskAgent[];
+    loading: boolean;
+    error: string | null;
+    /**
+     * `error` whole: its code finds the phrase, its status says if it is the server.
+     */
+    failure?: AskError | null;
+    /**
+     * Si el detalle que no cargó quedó anotado como tarjeta en cac.
+     */
+    crash: Filed;
+}
+
+export interface TreeState {
+    /**
+     * Los espacios que se pintan: sin la sala general.
+     */
+    spaces: SpaceTree[];
+    /**
+     * De qué organización es lo cargado.
+     */
+    orgId: string | null;
+    loading: boolean;
+    error: string | null;
+    /**
+     * Qué nodos tienen documento, por su clave (`doc_key`).
+     */
+    docMarks?: Record<string, DocMark>;
+    /**
+     * Lo que alguien abrió (`true`) o cerró (`false`) a mano en esta
+     * organización, por id de nodo. Lo demás sigue la regla de `tree_rows`.
+     */
+    decided?: Record<string, boolean>;
+    /**
+     * The organization's general room: a channel with no tasks, so it is not
+     * among `spaces`. For whoever lists the channels from the tree.
+     */
+    general?: SpaceTree | null;
+    /**
+     * `error` whole: its code finds the phrase, its status says if it is the server.
+     */
+    failure?: AskError | null;
+}
+
+export type CoreEvent = { kind: "session"; state: SessionView } | { kind: "orgs"; state: OrgsState } | { kind: "myWork"; state: MyWorkState } | { kind: "tree"; state: TreeState } | { kind: "openList"; state: OpenListState } | { kind: "task"; state: TaskState } | { kind: "activity"; state: ActivityView | null } | { kind: "connection"; state: ConnectionState } | { kind: "server"; state: ServerEvent };
+
+export type DeployStatus = "queued" | "running" | "succeeded" | "failed" | "rolled_back" | "unknown";
+
+export type NodeKind = "space" | "folder" | "list";
 
 export type ScopeKind = "space" | "folder" | "list";
+
+export type TaskAsk = { ask: "loadTree"; orgId: string } | { ask: "createSpace"; name: string } | { ask: "openGeneralRoom" } | { ask: "createNode"; parent: NodeKind; parentId: string; kind: NodeKind; name: string } | { ask: "renameNode"; kind: NodeKind; id: string; name: string } | { ask: "setSpaceColor"; id: string; color: string } | { ask: "setSpaceKey"; id: string; key: string } | { ask: "deleteNode"; kind: NodeKind; id: string } | { ask: "stepNode"; kind: NodeKind; id: string; up: boolean } | { ask: "dropNode"; kind: NodeKind; id: string; targetKind: NodeKind; targetId: string; at: DropWhere } | { ask: "sortChildren"; kind: NodeKind; id: string } | { ask: "duplicateFolder"; id: string } | { ask: "moveToSpace"; kind: NodeKind; id: string; spaceId: string } | { ask: "channel"; kind: NodeKind; id: string } | { ask: "bindChannel"; kind: NodeKind; id: string; name: string; projectId: string } | { ask: "openChannel"; spaceId: string } | { ask: "updateChannel"; kind: NodeKind; id: string; rules: ChannelRules } | { ask: "rotateChannelKey"; kind: NodeKind; id: string } | { ask: "projects"; orgId: string } | { ask: "createProject"; orgId: string; name: string } | { ask: "updateProject"; id: string; patch: ProjectPatch } | { ask: "rotateProjectKey"; id: string } | { ask: "deleteProject"; id: string } | { ask: "selectList"; listId?: string | null } | { ask: "refreshBoard" } | { ask: "moveTask"; plan: MovePlan } | { ask: "dropOnStatus"; taskId: string; status: string } | { ask: "columns"; listId: string } | { ask: "setDueDay"; taskId: string; day?: string | null } | { ask: "openTask"; taskId: string } | { ask: "closeTask" } | { ask: "refreshTask" } | { ask: "createTask"; listId: string; task: NewTask } | { ask: "updateTask"; taskId: string; patch: TaskPatch } | { ask: "deleteTask"; taskId: string } | { ask: "addComment"; taskId: string; body: string; visibility?: string | null; decision?: NewDecision | null } | { ask: "editComment"; commentId: string; body: string } | { ask: "deleteComment"; commentId: string } | { ask: "deleteAttachment"; attachmentId: string } | { ask: "linkPullRequest"; url: string } | { ask: "createTag"; orgId: string; name: string; color: string } | { ask: "setTagColor"; id: string; color: string } | { ask: "people"; orgId: string } | { ask: "transitions" } | { ask: "openActivity"; orgId: string; filter: ActivityFilter } | { ask: "moreActivity" } | { ask: "collections" } | { ask: "collection"; id: string } | { ask: "createCollection"; name: string; orgId?: string | null } | { ask: "renameCollection"; id: string; name: string; description: string } | { ask: "deleteCollection"; id: string } | { ask: "saveCollection"; id: string; nodes: unknown[]; now: boolean } | { ask: "collectionShares"; id: string } | { ask: "shareCollection"; id: string; username: string; permission: string } | { ask: "unshareCollection"; id: string; userId: string } | { ask: "heard"; event: string; data: string } | { ask: "caughtUp" };
 
 
 /**
@@ -307,12 +1330,16 @@ export type ScopeKind = "space" | "folder" | "list";
 export class CacCore {
     free(): void;
     [Symbol.dispose](): void;
+    activity(): ActivityView | null;
+    /**
+     * What it answers depends on what is asked; most answer `null`.
+     */
+    askTasks(ask: TaskAsk): Promise<unknown>;
     connection(): ConnectionState;
     /**
      * Only if what is there does not answer the question already.
      */
     ensureMyWork(orgId?: string | null): Promise<void>;
-    forgetTask(taskId: string): void;
     /**
      * Today's brief comes in the state of my work.
      */
@@ -333,6 +1360,7 @@ export class CacCore {
      * paint.
      */
     constructor(baseUrl: string, onEvent: (event: CoreEvent) => void);
+    openList(): OpenListState;
     /**
      * Opens the event stream and brings what someone who is in needs.
      */
@@ -355,11 +1383,6 @@ export class CacCore {
      * show of it. `false` if it is not one of theirs, as far as is known.
      */
     setCurrentOrg(orgId: string): boolean;
-    /**
-     * Paints a new due date before the server answers; gives back the one
-     * there was, to undo it.
-     */
-    setDueLocal(taskId: string, dueAt?: string | null): string | undefined;
     setMyWorkIncludeClosed(on: boolean): void;
     setMyWorkLens(lens: WorkLens): void;
     setMyWorkScope(scope: WorkScope | null): void;
@@ -375,6 +1398,11 @@ export class CacCore {
      * not one of theirs, or something half written is holding it back.
      */
     switchOrg(orgId: string): Promise<boolean>;
+    task(): TaskState;
+    /**
+     * What there is now of each piece, for whoever starts listening late.
+     */
+    tree(): TreeState;
     updateSession(session: Session): void;
 }
 
@@ -414,9 +1442,10 @@ export interface InitOutput {
     readonly __wbg_intounderlyingbytesource_free: (a: number, b: number) => void;
     readonly __wbg_intounderlyingsink_free: (a: number, b: number) => void;
     readonly __wbg_intounderlyingsource_free: (a: number, b: number) => void;
+    readonly caccore_activity: (a: number) => any;
+    readonly caccore_askTasks: (a: number, b: any) => any;
     readonly caccore_connection: (a: number) => any;
     readonly caccore_ensureMyWork: (a: number, b: number, c: number) => any;
-    readonly caccore_forgetTask: (a: number, b: number, c: number) => void;
     readonly caccore_loadBrief: (a: number) => any;
     readonly caccore_loadMyWork: (a: number, b: number, c: number) => any;
     readonly caccore_loadOrgs: (a: number) => any;
@@ -426,13 +1455,13 @@ export interface InitOutput {
     readonly caccore_me: (a: number) => any;
     readonly caccore_myWork: (a: number) => any;
     readonly caccore_new: (a: number, b: number, c: any) => [number, number, number];
+    readonly caccore_openList: (a: number) => any;
     readonly caccore_openWorkspace: (a: number) => any;
     readonly caccore_orgs: (a: number) => any;
     readonly caccore_refresh: (a: number, b: number, c: number) => any;
     readonly caccore_request: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => any;
     readonly caccore_session: (a: number) => any;
     readonly caccore_setCurrentOrg: (a: number, b: number, c: number) => number;
-    readonly caccore_setDueLocal: (a: number, b: number, c: number, d: number, e: number) => [number, number];
     readonly caccore_setMyWorkIncludeClosed: (a: number, b: number) => void;
     readonly caccore_setMyWorkLens: (a: number, b: any) => [number, number];
     readonly caccore_setMyWorkScope: (a: number, b: any) => [number, number];
@@ -441,6 +1470,8 @@ export interface InitOutput {
     readonly caccore_startStream: (a: number) => void;
     readonly caccore_stopStream: (a: number) => void;
     readonly caccore_switchOrg: (a: number, b: number, c: number) => any;
+    readonly caccore_task: (a: number) => any;
+    readonly caccore_tree: (a: number) => any;
     readonly caccore_updateSession: (a: number, b: any) => [number, number];
     readonly intounderlyingbytesource_autoAllocateChunkSize: (a: number) => number;
     readonly intounderlyingbytesource_cancel: (a: number) => void;

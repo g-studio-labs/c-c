@@ -8,9 +8,11 @@
 
 use std::sync::{Arc, OnceLock};
 
-use cac_core::{Config, Core, FileStorage, Listener, MyWorkState, Session, WorkLens, WorkScope};
+use cac_core::{ActivityState, ActivityView, Config, Core, FileStorage, Listener, MyWorkState, OpenListState, Session, TaskState, TreeState, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::tasks_bridge;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
 pub const SESSION_EVENT: &str = "core://session";
@@ -75,6 +77,22 @@ impl Listener for Forward {
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
     }
+
+    fn tree_changed(&self, state: TreeState) {
+        let _ = self.app.emit(tasks_bridge::TREE_EVENT, state);
+    }
+
+    fn open_list_changed(&self, state: OpenListState) {
+        let _ = self.app.emit(tasks_bridge::OPEN_LIST_EVENT, state);
+    }
+
+    fn task_changed(&self, state: TaskState) {
+        let _ = self.app.emit(tasks_bridge::TASK_EVENT, state);
+    }
+
+    fn activity_changed(&self, state: Option<ActivityState>) {
+        let _ = self.app.emit(tasks_bridge::ACTIVITY_EVENT, state.map(ActivityView::from));
+    }
 }
 
 /// Arranca el core y devuelve la sesión que hubiera guardada.
@@ -87,6 +105,7 @@ pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) ->
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
         let mut config = Config::new(base_url);
         config.client = Some("desktop".to_string());
+        config.live_counts = true;
         config.device = Some(cac_core::Device {
             kind: "desktop".into(),
             name: String::new(),
@@ -213,27 +232,4 @@ pub async fn mywork_ensure_loaded(slot: State<'_, CoreSlot>, org_id: Option<Stri
 pub async fn mywork_set_watching(slot: State<'_, CoreSlot>, task_id: String, on: bool) -> Result<(), String> {
     let core = slot.get()?.clone();
     core.my_work().set_watching(&task_id, on).await.map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn mywork_forget(slot: State<'_, CoreSlot>, task_id: String) -> Result<(), String> {
-    slot.get()?.my_work().forget(&task_id);
-    Ok(())
-}
-
-#[tauri::command]
-pub fn mywork_set_due_local(
-    slot: State<'_, CoreSlot>,
-    task_id: String,
-    due_at: Option<String>,
-) -> Result<Option<String>, String> {
-    Ok(slot.get()?.my_work().set_due_local(&task_id, due_at))
-}
-
-/// `async` aunque no espere nada: la recarga con respiro se lanza con
-/// `tokio::spawn`, y un comando síncrono corre fuera del runtime de tokio.
-#[tauri::command]
-pub async fn mywork_task_event(slot: State<'_, CoreSlot>, task_id: String, new: bool) -> Result<(), String> {
-    slot.get()?.my_work().task_event(&task_id, new);
-    Ok(())
 }

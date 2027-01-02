@@ -421,7 +421,6 @@ export interface UpdateTaskPayload {
   title?: string;
   description?: string;
   priority?: TaskPriority;
-  startAt?: string | null;
   dueAt?: string | null;
   /**
    * Quita el vencimiento (#95). `dueAt: null` no lo hacía: el servidor lo lee
@@ -430,11 +429,8 @@ export interface UpdateTaskPayload {
   clearDueAt?: boolean;
   /** Reemplaza el «dónde quedó». Vacío lo quita. */
   handoff?: string;
-  /** Las tareas de las que depende, por id o referencia; la lista entera. */
-  blockedBy?: string[];
   tagIds?: string[];
   assigneeIds?: string[];
-  archived?: boolean;
   /**
    * Show the item to the client whose channel this list belongs to, or take it
    * back.

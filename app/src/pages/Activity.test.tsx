@@ -12,8 +12,8 @@ import { MemoryRouter } from "react-router-dom";
  * que no está en la página.
  */
 
-const { get } = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("@/lib/api", () => ({ api: { get } }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 const { openUrl } = vi.hoisted(() => ({ openUrl: vi.fn() }));
 // Abrir fuera pasa por `lib/platform` (escritorio o navegador); aquí se mira
 // que se pida, no cómo se abre.
@@ -39,9 +39,10 @@ const dep = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function feed(items: unknown[], hasMore = false) {
-  get.mockResolvedValue({ success: true, data: { items, hasMore } });
-}
+/** Lo que el core tiene de la actividad, ya agrupado por intentos. */
+const feed = (rows: unknown[], hasMore = false) =>
+  useActivityStore.setState({ rows: rows as never, hasMore, loading: false, error: null });
+const questions = () => ask.mock.calls.map(([question]) => question);
 
 const mount = (url = "/activity") =>
   render(
@@ -51,8 +52,9 @@ const mount = (url = "/activity") =>
   );
 
 beforeEach(() => {
-  useActivityStore.setState({ orgId: null, filter: {}, entries: [], hasMore: false, loading: false, error: null });
-  get.mockReset();
+  feed([]);
+  ask.mockReset();
+  ask.mockResolvedValue(null);
   openUrl.mockReset();
 });
 afterEach(cleanup);
@@ -60,8 +62,8 @@ afterEach(cleanup);
 describe("la actividad", () => {
   it("un run terminado dice cómo acabó; uno en curso, cómo va", async () => {
     feed([
-      { kind: "run", at: "2026-10-04T10:00:00Z", run: run() },
-      { kind: "run", at: "2026-10-04T09:00:00Z", run: run({ id: "r-0", runId: 8, status: "in_progress", conclusion: "", commitTitle: "chore" }) },
+      { entry: { kind: "run", at: "2026-10-04T10:00:00Z", run: run(), deployments: [] }, earlier: [] },
+      { entry: { kind: "run", at: "2026-10-04T09:00:00Z", run: run({ id: "r-0", runId: 8, status: "in_progress", conclusion: "", commitTitle: "chore" }), deployments: [] }, earlier: [] },
     ]);
     mount();
     expect(await screen.findByText(/^(failed|falló)$/i)).toBeTruthy();
@@ -73,18 +75,16 @@ describe("la actividad", () => {
   it("el filtro de la URL llega a la petición, y se puede quitar", async () => {
     feed([]);
     mount("/activity?repo=dwit%2Fapi");
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(String(get.mock.calls[0][0])).toContain("repo=dwit%2Fapi");
+    await waitFor(() => expect(questions()).toEqual([{ ask: "openActivity", orgId: "org-1", filter: { repo: "dwit/api", deployableId: "" } }]));
     expect(await screen.findByText(/dwit\/api/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /(clear filter|quitar el filtro)/i }));
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    expect(String(get.mock.calls[1][0])).not.toContain("repo=");
+    await waitFor(() => expect(questions().slice(-1)[0]).toEqual({ ask: "openActivity", orgId: "org-1", filter: { repo: "", deployableId: "" } }));
   });
 
   it("abre el run en GitHub sólo si el enlace es de GitHub", async () => {
     feed([
-      { kind: "run", at: "2026-10-04T10:00:00Z", run: run() },
-      { kind: "run", at: "2026-10-04T09:00:00Z", run: run({ id: "r-x", runId: 7, htmlUrl: "https://evil.example/" }) },
+      { entry: { kind: "run", at: "2026-10-04T10:00:00Z", run: run(), deployments: [] }, earlier: [] },
+      { entry: { kind: "run", at: "2026-10-04T09:00:00Z", run: run({ id: "r-x", runId: 7, htmlUrl: "https://evil.example/" }), deployments: [] }, earlier: [] },
     ]);
     mount();
     const buttons = await screen.findAllByRole("button", { name: /(open the run on github|abrir la ejecución en github)/i });
@@ -94,7 +94,7 @@ describe("la actividad", () => {
   });
 
   it("el deploy que disparó un run cuelga de él, con su estado", async () => {
-    feed([{ kind: "run", at: "2026-10-04T10:00:00Z", run: run({ conclusion: "success" }), deployments: [dep()] }]);
+    feed([{ entry: { kind: "run", at: "2026-10-04T10:00:00Z", run: run({ conclusion: "success" }), deployments: [dep()] }, earlier: [] }]);
     mount();
     const chip = await screen.findByText(/→ api · prod/);
     expect(chip.closest("a")?.getAttribute("href")).toBe("/servers/srv-1/services");
@@ -102,7 +102,7 @@ describe("la actividad", () => {
   });
 
   it("la fila que pide el enlace se resalta; si no está, se dice", async () => {
-    feed([{ kind: "run", at: "2026-10-04T10:00:00Z", run: run() }]);
+    feed([{ entry: { kind: "run", at: "2026-10-04T10:00:00Z", run: run(), deployments: [] }, earlier: [] }]);
     mount("/activity?run=r-1");
     const row = (await screen.findByText("Deploy")).closest("li")!;
     expect(row.className).toContain("ring-2");
@@ -113,26 +113,20 @@ describe("la actividad", () => {
   });
 
   it("«cargar más» pide la siguiente página", async () => {
-    feed([{ kind: "deployment", at: "2026-10-04T10:05:00Z", deployment: dep() }], true);
+    feed([{ entry: { kind: "deployment", at: "2026-10-04T10:05:00Z", deployment: dep() }, earlier: [] }], true);
     mount();
     const more = await screen.findByRole("button", { name: /(load more|cargar más)/i });
-    feed([], false);
     fireEvent.click(more);
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
-    expect(String(get.mock.calls[1][0])).toContain("beforeId=d-1");
+    await waitFor(() => expect(questions().slice(-1)[0]).toEqual({ ask: "moreActivity" }));
   });
 });
 
-// Tres intentos del mismo run, una fila: la del último, con los anteriores
-// debajo. Y un enlace al intento 2 resalta esa fila. Mutantes: tres filas;
-// no enseñar los anteriores; no resaltar por un intento antiguo.
+// Agruparlos lo hace el core (`core/src/activity.rs`); aquí, que se pinten en
+// una fila y que un enlace al intento 2 la resalte.
 describe("los intentos de un run", () => {
   it("salen en una fila, con los anteriores debajo", async () => {
-    feed([
-      { kind: "run", at: "2026-10-07T20:53:50Z", run: run({ id: "a3", runId: 77, runAttempt: 3, conclusion: "success" }) },
-      { kind: "run", at: "2026-10-07T20:48:07Z", run: run({ id: "a2", runId: 77, runAttempt: 2, conclusion: "failure" }) },
-      { kind: "run", at: "2026-10-07T20:38:47Z", run: run({ id: "a1", runId: 77, runAttempt: 1, conclusion: "success" }) },
-    ]);
+    const attempt = (id: string, runAttempt: number) => run({ id, runId: 77, runAttempt, conclusion: "success" });
+    feed([{ entry: { kind: "run", at: "2026-10-07T20:53:50Z", run: attempt("a3", 3), deployments: [] }, earlier: [attempt("a1", 1), attempt("a2", 2)] }]);
     const { container } = mount("/activity?run=a2");
     await screen.findByText(/(intento 3|attempt 3)/i);
     expect(container.querySelectorAll("ul > li").length).toBe(1);

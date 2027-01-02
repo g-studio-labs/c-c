@@ -1,6 +1,6 @@
-import { StrictMode } from "react";
+import i18next from "i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 
 /**
  * Un fallo tiene que decir qué pasó y dejar rastro.
@@ -11,24 +11,19 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
  * notificación apuntó a él.
  */
 
-const { fileCrash, estado } = vi.hoisted(() => ({
-  fileCrash: vi.fn(),
+const { estado } = vi.hoisted(() => ({
   estado: {
     current: {
       openTaskId: "item-99",
       detail: null as unknown,
       loadingDetail: false,
       detailError: null as string | null,
+      detailFiled: "No",
       closeTask: () => {},
     },
   },
 }));
 
-vi.mock("@/lib/file-crash", () => ({
-  fileCrash,
-  signature: (t: string) => `crash-${t}`,
-  rutaActual: () => "/tasks",
-}));
 vi.mock("@/store/tasks.store", () => ({
   useTasksStore: (sel: (s: Record<string, unknown>) => unknown) =>
     sel(estado.current as unknown as Record<string, unknown>),
@@ -43,12 +38,12 @@ vi.mock("@/components/PromptDialog", () => ({ usePrompt: () => async () => "" })
 const { default: TaskDetailDrawer } = await import("@/components/TaskDetailDrawer");
 
 beforeEach(() => {
-  fileCrash.mockResolvedValue("done");
   estado.current = {
     openTaskId: "item-99",
     detail: null,
     loadingDetail: false,
     detailError: null,
+    detailFiled: "No",
     closeTask: () => {},
   };
 });
@@ -63,41 +58,16 @@ describe("cuando una tarjeta no abre", () => {
     expect(screen.queryByText("Could not load this task.")).toBeNull();
   });
 
-  it("levanta la tarjeta en cac, con la firma del motivo", async () => {
+  // La tarjeta la levanta el core, una por motivo (`core/src/file_crash.rs`).
+  // Aquí se dice cómo fue: un fallo que no se pudo anotar no se da por anotado.
+  it.each([
+    ["Filing", "common:crash.filing"],
+    ["Done", "common:crash.filed"],
+    ["Failed", "common:crash.failed"],
+  ] as const)("dice si quedó anotado: %s", (filed, phrase) => {
     estado.current.detailError = "list not found";
+    estado.current.detailFiled = filed;
     render(<TaskDetailDrawer />);
-    await waitFor(() => expect(fileCrash).toHaveBeenCalledTimes(1));
-    const arg = fileCrash.mock.calls[0][0];
-    // Del motivo y no del id: cuarenta reportes rotos por lo mismo son un
-    // problema, no cuarenta tarjetas.
-    expect(arg.key).toBe("crash-detail-failed: list not found");
-    expect(arg.description).toContain("item-99");
-  });
-
-  it("no ficha dos veces el mismo fallo", async () => {
-    estado.current.detailError = "list not found";
-    const { rerender } = render(<TaskDetailDrawer />);
-    await waitFor(() => expect(fileCrash).toHaveBeenCalledTimes(1));
-    rerender(<TaskDetailDrawer />);
-    rerender(<TaskDetailDrawer />);
-    expect(fileCrash).toHaveBeenCalledTimes(1);
-  });
-
-  /**
-   * Y tampoco bajo StrictMode, que monta, desmonta y vuelve a montar.
-   *
-   * Es el único caso donde el guarda por `ref` hace algo que las dependencias
-   * del efecto no hacen ya — y la app corre con StrictMode puesto, así que en
-   * desarrollo cada fallo levantaría dos tarjetas sin él.
-   */
-  it("ni bajo StrictMode", async () => {
-    estado.current.detailError = "list not found";
-    render(
-      <StrictMode>
-        <TaskDetailDrawer />
-      </StrictMode>,
-    );
-    await waitFor(() => expect(fileCrash).toHaveBeenCalled());
-    expect(fileCrash).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(i18next.t(phrase))).toBeTruthy();
   });
 });

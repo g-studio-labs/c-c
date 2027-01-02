@@ -638,7 +638,7 @@ function OrgSection({
     });
     if (!name) return;
     try {
-      await createCollection(name, "", orgId);
+      await createCollection(name, orgId);
       toast.success(`Created "${name}" in ${orgName}`);
     } catch (e) {
       toast.error("Could not create collection", {

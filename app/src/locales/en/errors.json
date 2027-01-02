@@ -432,5 +432,13 @@
   "member-not-found": "That person is no longer in the group.",
   "group-in-person": "Who is in a private group is decided in person, not with a token.",
   "attachment-unavailable": "This file is not available.",
-  "not-in-group": "You are no longer in that group."
+  "not-in-group": "You are no longer in that group.",
+  "empty-name": "Write a name.",
+  "name-too-long": "That name is too long.",
+  "invalid-space-key": "Use lowercase letters, numbers and hyphens, starting each word with a letter. “cac” is taken.",
+  "no-organization": "Pick an organization first.",
+  "node-gone": "That is no longer in the tree.",
+  "folder-has-folders": "This folder has folders inside. Deleting it would leave them out of the tree, with their lists and tasks: delete the inner ones first.",
+  "column-missing": "That list has no column for that status.",
+  "invalid-due-day": "That date is not valid."
 }

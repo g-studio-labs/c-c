@@ -15,14 +15,12 @@ import type { MessageKey } from "@/lib/i18n";
 
 import { STATUS_LABEL_KEYS, normalizeStatus } from "@/types/report";
 import { core } from "@/lib/core/bridge";
+import { ask } from "@/lib/core/tasks";
 import { nombreDe } from "@/lib/nombres";
 import { useAuthStore } from "@/store/auth.store";
 import { useCalls, type CallKnock } from "@/store/calls.store";
 import { useDeploymentsStore, type DeployLogEvent } from "@/store/deployments.store";
-import { useActivityStore } from "@/store/activity.store";
 import type { Deployment, ImageBuild } from "@/types/deploy";
-import type { WorkflowRun } from "@/types/activity";
-import { useReportsStore } from "@/store/reports.store";
 import { useTasksStore } from "@/store/tasks.store";
 import { useChatStore } from "@/store/chat.store";
 import { useDMStore } from "@/store/dm.store";
@@ -320,10 +318,6 @@ export function useReportEvents() {
      * foco a la ventana ni una vez.
      */
     const refresh = () => {
-      const store = useReportsStore.getState();
-      store.fetchReports();
-      if (store.selectedId) store.refreshDetail();
-
       const chat = useChatStore.getState();
       void chat.fetchUnread();
       // Sólo el canal que está a la vista: recargar los demás sería pedir el
@@ -381,19 +375,18 @@ export function useReportEvents() {
       // cortes son razones para **no interrumpirte**, no para dejar la campana
       // sin actualizar.
       if (tocaLaCampana(event, data)) releerBandeja();
+      // Las tareas y la Actividad las lleva el core. Donde el stream es suyo ya
+      // lo oyó; en el escritorio, que tiene el suyo, se le pasa.
+      if (!core.stream && /^(task:|ci:run$|deploy:status$)/.test(event)) {
+        void ask({ ask: "heard", event, data }).catch(() => {});
+      }
       switch (event) {
         // Un deploy avanza: lo cuenta el agente del servidor, y aquí se funde
-        // con el historial y el log que haya en pantalla, y con la Actividad.
+        // con el historial y el log que haya en pantalla.
         case "deploy:status": {
-          const dep = parse(data) as unknown as Deployment;
-          useDeploymentsStore.getState().onStatus(dep);
-          useActivityStore.getState().onDeployStatus(dep);
+          useDeploymentsStore.getState().onStatus(parse(data) as unknown as Deployment);
           break;
         }
-        // Un run del CI de un repo de la org, en el estado que esté (R9).
-        case "ci:run":
-          useActivityStore.getState().onRun(parse(data) as unknown as WorkflowRun);
-          break;
         case "deploy:log":
           useDeploymentsStore.getState().onLog(parse(data) as unknown as DeployLogEvent);
           break;
@@ -482,46 +475,6 @@ export function useReportEvents() {
         case "repo-docs:changed": {
           const p = parse(data) as { spaceId?: string; repoId?: string };
           if (p.spaceId && p.repoId) useRepoDocs.getState().refreshRepo(p.spaceId, Number(p.repoId));
-          break;
-        }
-        case "task:new":
-        case "task:update":
-        case "task:move":
-        case "task:delete":
-        case "task:comment":
-        // Una PR, una rama o un commit de GitHub se enlazó o cambió de estado:
-        // el chip de la tarjeta y el panel «Desarrollo» de la tarea abierta.
-        case "task:git": {
-          // Task board changes ride the same org-scoped stream. Refetch only when
-          // the event belongs to the list currently on screen — a busy org would
-          // otherwise reload the board on every unrelated card someone touches.
-          const p = parse(data) as { listId?: string; taskId?: string };
-          const store = useTasksStore.getState();
-          // Lo borrado se quita **antes** de mirar la lista en pantalla: «My
-          // work» junta tareas de todas las listas, así que un borrado en otra
-          // le dejaría la fila puesta y sólo al abrirla se sabría que ya no
-          // está. Es local y barato — la fila no puede seguir existiendo.
-          if (event === "task:delete" && p.taskId) {
-            useMyWorkStore.getState().olvidar(p.taskId);
-          } else if (p.taskId) {
-            // Lo demás —mover, asignar, cambiar prioridad— también le importa a
-            // «My work», que junta tareas de todas las listas. Antes se quedaba
-            // fuera porque el corte de abajo mira la lista en pantalla y esta
-            // vista no tiene ninguna.
-            useMyWorkStore.getState().refrescarSiEsNuestra(p.taskId, event === "task:new");
-          }
-          // Y los contadores del árbol, que no dependen de qué tablero mires:
-          // mover cinco tarjetas a Hecho cambia el «12 abiertas» de esa lista
-          // estés donde estés.
-          store.marcarArbolViejo();
-          if (!store.activeListId) return;
-          if (p.listId && p.listId !== store.activeListId) return;
-          store.refreshBoard();
-          // refreshOpenTask, never openTask: this fires on anyone's edit to any
-          // card in the list, so blanking `detail` here would unmount the open
-          // drawer — and the description someone is writing in it — because a
-          // colleague moved an unrelated card.
-          if (store.openTaskId) store.refreshOpenTask();
           break;
         }
         // Una reacción no es un mensaje: no avisa, no suma no leídos ni deja
@@ -886,6 +839,7 @@ export function useReportEvents() {
             // por el detalle de que faltaban mensajes.
             if (volvio(s === "open" ? "open" : s === "connecting" ? "connecting" : "down")) {
               refresh();
+              void ask({ ask: "caughtUp" }).catch(() => {});
             }
 
             // Rust stops retrying on an auth failure — retrying with the same

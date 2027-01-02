@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 
 /**
- * Lo que «Mi trabajo» le pide al servidor desde el calendario
+ * Lo que «Mi trabajo» pide desde el calendario
  * (command-and-control-337).
  *
  * El calendario se sustituye por un doble que guarda lo que recibe: lo que se
- * prueba aquí es la costura, qué llega al servidor al quitar o poner una
- * fecha. Rotura que atrapa: quitar la fecha con `dueAt: null`, que el servidor
- * lee como «no tocar», y la fecha volvía a salir al recargar (#95).
+ * prueba aquí es la costura, qué se le pide al core al quitar o poner una
+ * fecha. Que quitarla sea `clearDueAt` (#95), que se vea al instante y que
+ * vuelva si el servidor no la acepta lo prueba él (`core/tests/mywork.rs`).
  */
-const { patch, calendar, row, served } = vi.hoisted(() => ({
-  patch: vi.fn(),
+const { ask, calendar, row, served } = vi.hoisted(() => ({
+  ask: vi.fn(),
   // Lo que contesta «mi trabajo» al cargar: la página pide la lista al montar.
   served: { tasks: [] as unknown[] },
   calendar: { props: null as null | Record<string, unknown> },
@@ -25,9 +25,10 @@ vi.mock("@/lib/api", () => ({
     ),
     post: vi.fn(),
     delete: vi.fn(),
-    patch,
+    patch: vi.fn(),
   },
 }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 vi.mock("@/components/tasks/NewTaskRow", () => ({
   default: (props: Record<string, unknown>) => {
     row.props = props;
@@ -54,7 +55,7 @@ const task = {
 };
 
 beforeEach(() => {
-  patch.mockResolvedValue({ success: true, data: null });
+  ask.mockResolvedValue(null);
   useTasksStore.setState({ tree: [] } as never);
   useOrgsStore.setState({ currentOrgId: "org-1" } as never);
   served.tasks = [task];
@@ -62,7 +63,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
-  patch.mockReset();
+  ask.mockReset();
   calendar.props = null;
   row.props = null;
 });
@@ -84,19 +85,14 @@ const mount = async () => {
 };
 
 describe("el calendario de «Mi trabajo»", () => {
-  it("quitar la fecha manda clearDueAt, no dueAt: null", async () => {
+  it("quitar la fecha y ponerla piden ese cambio de día", async () => {
     const props = await mount();
     props.onUnschedule("t1");
-    await waitFor(() => expect(patch).toHaveBeenCalled());
-    const body = patch.mock.calls[0][1] as Record<string, unknown>;
-    expect(body).toEqual({ clearDueAt: true });
-  });
-
-  it("poner fecha manda ese día a medianoche UTC", async () => {
-    const props = await mount();
     props.onSchedule("t1", "2026-11-20");
-    await waitFor(() => expect(patch).toHaveBeenCalled());
-    expect((patch.mock.calls[0][1] as { dueAt: string }).dueAt).toBe("2026-11-20T00:00:00.000Z");
+    expect(ask.mock.calls.map(([question]) => question).filter((question) => question.ask === "setDueDay")).toEqual([
+      { ask: "setDueDay", taskId: "t1", day: null },
+      { ask: "setDueDay", taskId: "t1", day: "2026-11-20" },
+    ]);
   });
 
   it("le da el carril: lo que no tiene fecha va en `undated`", async () => {
@@ -106,29 +102,6 @@ describe("el calendario de «Mi trabajo»", () => {
     useMyWorkStore.setState({ tasks: served.tasks as never });
     await mount();
     await waitFor(() => expect((calendar.props as { undated: unknown[] }).undated).toHaveLength(1));
-  });
-
-  /**
-   * Optimista (command-and-control-338): la tarjeta se mueve al soltarla, y
-   * vuelve si el servidor no lo acepta. Roturas que atrapa: esperar al
-   * servidor para moverla, y dejarla en el día equivocado cuando falla.
-   */
-  it("mover una fecha se ve al instante, y vuelve si el servidor falla", async () => {
-    let fail: (e: Error) => void = () => {};
-    patch.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
-    const props = await mount();
-    props.onSchedule("t1", "2026-11-20");
-    const due = () => useMyWorkStore.getState().tasks.find((x) => x.id === "t1")?.dueAt;
-    expect(due()).toBe("2026-11-20T00:00:00.000Z");
-    fail(new Error("409"));
-    await waitFor(() => expect(due()).toBe("2026-11-12T00:00:00.000Z"));
-  });
-
-  it("y quitarla también: sale del día al instante", async () => {
-    patch.mockReturnValueOnce(new Promise(() => {}));
-    const props = await mount();
-    props.onUnschedule("t1");
-    expect(useMyWorkStore.getState().tasks.find((x) => x.id === "t1")?.dueAt).toBeNull();
   });
 
   it("«+ Nueva tarea para este día» abre la fila con ese día", async () => {

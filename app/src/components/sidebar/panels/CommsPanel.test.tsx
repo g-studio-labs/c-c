@@ -17,6 +17,8 @@ const { api, watchOccupancy, stopWatching } = vi.hoisted(() => ({
   watchOccupancy: vi.fn(),
   stopWatching: vi.fn(),
 }));
+const { ask } = vi.hoisted(() => ({ ask: vi.fn() }));
+vi.mock("@/lib/core/tasks", async (original) => ({ ...(await original<object>()), ask }));
 vi.mock("@/lib/api", () => ({ api, apiUrl: (p: string) => p }));
 vi.mock("@/store/voice-occupancy", () => ({ watchOccupancy }));
 
@@ -46,16 +48,17 @@ const mount = () =>
     </MemoryRouter>,
   );
 
+const peopleAsked = () => ask.mock.calls.map(([question]) => question).filter((question) => question.ask === "people").map((question) => question.orgId);
 const calls = (prefix: string) => api.get.mock.calls.filter(([u]) => String(u).startsWith(prefix));
 
 beforeEach(() => {
   watchOccupancy.mockReturnValue(stopWatching);
+  ask.mockReset();
+  ask.mockImplementation(async (question: { ask: string; orgId?: string }) =>
+    question.ask === "people" ? (PEOPLE[question.orgId ?? ""] ?? []) : null,
+  );
   api.get.mockImplementation(async (url: string) => {
     if (url.startsWith("/api/v1/dm")) return { success: true, data: CONVERSATIONS };
-    if (url.startsWith("/api/v1/users/search")) {
-      const org = new URLSearchParams(url.split("?")[1] ?? "").get("orgId") ?? "";
-      return { success: true, data: PEOPLE[org] ?? [] };
-    }
     return { success: true, data: [] };
   });
   useTasksStore.setState({
@@ -83,7 +86,7 @@ describe("el panel de Comunicación", () => {
 
   it("pide conversaciones y gente una vez, y otra al cambiar de org", async () => {
     const { rerender } = mount();
-    await waitFor(() => expect(calls("/api/v1/users/search")).toHaveLength(1));
+    await waitFor(() => expect(peopleAsked()).toEqual(["org-1"]));
     expect(calls("/api/v1/dm")).toHaveLength(1);
     expect(usePeopleStore.getState().byOrg["org-1"]).toHaveLength(1);
 

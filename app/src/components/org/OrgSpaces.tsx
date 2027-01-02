@@ -71,7 +71,7 @@ export default function OrgSpaces({ canManage = false }: { canManage?: boolean }
     if (!nombre?.trim()) return;
     setCreando(true);
     try {
-      await createSpace(orgId, nombre.trim());
+      await createSpace(nombre.trim());
     } catch (e) {
       toast.error(t("common:misc.errCreateSpace"), {
         description: e instanceof Error ? e.message : String(e),

@@ -1,8 +1,7 @@
 import { create } from "zustand";
-import { api } from "@/lib/api";
+import { ask } from "@/lib/core/tasks";
 import { useAuthStore } from "@/store/auth.store";
 import { useOrgsStore } from "@/store/orgs.store";
-import type { APIResponse } from "@/types/auth";
 
 export interface Person {
   id: string;
@@ -48,12 +47,8 @@ export const usePeopleStore = create<PeopleState>((set, get) => ({
   fetchPeople: async (orgId) => {
     const org = orgId ?? useOrgsStore.getState().currentOrgId;
     if (!org) return;
-    // An empty query asks for the org's people; the endpoint refuses an
-    // organization the caller doesn't belong to.
-    const res = await api.get<APIResponse<Person[]>>(
-      `/api/v1/users/search?q=&orgId=${encodeURIComponent(org)}&limit=50`,
-    );
-    set((s) => ({ byOrg: { ...s.byOrg, [org]: res.data ?? [] } }));
+    const people = await ask<Person[]>({ ask: "people", orgId: org });
+    set((s) => ({ byOrg: { ...s.byOrg, [org]: people } }));
   },
 
   current: () => {
