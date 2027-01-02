@@ -75,6 +75,10 @@ impl Listener for Forward {
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
     }
+
+    fn library_changed(&self, state: cac_core::LibraryChange) {
+        let _ = self.app.emit(crate::library_bridge::LIBRARY_EVENT, state);
+    }
 }
 
 /// Arranca el core y devuelve la sesión que hubiera guardada.

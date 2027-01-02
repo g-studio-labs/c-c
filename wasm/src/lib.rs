@@ -6,6 +6,7 @@
 //! come out of the Rust ones (`tsify`); none is written by hand.
 
 pub mod events;
+pub mod library;
 pub mod storage;
 
 use std::rc::Rc;

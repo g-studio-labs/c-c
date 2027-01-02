@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use cac_core::{ConnectionState, Core, Listener, MyWorkState, OrgsState, ServerEvent, Session};
+use cac_core::{ConnectionState, Core, LibraryChange, Listener, MyWorkState, OrgsState, ServerEvent, Session};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
 use serde::Serialize;
@@ -34,6 +34,7 @@ pub enum CoreEvent {
     Session(SessionView),
     Orgs(OrgsState),
     MyWork(MyWorkState),
+    Library(LibraryChange),
     Connection(ConnectionState),
     /// An event of the server, as it came. What it changes in the core comes
     /// on its own.
@@ -83,6 +84,9 @@ impl Listener for Forward {
     }
     fn my_work_changed(&self, state: MyWorkState) {
         self.send(|_| Some(CoreEvent::MyWork(state)));
+    }
+    fn library_changed(&self, state: LibraryChange) {
+        self.send(|_| Some(CoreEvent::Library(state)));
     }
     fn connection_changed(&self, state: ConnectionState) {
         self.send(|_| Some(CoreEvent::Connection(state)));

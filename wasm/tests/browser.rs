@@ -375,3 +375,24 @@ async fn a_refused_token_is_renewed_for_whose_it_was() {
     assert_eq!(ana.core.refresh("of-someone-else".into()).await, None);
     assert_eq!(server("refused", "stats").await["refreshes"], 1);
 }
+
+/// What was written with no network in an earlier version is sent by this one,
+/// and what waits in this one can be sent by the earlier one: same place, same
+/// shape.
+#[wasm_bindgen_test]
+async fn the_notes_that_wait_survive_publishing_and_going_back() {
+    drop(signed_in("notes").await);
+    let waiting = json!({ "a": { "body": "offline", "baseHash": "h1", "queuedAt": 1_767_000_000_000_i64 } });
+    let tree = json!([{ "id": "a", "title": "Alpha", "position": 0 }]);
+    let old = json!({ "state": { "tree": tree, "activeId": null, "detail": { "note": { "id": "a" } }, "pendingWrites": waiting }, "version": 1 });
+    storage().set_item("cac-notes", &old.to_string()).unwrap();
+
+    let ana = tab("notes");
+    let notes = plain(ana.core.library()).as_array().unwrap().iter().find(|piece| piece["part"] == "notes").unwrap()["state"].clone();
+    assert_eq!((&notes["pendingWrites"]["a"]["body"], &notes["tree"][0]["title"], &notes["detail"]), (&json!("offline"), &json!("Alpha"), &Value::Null));
+
+    let close = js_sys::JSON::parse(r#"{"ask":"closeNote","turn":1767000000001}"#).unwrap();
+    assert_eq!(plain(ana.core.library_ask(close).await.unwrap())["error"], Value::Null);
+    let kept: Value = serde_json::from_str(&storage().get_item("cac-notes").unwrap().unwrap()).unwrap();
+    assert_eq!((&kept["version"], &kept["state"]["pendingWrites"], &kept["state"]["owner"]), (&json!(2), &waiting, &json!("id-ana")));
+}

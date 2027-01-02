@@ -8,6 +8,15 @@
 
 export type ReadableStreamType = "bytes";
 /**
+ * A failure with its `code`, which is what a screen can tell apart.
+ */
+export interface LibraryError {
+    code: string;
+    status: number;
+    message: string;
+}
+
+/**
  * A qué ha acotado el árbol esta vista, si a algo.
  */
 export interface WorkScope {
@@ -20,6 +29,15 @@ export interface WorkScope {
      * sin sello un ámbito no se tiraría nunca al cambiar de organización.
      */
     orgId: string | null;
+}
+
+/**
+ * A save that lost to another device: the text went to a page of its own.
+ */
+export interface LibraryNoteConflict {
+    noteId: string;
+    conflictId: string;
+    conflictTitle: string;
 }
 
 /**
@@ -40,9 +58,23 @@ export interface TaskTag {
 }
 
 /**
+ * Everything that can be asked for.
+ *
+ * `turn` goes with what changes what is being looked at. The screen shows
+ * that at once and numbers it; the state says which number it already counts
+ * with, so that one told from before does not take the screen back.
+ */
+export type LibraryAsk = { ask: "loadNotes" } | { ask: "openNote"; id: string; turn: number } | { ask: "closeNote"; turn: number } | { ask: "createNote"; parentId: string | null; title: string } | { ask: "renameNote"; id: string; title: string } | { ask: "toggleNoteFavorite"; id: string } | { ask: "saveNote"; id: string; body: string; from: string | null; turn: number } | { ask: "drainNotes" } | { ask: "dismissNoteConflict" } | { ask: "deleteNote"; id: string } | { ask: "loadNoteTrash" } | { ask: "restoreNote"; id: string } | { ask: "purgeNote"; id: string } | { ask: "emptyNoteTrash" } | { ask: "dropNote"; id: string; target: string; at: LibraryDrop } | { ask: "stepNote"; id: string; up: boolean } | { ask: "findNotes"; query: string } | { ask: "adoptNotes"; record: unknown } | { ask: "loadDocMarks"; orgId: string } | { ask: "openDoc"; owner: LibraryOwner; turn: number } | { ask: "closeDoc"; turn: number } | { ask: "patchDoc"; owner: LibraryOwner; fields: unknown } | { ask: "saveDocTab"; owner: LibraryOwner; tab: string; body: string; baseHash: string | null } | { ask: "appendToDocTab"; owner: LibraryOwner; tab: string; text: string } | { ask: "addDecision"; owner: LibraryOwner; decision: unknown } | { ask: "linkDecision"; decisionId: string; taskIds: string[]; sectionIds: string[] } | { ask: "unlinkDecision"; decisionId: string; linkId: string } | { ask: "docTabVersions"; owner: LibraryOwner; tab: string } | { ask: "restoreDocTab"; owner: LibraryOwner; versionId: string } | { ask: "findDocSections"; orgId: string; query: string } | { ask: "findDocs"; orgId: string | null; query: string } | { ask: "findDocPages"; orgId: string; query: string } | { ask: "loadPages"; owner: LibraryOwner } | { ask: "peekPages"; owner: LibraryOwner } | { ask: "enterPages"; owner: LibraryOwner; turn: number } | { ask: "leavePages"; turn: number } | { ask: "openPage"; owner: LibraryOwner; pageId: string; turn: number } | { ask: "closePage"; turn: number } | { ask: "createPage"; owner: LibraryOwner; parentId: string | null; title: string } | { ask: "savePage"; owner: LibraryOwner; pageId: string; title: string | null; body: string | null; baseHash: string | null } | { ask: "movePage"; owner: LibraryOwner; pageId: string; to: LibraryMove } | { ask: "dropPage"; owner: LibraryOwner; pageId: string; target: string; at: LibraryDrop } | { ask: "trashPage"; owner: LibraryOwner; pageId: string } | { ask: "loadPageTrash"; owner: LibraryOwner } | { ask: "restorePage"; owner: LibraryOwner; pageId: string } | { ask: "pageVersions"; owner: LibraryOwner; pageId: string } | { ask: "restorePageVersion"; owner: LibraryOwner; pageId: string; versionId: string } | { ask: "loadRepoDocs"; spaceId: string; force: boolean } | { ask: "openRepoDoc"; id: string; turn: number } | { ask: "closeRepoDoc"; turn: number } | { ask: "findRepoDoc"; orgId: string | null; url: string } | { ask: "forgetRepoLinks" } | { ask: "repoDocsChanged"; spaceId: string; repoId: number };
+
+/**
  * Las preguntas que se le hacen a «Mi trabajo».
  */
 export type WorkLens = "assigned" | "created" | "watching" | "clients" | "all";
+
+/**
+ * One piece of the library, whole.
+ */
+export type LibraryChange = { part: "notes"; state: LibraryNotes } | { part: "document"; state: LibraryDocument } | { part: "marks"; state: LibraryMarks } | { part: "pages"; state: LibraryPages } | { part: "repo"; state: LibraryRepo };
 
 /**
  * Quién está dentro. Espejo de `domain.Session` del backend.
@@ -69,6 +101,53 @@ export interface Session {
 }
 
 /**
+ * Text that has not reached the server.
+ */
+export interface PendingWrite {
+    body: string;
+    baseHash: string;
+    queuedAt: number;
+}
+
+/**
+ * The new place of a page, as the server takes it.
+ */
+export interface LibraryMove {
+    /**
+     * `null` is the front page, and has to be said.
+     */
+    parentId: string | null;
+    afterId?: string;
+    beforeId?: string;
+}
+
+/**
+ * The node a document hangs from.
+ */
+export interface LibraryOwner {
+    kind: LibraryOwnerKind;
+    id: string;
+}
+
+/**
+ * The pages of the open document, and a copy to paint of the others seen.
+ * Only `tree` is ever changed: a page created from the branch of another
+ * document would end up in this one.
+ */
+export interface LibraryPages {
+    revision: number;
+    turn: number;
+    owner: LibraryOwner | null;
+    tree: DocPageItem[];
+    activePageId: string | null;
+    view: unknown;
+    loadingPage: boolean;
+    trash: DocPageItem[];
+    loadingTrash: boolean;
+    pagesByOwner: Record<string, DocPageItem[]>;
+}
+
+/**
  * Un evento del servidor, tal como llegó.
  */
 export interface ServerEvent {
@@ -80,6 +159,42 @@ export interface ServerEvent {
      * Casi siempre JSON, sin leer.
      */
     data: string;
+}
+
+/**
+ * Una fila del navegador: sin cuerpo, para que listar todo el árbol cueste
+ * poco. Espejo de `domain.NoteTreeItem`.
+ */
+export interface NoteTreeItem {
+    id: string;
+    parentId?: string | null;
+    /**
+     * Su puesto entre hermanas. Puede haber huecos.
+     */
+    position?: number;
+    title?: string;
+    hasBody?: boolean;
+    favorite?: boolean;
+}
+
+/**
+ * Una fila del árbol, sin cuerpo. Espejo de `domain.DocPageTreeItem`.
+ */
+export interface DocPageItem {
+    id: string;
+    /**
+     * Sin madre cuelga de la portada.
+     */
+    parentId?: string;
+    rank?: string;
+    title?: string;
+    hasBody?: boolean;
+    updatedAt?: string;
+    /**
+     * Sólo en la papelera, que aquí todavía no se enseña.
+     */
+    deletedAt?: string;
+    subpages?: number;
 }
 
 /**
@@ -188,11 +303,40 @@ export interface Brief {
 }
 
 /**
+ * What came of asking, with the state it left: whoever waits for it does not
+ * have to wait for the notice too.
+ */
+export interface LibraryAnswer {
+    value: unknown;
+    error: LibraryError | null;
+    /**
+     * How the last request went: its status, 0 if the server was not
+     * reached, nothing if none was made.
+     */
+    reached: number | null;
+    state: LibraryChange[];
+}
+
+/**
  * What the server answered. An error status is an answer too.
  */
 export interface ReplyView {
     status: number;
     body: string;
+}
+
+/**
+ * Where something lands relative to what it was dropped on.
+ */
+export type LibraryDrop = "before" | "after" | "inside";
+
+/**
+ * Which nodes have something written, for the tree and the index.
+ */
+export interface LibraryMarks {
+    revision: number;
+    orgId: string | null;
+    marks: Record<string, unknown>;
 }
 
 /**
@@ -289,6 +433,47 @@ export interface ConnectionState {
     lastError?: string | null;
 }
 
+export interface LibraryDocument {
+    revision: number;
+    turn: number;
+    owner: LibraryOwner | null;
+    /**
+     * As the server sent it: the document, its tabs, its decisions.
+     */
+    doc: unknown;
+    loading: boolean;
+}
+
+export interface LibraryNotes {
+    revision: number;
+    turn: number;
+    tree: NoteTreeItem[];
+    loadingTree: boolean;
+    error: LibraryError | null;
+    activeId: string | null;
+    /**
+     * As the server sent it, with the text that is still waiting on top.
+     */
+    detail: unknown;
+    loadingDetail: boolean;
+    savedAt: number | null;
+    pendingWrites: Record<string, PendingWrite>;
+    conflictNotice: LibraryNoteConflict | null;
+    trash: unknown[];
+    loadingTrash: boolean;
+}
+
+export interface LibraryRepo {
+    revision: number;
+    turn: number;
+    bySpace: Record<string, unknown>;
+    open: unknown;
+    /**
+     * By GitHub address; `null` is one that is not there.
+     */
+    byUrl: Record<string, unknown>;
+}
+
 export interface OrgsState {
     orgs: Organization[];
     currentOrgId: string | null;
@@ -296,7 +481,9 @@ export interface OrgsState {
     error: string | null;
 }
 
-export type CoreEvent = { kind: "session"; state: SessionView } | { kind: "orgs"; state: OrgsState } | { kind: "myWork"; state: MyWorkState } | { kind: "connection"; state: ConnectionState } | { kind: "server"; state: ServerEvent };
+export type CoreEvent = { kind: "session"; state: SessionView } | { kind: "orgs"; state: OrgsState } | { kind: "myWork"; state: MyWorkState } | { kind: "library"; state: LibraryChange } | { kind: "connection"; state: ConnectionState } | { kind: "server"; state: ServerEvent };
+
+export type LibraryOwnerKind = "space" | "folder" | "list";
 
 export type ScopeKind = "space" | "folder" | "list";
 
@@ -313,6 +500,12 @@ export class CacCore {
      */
     ensureMyWork(orgId?: string | null): Promise<void>;
     forgetTask(taskId: string): void;
+    /**
+     * It never throws for what the server says: that comes in `error`, along
+     * with the state it left.
+     */
+    libraryAsk(ask: LibraryAsk): Promise<LibraryAnswer>;
+    library(): LibraryChange[];
     /**
      * Today's brief comes in the state of my work.
      */
@@ -417,6 +610,8 @@ export interface InitOutput {
     readonly caccore_connection: (a: number) => any;
     readonly caccore_ensureMyWork: (a: number, b: number, c: number) => any;
     readonly caccore_forgetTask: (a: number, b: number, c: number) => void;
+    readonly caccore_library: (a: number) => any;
+    readonly caccore_libraryAsk: (a: number, b: any) => any;
     readonly caccore_loadBrief: (a: number) => any;
     readonly caccore_loadMyWork: (a: number, b: number, c: number) => any;
     readonly caccore_loadOrgs: (a: number) => any;
