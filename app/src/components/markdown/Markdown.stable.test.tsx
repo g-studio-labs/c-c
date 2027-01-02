@@ -1,6 +1,7 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, render } from "@testing-library/react";
 
+vi.mock("@/lib/pdf", () => ({ openPdf: vi.fn(() => new Promise(() => {})), drawPage: vi.fn() }));
 import Markdown from "@/components/markdown/Markdown";
 
 afterEach(cleanup);
