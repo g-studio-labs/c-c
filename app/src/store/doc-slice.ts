@@ -44,8 +44,10 @@ export function docActions(set: (part: Partial<TasksState>) => void, get: () => 
       // de la org en pantalla. Si el servidor dice otra, manda la suya.
       const orgId = useOrgsStore.getState().currentOrgId ?? "";
       turn = nextTurn();
-      // Showing a document replaces the board, so the open task drawer goes too.
-      set({ activeDoc: { kind, id, name, orgId }, doc: null, loadingDoc: true, openTaskId: null, detail: null });
+      // Showing a document replaces the board, so the open task drawer goes too:
+      // for the core as well, or the next change of that task brings it back.
+      if (get().openTaskId) get().closeTask();
+      set({ activeDoc: { kind, id, name, orgId }, doc: null, loadingDoc: true });
       try {
         await askLibrary({ ask: "openDoc", owner: { kind, id }, turn });
       } catch (e) {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { answers, asked, say } from "@/test-core";
+import { answerTasks } from "@/test-tasks";
 
 /**
  * Las tareas en la web: el store es un espejo del core en Rust.
@@ -58,6 +59,16 @@ describe("lo que cuenta el core", () => {
     say({ kind: "task", state: task(null) });
     expect(now().activeListId).toBeNull();
     expect(now().openTaskId).toBeNull();
+  });
+
+  it("abrir un documento suelta la tarea abierta, y un cambio de ella no la trae de vuelta", async () => {
+    answerTasks({ t1: { task: { id: "t1", listId: "l1", orgId: "o1" } } });
+    await now().openTask("t1");
+    expect(now().openTaskId).toBe("t1");
+    await now().openDoc("list", "l1", "Docs");
+    say({ kind: "task", state: (answers.task as () => never)() });
+    expect(now().openTaskId).toBeNull();
+    expect(now().activeDoc?.id).toBe("l1");
   });
 
   it("al salir la persona se va el tablero, pero no en qué lista estaba", () => {
