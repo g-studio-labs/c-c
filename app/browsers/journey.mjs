@@ -205,6 +205,12 @@ const publicOnly = {
     await browser.open(`${server.url}/app/download`);
     await seen("the page", `${anyOf("lead", "download")}.some((text) => document.body.innerText.includes(text)) && !(${old})`);
   },
+  // The one public page that needs the core: nobody inside is asked to let in
+  // someone whose call is going to break.
+  async "the door of a call tells it too"() {
+    await browser.open(`${server.url}/app/join#made-up.invite`);
+    await seen("the notice", `${q('[role="alert"]')} && ${old}`);
+  },
 };
 const nothing = {
   async "it is told that the browser is too old, and there is no blank page"() {

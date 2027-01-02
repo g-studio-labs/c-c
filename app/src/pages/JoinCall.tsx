@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Circle, Loader2, Mic, MicOff, PhoneCall, Video, VideoOff } from "lucide-react";
 
 import { Brand } from "@/components/brand/Brand";
+import { CoreNotice } from "@/components/CoreNotice";
 import MicLevel from "@/components/voice/MicLevel";
 import VoiceStage from "@/components/voice/VoiceStage";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { codigoDe } from "@/lib/api";
 import { tokenFromHash } from "@/lib/call-link";
+import { unfitBrowser } from "@/lib/core/fits";
 import { useT } from "@/lib/i18n";
 import { phraseFor } from "@/lib/server-errors";
 import { cn } from "@/lib/utils";
@@ -51,7 +53,16 @@ function guardar(store: Storage | undefined, k: string, v: string) {
   }
 }
 
+/**
+ * A guest needs no account, but the call is the core's: in a browser where it
+ * breaks (`docs/web-browsers.md`) that is said before asking to be let in.
+ */
 export default function JoinCall() {
+  const [unfit] = useState(unfitBrowser);
+  return unfit ? <CoreNotice unfit={unfit} /> : <GuestDoor />;
+}
+
+function GuestDoor() {
   const { t } = useT();
   const [token] = useState(() => tokenFromHash(window.location.hash));
   const [info, setInfo] = useState<PublicCallInvite | null>(null);

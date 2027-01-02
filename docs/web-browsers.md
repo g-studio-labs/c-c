@@ -12,8 +12,9 @@ funciona, qué pasa por debajo y cómo se comprueba. Consultado el 2 de enero de
 | Chrome y Edge | **119** (31-oct-2023) | 111 |
 | Firefox | **128** (9-jul-2024) | 128 |
 
-¹ Un documento compartido, entrar a una llamada con invitación, las ligas del
-correo y las descargas. No usan el core.
+¹ Un documento compartido, las ligas del correo y las descargas. No usan el
+core. **Entrar a una llamada con invitación sí**: la página es pública, pero la
+llamada va por el core y pide la columna «Todo».
 
 En iPhone el motor es el del sistema: hace falta **iOS 17.4**, que tienen del
 [iPhone XR, XS y SE de 2.ª generación en adelante](https://support.apple.com/guide/iphone/iphone-models-compatible-with-ios-17-iphe3fa5df43/17.0/ios/17.0).
@@ -25,6 +26,7 @@ En uno anterior, como mucho, las páginas públicas.
   antes que la app, porque un Safari anterior a 16.4 no llega a leerla.
 - Si pinta pero no puede con el core, lo dice `CoreGate` y **no lo arranca**.
   También si WebAssembly está apagado. Y si sólo falló la descarga, «Reintentar».
+- A un invitado se lo dice `JoinCall` al abrir el enlace, antes de pedir entrar.
 
 ## De dónde sale cada número
 
