@@ -292,7 +292,7 @@ func TestATokenStreamIsNotPresence(t *testing.T) {
 
 	var seen atomic.Int32
 	hub := events.NewHub()
-	h := NewEventsHandler(hub, func(string) { seen.Add(1) }, newMemJournal(hub))
+	h := NewEventsHandler(hub, func(string, []string) { seen.Add(1) }, newMemJournal(hub))
 	r, cancel := openStream(t, h, goodToken, "")
 	if r.status != http.StatusOK {
 		t.Fatalf("status %d", r.status)

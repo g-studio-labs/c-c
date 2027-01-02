@@ -160,7 +160,7 @@ var patAuth PATAuthenticator
 // seenRecorder notes that an account is around. Optional: set at wiring time,
 // and absent in the tests that build the middleware on its own — which is why
 // this is a function and not a repository handle.
-type SeenRecorder func(userID string)
+type SeenRecorder func(userID string, orgIDs []string)
 
 var seenRecorder SeenRecorder
 
@@ -279,7 +279,7 @@ func AuthMiddleware(next http.Handler) http.Handler {
 		// access token path: a token is a machine, and "when was this person
 		// last around" is a question about people.
 		if seenRecorder != nil {
-			seenRecorder(claims.UserID)
+			seenRecorder(claims.UserID, claims.OrgIDs())
 		}
 
 		// Por dónde entró la escritura. Se lee aquí y no en cada handler porque
