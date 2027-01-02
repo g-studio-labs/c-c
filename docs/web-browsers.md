@@ -110,7 +110,7 @@ browsers/run-local.sh 1.25.2 webkit -- --expect nothing       # 16.0
 sin lo que pone Apple, y en otro procesador. Avisa pronto; no es la prueba final.
 
 **Safari de verdad** corre en una Mac de GitHub con `web-browsers.yml`, sólo a
-mano o al subir una rama `safari-run/<algo>`. La Mac no compila nada. Trae
+mano, sobre la rama que se elija. La Mac no compila nada. Trae
 [Safari 27.2](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md)
 y es `macos-15` y no `macos-latest`, porque en ésa Safari
 [no dibuja la página](https://github.com/actions/runner-images/issues/15474) y

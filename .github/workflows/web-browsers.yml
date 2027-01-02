@@ -3,17 +3,14 @@ name: web-browsers
 # The web app in the real Safari of a Mac. Only on purpose, never for a push to
 # a pull request or to main: the minutes of a Mac are the dearest ones.
 #
-#   by hand               Actions › web-browsers › Run workflow (once it is in main)
-#   before that           push a branch called `safari-run/<whatever>`
+#   by hand               Actions › web-browsers › Run workflow, on any branch
 #
-# No other workflow listens to those branches. Linux compiles and the Mac only
+# Linux compiles and the Mac only
 # opens Safari, with what it already has installed. Firefox and Playwright's
 # WebKit are run on a laptop (`app/browsers/run-local.sh`), not here.
 # See docs/web-browsers.md.
 on:
   workflow_dispatch:
-  push:
-    branches: ["safari-run/**"]
 
 permissions:
   contents: read
