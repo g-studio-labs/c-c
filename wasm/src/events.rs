@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use cac_core::comms_page::CommsEvent;
+use cac_core::{Announcement, CommsState, InboxState, RequestsState, ThreadState, WallState};
 use cac_core::{ConnectionState, Core, Listener, MyWorkState, OrgsState, ServerEvent, Session};
 use js_sys::Function;
 use send_wrapper::SendWrapper;
@@ -35,6 +37,7 @@ pub enum CoreEvent {
     Orgs(OrgsState),
     MyWork(MyWorkState),
     Connection(ConnectionState),
+    Comms(CommsEvent),
     /// An event of the server, as it came. What it changes in the core comes
     /// on its own.
     Server(ServerEvent),
@@ -86,6 +89,24 @@ impl Listener for Forward {
     }
     fn connection_changed(&self, state: ConnectionState) {
         self.send(|_| Some(CoreEvent::Connection(state)));
+    }
+    fn comms_changed(&self, _: CommsState) {
+        self.send(|slot| slot.borrow().as_ref().map(|core| CoreEvent::Comms(CommsEvent::Lists(core.comms().view()))));
+    }
+    fn thread_changed(&self, state: ThreadState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Thread(state))));
+    }
+    fn inbox_changed(&self, state: InboxState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Inbox(state))));
+    }
+    fn wall_changed(&self, state: WallState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Wall(state))));
+    }
+    fn requests_changed(&self, state: RequestsState) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Requests(state.into()))));
+    }
+    fn announce(&self, announcement: Announcement) {
+        self.send(|_| Some(CoreEvent::Comms(CommsEvent::Announce(announcement.into()))));
     }
     fn server_event(&self, event: ServerEvent) {
         self.send(|_| Some(CoreEvent::Server(event)));

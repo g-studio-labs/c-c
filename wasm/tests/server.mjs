@@ -98,6 +98,7 @@ async function api(state, req, res, path) {
     return ok([org("o1", "Made Up"), ...(state.name === "two-orgs" ? [org("o2", "Also Made Up")] : [])]);
   }
   if (path === "/api/v1/tasks/") return ok([task(1, { dueAt: "2026-12-30T00:00:00Z" }), task(2)]);
+  if (path === "/api/v1/dm/") return ok([{ conversationId: "d1", orgId: "o1", userId: "u2", username: "luis", unread: state.name === "comms" ? state.directs = (state.directs ?? 0) + 1 : 0 }]);
   return ok(undefined);
 }
 

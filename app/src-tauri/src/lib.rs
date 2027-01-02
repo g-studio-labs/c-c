@@ -5,6 +5,7 @@ mod secrets;
 mod op_env;
 mod paste_guard;
 mod api_client;
+mod comms_bridge;
 mod core_bridge;
 mod download;
 mod http_client;
@@ -755,6 +756,7 @@ pub fn run() {
             core_bridge::mywork_forget,
             core_bridge::mywork_set_due_local,
             core_bridge::mywork_task_event,
+            comms_bridge::comms,
             open_attachment,
             save_attachment,
             read_dropped_file,

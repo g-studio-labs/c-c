@@ -8,9 +8,13 @@
 
 use std::sync::{Arc, OnceLock};
 
+use cac_core::comms_page::CommsEvent;
+use cac_core::{Announcement, CommsState, InboxState, RequestsState, ThreadState, WallState};
 use cac_core::{Config, Core, FileStorage, Listener, MyWorkState, Session, WorkLens, WorkScope};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::comms_bridge::tell;
 
 /// El evento con el que la pantalla se entera de un cambio de sesión.
 pub const SESSION_EVENT: &str = "core://session";
@@ -75,6 +79,27 @@ impl Listener for Forward {
     fn my_work_changed(&self, state: MyWorkState) {
         let _ = self.app.emit(MY_WORK_EVENT, state);
     }
+
+    fn comms_changed(&self, _: CommsState) {
+        if let Ok(core) = self.app.state::<CoreSlot>().get() {
+            tell(&self.app, CommsEvent::Lists(core.comms().view()));
+        }
+    }
+    fn thread_changed(&self, state: ThreadState) {
+        tell(&self.app, CommsEvent::Thread(state));
+    }
+    fn inbox_changed(&self, state: InboxState) {
+        tell(&self.app, CommsEvent::Inbox(state));
+    }
+    fn wall_changed(&self, state: WallState) {
+        tell(&self.app, CommsEvent::Wall(state));
+    }
+    fn requests_changed(&self, state: RequestsState) {
+        tell(&self.app, CommsEvent::Requests(state.into()));
+    }
+    fn announce(&self, announcement: Announcement) {
+        tell(&self.app, CommsEvent::Announce(announcement.into()));
+    }
 }
 
 /// Arranca el core y devuelve la sesión que hubiera guardada.
@@ -85,7 +110,7 @@ impl Listener for Forward {
 pub fn core_init(app: AppHandle, slot: State<'_, CoreSlot>, base_url: String) -> Result<SessionView, String> {
     if slot.0.get().is_none() {
         let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let mut config = Config::new(base_url);
+        let mut config = Config::for_page(base_url);
         config.client = Some("desktop".to_string());
         config.device = Some(cac_core::Device {
             kind: "desktop".into(),
