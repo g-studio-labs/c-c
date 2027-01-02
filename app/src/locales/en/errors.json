@@ -421,5 +421,16 @@
   "passkey-not-found": "That passkey no longer exists.",
   "passkey-error": "The passkey request failed.",
   "reauth-failed": "Could not confirm it is you. Check the password or the passkey.",
-  "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again."
+  "package-mismatch": "The rehearsal is not from the package the configuration pins: rehearse again.",
+  "not-a-group": "This is a conversation between two people, not a group.",
+  "group-needs-people": "A group needs at least one other person.",
+  "group-needs-a-name": "Give the group a name.",
+  "group-name-too-long": "The name is too long: 80 characters fit.",
+  "group-too-many-people": "That's too many people at once: 100 fit.",
+  "group-not-colleagues": "Some of those people are no longer in this organization.",
+  "not-the-group-owner": "Only the owner of the group can remove somebody else.",
+  "member-not-found": "That person is no longer in the group.",
+  "group-in-person": "Who is in a private group is decided in person, not with a token.",
+  "attachment-unavailable": "This file is not available.",
+  "not-in-group": "You are no longer in that group."
 }

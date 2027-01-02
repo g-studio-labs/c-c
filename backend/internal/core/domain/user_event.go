@@ -177,6 +177,24 @@ func (e EventEnvelope) Visible(orgs map[string]bool) bool {
 	return e.OrgID == "" || orgs[e.OrgID]
 }
 
+// GroupMessage is the message of a private group this event speaks of, and
+// whether it speaks of one. Only what comes from a group carries its name.
+func (e EventEnvelope) GroupMessage() (string, bool) {
+	if e.Type != UserEventNotification {
+		return "", false
+	}
+	var data struct {
+		Detail struct {
+			GroupName *string `json:"groupName"`
+			MessageID string  `json:"messageId"`
+		} `json:"detail"`
+	}
+	if json.Unmarshal(e.Data, &data) != nil || data.Detail.GroupName == nil {
+		return "", false
+	}
+	return data.Detail.MessageID, true
+}
+
 // GapEnvelope: el aviso de que se perdió lo que va de `from` a `to`, que ocupa
 // el número `to`.
 func GapEnvelope(from, to int64, at time.Time) EventEnvelope {

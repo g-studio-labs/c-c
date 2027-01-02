@@ -175,15 +175,13 @@ func TestElNombreQueSeEnsena(t *testing.T) {
 	t.Run("direct messages and conversation summaries carry display names with username fallback", func(t *testing.T) {
 		dmRepo := NewDMRepository(db)
 
-		loNamed, hiNamed := domain.SortPair("u-viewer", "u-con")
-		convNamed := &domain.DMConversation{OrgID: sp.OrgID, UserLoID: loNamed, UserHiID: hiNamed}
+		convNamed := domain.NewDMPair(sp.OrgID, "u-viewer", "u-con")
 		convNamed.ID = "dm-conv-named"
 		if err := db.Create(convNamed).Error; err != nil {
 			t.Fatal(err)
 		}
 
-		loFallback, hiFallback := domain.SortPair("u-viewer", "u-sin")
-		convFallback := &domain.DMConversation{OrgID: sp.OrgID, UserLoID: loFallback, UserHiID: hiFallback}
+		convFallback := domain.NewDMPair(sp.OrgID, "u-viewer", "u-sin")
 		convFallback.ID = "dm-conv-fallback"
 		if err := db.Create(convFallback).Error; err != nil {
 			t.Fatal(err)
@@ -226,7 +224,7 @@ func TestElNombreQueSeEnsena(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		namedThread, err := dmRepo.List(convNamed.ID, time.Time{}, 10)
+		namedThread, err := dmRepo.List(convNamed.ID, time.Time{}, time.Time{}, 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +238,7 @@ func TestElNombreQueSeEnsena(t *testing.T) {
 			t.Fatalf("expected display name on quoted direct author, got %+v", namedThread[1].ReplyTo)
 		}
 
-		fallbackThread, err := dmRepo.List(convFallback.ID, time.Time{}, 10)
+		fallbackThread, err := dmRepo.List(convFallback.ID, time.Time{}, time.Time{}, 10)
 		if err != nil {
 			t.Fatal(err)
 		}

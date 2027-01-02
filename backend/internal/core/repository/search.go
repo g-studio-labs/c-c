@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -641,14 +642,19 @@ func (r *SearchRepository) Messages(query, orgID string, limit int) ([]domain.Se
 // org**, y sin este filtro la paleta de la org B enseñaba mensajes de la A
 // —tuyos, pero de otro cliente— con un enlace que los abría dentro de B. Sin
 // org, los de todas: siguen siendo sólo los tuyos, y cada uno dice la suya.
-func (r *SearchRepository) DMs(query, orgID, userID string, limit int) ([]domain.SearchHit, error) {
+//
+// Private groups come only when asked for (`groups`): an app that does not know
+// them would open a conversation it has no row for. Theirs starts from the
+// membership, and from when it began.
+func (r *SearchRepository) DMs(query, orgID, userID string, limit int, groups bool) ([]domain.SearchHit, error) {
 	out := []domain.SearchHit{}
 	type row struct {
-		ID, Body, ConversationID, Other, OrgID string
+		ID, Body, ConversationID, Other, OrgID, GroupName string
+		CreatedAt                                         time.Time
 	}
 	var rows []row
 	q := r.db.Table("dm_conversations c").
-		Select(`m.id, m.body, c.id AS conversation_id, c.org_id AS org_id,
+		Select(`m.id, m.body, m.created_at, c.id AS conversation_id, c.org_id AS org_id,
 			CASE WHEN c.user_lo_id = ? THEN c.user_hi_id ELSE c.user_lo_id END AS other`, userID).
 		Joins("JOIN dm_messages m ON m.conversation_id = c.id AND m.deleted_at IS NULL").
 		Where("c.user_lo_id = ? OR c.user_hi_id = ?", userID, userID).
@@ -656,14 +662,36 @@ func (r *SearchRepository) DMs(query, orgID, userID string, limit int) ([]domain
 	if orgID != "" {
 		q = q.Where("c.org_id = ?", orgID)
 	}
-	err := q.Order("m.created_at DESC").Limit(limit).Scan(&rows).Error
+	if err := q.Order("m.created_at DESC").Limit(limit).Scan(&rows).Error; err != nil {
+		return out, err
+	}
+	if groups {
+		var inGroups []row
+		g := r.db.Table("dm_conversations c").
+			Select("m.id, m.body, m.created_at, c.id AS conversation_id, c.org_id AS org_id, c.name AS group_name").
+			Joins(groupMembershipJoin, userID).
+			Joins("JOIN dm_messages m ON m.conversation_id = c.id AND m.deleted_at IS NULL AND m.created_at >= gm.joined_at").
+			Where("c.kind = ?", domain.DMKindGroup).
+			Where("LOWER(m.body) LIKE ?", like(query))
+		if orgID != "" {
+			g = g.Where("c.org_id = ?", orgID)
+		}
+		if err := g.Order("m.created_at DESC").Limit(limit).Scan(&inGroups).Error; err != nil {
+			return out, err
+		}
+		rows = append(rows, inGroups...)
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].CreatedAt.After(rows[j].CreatedAt) })
+		if len(rows) > limit {
+			rows = rows[:limit]
+		}
+	}
 	for _, x := range rows {
 		out = append(out, domain.SearchHit{
-			Kind: domain.SearchDM, ID: x.ID, Title: snippet(x.Body),
+			Kind: domain.SearchDM, ID: x.ID, Title: snippet(x.Body), Where: x.GroupName,
 			Link: "/dm?c=" + x.ConversationID, OrgID: x.OrgID,
 		})
 	}
-	return out, err
+	return out, nil
 }
 
 // snippet keeps a hit to one line: enough to recognise, not enough to read.

@@ -155,7 +155,7 @@ func TestZipRoutesEnforceOrgAndOwnerAntiIDOR(t *testing.T) {
 	taskAtt.ID = "att-t"
 	chatAtt := &domain.ChatAttachment{SpaceID: "sp-1", Path: "k.zip", FileName: "a.zip", URL: "/api/v1/task-spaces/sp-1/chat/attachments/att-c/raw"}
 	chatAtt.ID = "att-c"
-	dmConv := &domain.DMConversation{OrgID: "org-1", UserLoID: "u-1", UserHiID: "u-2"}
+	dmConv := domain.NewDMPair("org-1", "u-1", "u-2")
 	dmConv.ID = "dm-1"
 	dmAtt := &domain.DMAttachment{ConversationID: "dm-1", Path: "k.zip", FileName: "a.zip", URL: "/api/v1/dm/dm-1/attachments/att-dm/raw"}
 	dmAtt.ID = "att-dm"

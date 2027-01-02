@@ -201,6 +201,14 @@ func InitTaskRoutes(db *gorm.DB, r *chi.Mux, hub *events.Hub, calls *service.Cal
 		r.Post("/{id}/messages/{messageId}/reactions", h.ReactDM)
 		r.Post("/{id}/read", h.MarkDMRead)
 		r.Post("/{id}/attachments", h.UploadDMAttachment)
+		// Private groups. None of these is on the token allowlist: who reads a
+		// conversation is decided by a person.
+		r.Post("/groups", h.CreateDMGroup)
+		r.Patch("/{id}", h.RenameDMGroup)
+		r.Get("/{id}/members", h.DMGroupMembers)
+		r.Post("/{id}/members", h.AddDMGroupMembers)
+		r.Delete("/{id}/members/{userId}", h.RemoveDMGroupMember)
+		r.Post("/{id}/leave", h.LeaveDMGroup)
 	})
 
 	r.Route("/api/v1/task-statuses", func(r chi.Router) {

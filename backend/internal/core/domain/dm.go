@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -39,9 +40,19 @@ import (
 // being said and mixing them would carry one client's work into another's.
 type DMConversation struct {
 	BaseModel
-	OrgID    string `gorm:"type:varchar(36);not null;uniqueIndex:idx_dm_pair,priority:1" json:"orgId"`
-	UserLoID string `gorm:"type:varchar(36);not null;uniqueIndex:idx_dm_pair,priority:2" json:"-"`
-	UserHiID string `gorm:"type:varchar(36);not null;uniqueIndex:idx_dm_pair,priority:3" json:"-"`
+	OrgID string `gorm:"type:varchar(36);not null;uniqueIndex:idx_dm_pair,priority:1" json:"orgId"`
+	// NULL in a group, never '': a query by pair then cannot match one, in this
+	// server or in the one before it. The check on Kind holds both shapes.
+	// Pointers and not `default:null`: a stored default makes the server before
+	// put NOT NULL back when it boots, and with a group stored it cannot.
+	UserLoID *string `gorm:"type:varchar(36);uniqueIndex:idx_dm_pair,priority:2" json:"-"`
+	UserHiID *string `gorm:"type:varchar(36);uniqueIndex:idx_dm_pair,priority:3" json:"-"`
+	// Kind is empty for a pair and DMKindGroup for a private group.
+	Kind string `gorm:"type:varchar(12);not null;default:'';check:chk_dm_pair_or_group,(kind = 'group' AND user_lo_id IS NULL AND user_hi_id IS NULL) OR (kind <> 'group' AND user_lo_id IS NOT NULL AND user_hi_id IS NOT NULL)" json:"kind,omitempty"`
+	Name string `gorm:"type:varchar(120);not null;default:''" json:"name,omitempty"`
+	// Members of a group who still belong to the organization, oldest first.
+	// FindConversation fills it; empty in a pair.
+	Members []DMMember `gorm:"-" json:"-"`
 }
 
 // SortPair puts two user ids in the canonical order this table stores them in.
@@ -53,21 +64,72 @@ func SortPair(a, b string) (lo, hi string) {
 	return b, a
 }
 
-// Other names the person on the far side of a conversation.
-func (c *DMConversation) Other(userID string) string {
-	if c.UserLoID == userID {
-		return c.UserHiID
-	}
-	return c.UserLoID
-}
-
-// Includes answers whether this conversation is one of somebody's.
+// Since answers whether this conversation is one of somebody's and from when.
 //
 // The authorization check for every read and write. Deliberately a method on
 // the row rather than a WHERE clause repeated in each query: there is one
-// answer to "is this yours", and it lives in one place.
+// answer to "is this yours", and it lives in one place. Zero time means the
+// whole conversation, which is always the case in a pair.
+func (c *DMConversation) Since(userID string) (time.Time, bool) {
+	if userID == "" {
+		return time.Time{}, false
+	}
+	if c.Kind == DMKindGroup {
+		for _, m := range c.Members {
+			if m.UserID == userID {
+				return m.JoinedAt, true
+			}
+		}
+		return time.Time{}, false
+	}
+	return time.Time{}, slices.Contains(c.pair(), userID)
+}
+
+// NewDMPair is the direct of two people, in whichever order they come.
+func NewDMPair(orgID, a, b string) *DMConversation {
+	lo, hi := SortPair(a, b)
+	return &DMConversation{OrgID: orgID, UserLoID: &lo, UserHiID: &hi}
+}
+
+// pair: the two people of a direct, nobody in a group.
+func (c *DMConversation) pair() []string {
+	if c.UserLoID == nil || c.UserHiID == nil {
+		return nil
+	}
+	return []string{*c.UserLoID, *c.UserHiID}
+}
+
 func (c *DMConversation) Includes(userID string) bool {
-	return userID != "" && (c.UserLoID == userID || c.UserHiID == userID)
+	_, ok := c.Since(userID)
+	return ok
+}
+
+// Sees: whether that person may read what was written at that moment.
+func (c *DMConversation) Sees(userID string, at time.Time) bool {
+	since, ok := c.Since(userID)
+	return ok && !at.Before(since)
+}
+
+// Others is everybody in the conversation but one; all of them with "".
+func (c *DMConversation) Others(userID string) []string {
+	out := []string{}
+	for _, id := range c.pair() {
+		if id != userID {
+			out = append(out, id)
+		}
+	}
+	for _, m := range c.Members {
+		if m.UserID != userID {
+			out = append(out, m.UserID)
+		}
+	}
+	return out
+}
+
+// Readers are the people who may read what was written at that moment, minus
+// `except`: who an event or a notice about it goes to.
+func (c *DMConversation) Readers(at time.Time, except string) []string {
+	return slices.DeleteFunc(c.Others(except), func(id string) bool { return !c.Sees(id, at) })
 }
 
 // DMMessage is one line of a private conversation.
@@ -97,11 +159,26 @@ type DMMessage struct {
 	// ReplyToID: el mensaje de la misma conversación al que éste contesta. Ver
 	// domain/reply.go.
 	ReplyToID *string `gorm:"type:varchar(36)" json:"replyToId,omitempty"`
+	// Kind is empty for a line a person wrote and DMLineSystem for one cac
+	// left in a group; then Body is empty and Event says what happened.
+	Kind  string        `gorm:"type:varchar(12);not null;default:''" json:"kind,omitempty"`
+	Event *DMGroupEvent `gorm:"type:jsonb;serializer:json" json:"event,omitempty"`
 	// Withdrawing hides; it does not destroy — as in the channels. The read
 	// filters it explicitly rather than trusting the scope, because that exact
 	// omission has shipped here before.
 	DeletedAt gorm.DeletedAt `gorm:"index;index:idx_dm_time,priority:3" json:"-"`
 	CreatedAt time.Time      `gorm:"index:idx_dm_time,priority:2"      json:"createdAt"`
+}
+
+// DMPage is which lines of a conversation are asked for.
+type DMPage struct {
+	// Since is what DMConversation.Since answered for the reader.
+	Since, Before time.Time
+	Limit         int
+	// Tombstones: a withdrawn line comes back in its place, without its text.
+	Tombstones bool
+	// NoSystemLines leaves out what cac wrote, before counting the limit.
+	NoSystemLines bool
 }
 
 // DMRead is how far somebody has read in a conversation.
@@ -147,6 +224,9 @@ type DMMessageResponse struct {
 	// con `withTombstones`.
 	WithdrawnAt      *time.Time `json:"withdrawnAt,omitempty"`
 	WithdrawnByAgent bool       `json:"withdrawnByAgent,omitempty"`
+	// Kind and Event: see DMMessage. Absent in every line a person wrote.
+	Kind  string        `json:"kind,omitempty"`
+	Event *DMGroupEvent `json:"event,omitempty" gorm:"serializer:json"`
 	// Reactions, contadas para quien pregunta (ver domain/reaction.go). No es
 	// columna: lo rellena el servicio después de leer la página.
 	Reactions []ReactionSummary `json:"reactions" gorm:"-"`
@@ -182,6 +262,12 @@ type DMSummary struct {
 	// OtherReadAt: hasta dónde leyó **el otro**. Con esto la app pinta las
 	// palomitas de leído en lo tuyo: leído es lo escrito antes de esta hora.
 	OtherReadAt *time.Time `json:"otherReadAt,omitempty"`
+	// Only in a group, where UserID and Username are empty and Name is the
+	// group's. LastBody is the last line a person wrote; LastMessageAt also
+	// counts cac's own lines, so a new group is not sorted last.
+	Kind           string `json:"kind,omitempty"`
+	MemberCount    int    `json:"memberCount,omitempty"`
+	LastAuthorName string `json:"lastAuthorName,omitempty"`
 }
 
 // DMReadEvent: alguien leyó una conversación hasta `at`. Va sólo al otro.

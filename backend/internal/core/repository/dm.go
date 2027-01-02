@@ -49,9 +49,9 @@ func (r *DMRepository) OpenWith(orgID, userID, otherID string) (*domain.DMConver
 		return nil, ErrNotColleagues
 	}
 
-	lo, hi := domain.SortPair(userID, otherID)
+	pair := domain.NewDMPair(orgID, userID, otherID)
 	var c domain.DMConversation
-	err := r.db.Where("org_id = ? AND user_lo_id = ? AND user_hi_id = ?", orgID, lo, hi).First(&c).Error
+	err := r.db.Where("org_id = ? AND user_lo_id = ? AND user_hi_id = ?", orgID, pair.UserLoID, pair.UserHiID).First(&c).Error
 	if err == nil {
 		return &c, nil
 	}
@@ -59,12 +59,12 @@ func (r *DMRepository) OpenWith(orgID, userID, otherID string) (*domain.DMConver
 		return nil, err
 	}
 
-	c = domain.DMConversation{OrgID: orgID, UserLoID: lo, UserHiID: hi}
+	c = *pair
 	c.ID = uuid.NewString()
 	if err := r.db.Create(&c).Error; err != nil {
 		// Lost the race: somebody created it between the read and the write.
 		var existing domain.DMConversation
-		if e := r.db.Where("org_id = ? AND user_lo_id = ? AND user_hi_id = ?", orgID, lo, hi).
+		if e := r.db.Where("org_id = ? AND user_lo_id = ? AND user_hi_id = ?", orgID, pair.UserLoID, pair.UserHiID).
 			First(&existing).Error; e == nil {
 			return &existing, nil
 		}
@@ -74,6 +74,20 @@ func (r *DMRepository) OpenWith(orgID, userID, otherID string) (*domain.DMConver
 }
 
 func (r *DMRepository) FindConversation(id string) (*domain.DMConversation, error) {
+	c, err := r.findRow(id)
+	if err != nil {
+		return nil, err
+	}
+	if c.Kind == domain.DMKindGroup {
+		if c.Members, err = liveGroupMembers(r.db, c); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// findRow is the conversation without the members of a group.
+func (r *DMRepository) findRow(id string) (*domain.DMConversation, error) {
 	var c domain.DMConversation
 	if err := r.db.First(&c, "id = ?", id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -86,22 +100,22 @@ func (r *DMRepository) FindConversation(id string) (*domain.DMConversation, erro
 
 // List returns a page of a conversation, oldest-first for rendering.
 //
+// `since` is what DMConversation.Since answered for the reader: nothing older
+// comes back, and a quote of something older comes back as gone.
+//
 // Same shape as the channel read, including spelling out `deleted_at IS NULL`:
 // Table() names its table as a string to join the quoted reply, opting out of
 // GORM's soft-delete scope silently — the omission that once left withdrawn
 // comments on screen.
-func (r *DMRepository) List(conversationID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return r.list(conversationID, before, limit, false)
+func (r *DMRepository) List(conversationID string, since, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
+	return r.Page(conversationID, domain.DMPage{Since: since, Before: before, Limit: limit})
 }
 
-// ListWithTombstones es List, pero un mensaje retirado vuelve como lápida en su
-// sitio: sin cuerpo, con `withdrawnAt` y si lo escribió un agente
-// (command-and-control-548).
-func (r *DMRepository) ListWithTombstones(conversationID string, before time.Time, limit int) ([]domain.DMMessageResponse, error) {
-	return r.list(conversationID, before, limit, true)
-}
-
-func (r *DMRepository) list(conversationID string, before time.Time, limit int, tombstones bool) ([]domain.DMMessageResponse, error) {
+// Page is List with everything that can be asked. Con Tombstones, un mensaje
+// retirado vuelve como lápida en su sitio: sin cuerpo, con `withdrawnAt` y si
+// lo escribió un agente (command-and-control-548).
+func (r *DMRepository) Page(conversationID string, p domain.DMPage) ([]domain.DMMessageResponse, error) {
+	since, before, limit := p.Since, p.Before, p.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -110,15 +124,21 @@ func (r *DMRepository) list(conversationID string, before time.Time, limit int, 
 			COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = m.author_user_id), '') AS author_name,
 			m.via, COALESCE(m.agent_name, '') AS agent_name, CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END AS body,
 			m.deleted_at AS withdrawn_at, (m.deleted_at IS NOT NULL AND m.created_via = 'mcp') AS withdrawn_by_agent,
-			m.created_at, m.updated_at,
+			m.created_at, m.updated_at, m.kind, m.event,
 			m.reply_to_id, COALESCE((SELECT `+nombreVisible+` FROM users WHERE id = r.author_user_id), '') AS reply_author, COALESCE(r.agent_name, '') AS reply_agent_name,
-			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL) AS reply_withdrawn`).
+			COALESCE(LEFT(r.body, 400),'') AS reply_body, (r.id IS NULL OR r.deleted_at IS NOT NULL OR r.created_at < ?) AS reply_withdrawn`, since).
 		// La cita: lo que se contesta, leído ahora y no copiado al escribir.
 		// Ver domain/reply.go.
 		Joins("LEFT JOIN dm_messages r ON r.id = m.reply_to_id").
 		Where("m.conversation_id = ?", conversationID)
-	if !tombstones {
+	if !p.Tombstones {
 		q = q.Where("m.deleted_at IS NULL")
+	}
+	if p.NoSystemLines {
+		q = q.Where("m.kind <> ?", domain.DMLineSystem)
+	}
+	if !since.IsZero() {
+		q = q.Where("m.created_at >= ?", since)
 	}
 	if !before.IsZero() {
 		q = q.Where("m.created_at < ?", before)

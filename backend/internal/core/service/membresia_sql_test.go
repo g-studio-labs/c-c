@@ -51,7 +51,8 @@ func membresiaDB(t *testing.T) (*gorm.DB, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{}); err != nil {
+	if err := db.AutoMigrate(&domain.User{}, &domain.Organization{}, &domain.OrgMembership{},
+		&domain.DMConversation{}, &domain.DMMember{}, &domain.DMMessage{}, &domain.DMAttachment{}); err != nil {
 		t.Fatal(err)
 	}
 	return db, func() {

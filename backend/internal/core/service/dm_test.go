@@ -174,7 +174,7 @@ func TestAWithdrawnLineLeavesTheThread(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	msgs, err := repo.List(c.ID, time.Time{}, 50)
+	msgs, err := repo.List(c.ID, time.Time{}, time.Time{}, 50)
 	if err != nil {
 		t.Fatal(err)
 	}

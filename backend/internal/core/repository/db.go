@@ -165,6 +165,7 @@ func DBConnection() {
 		// written against a space's channel cannot return a private message —
 		// see domain/dm.go.
 		&domain.DMConversation{},
+		&domain.DMMember{},
 		&domain.DMMessage{},
 		&domain.DMAttachment{},
 		&domain.DMRead{},

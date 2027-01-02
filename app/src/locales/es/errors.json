@@ -421,5 +421,16 @@
   "passkey-not-found": "Esa passkey ya no existe.",
   "passkey-error": "Falló el pedido de la passkey.",
   "reauth-failed": "No se pudo confirmar que eres tú. Revisa la contraseña o la passkey.",
-  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo."
+  "package-mismatch": "El ensayo no es del paquete que fija la configuración: ensaya de nuevo.",
+  "not-a-group": "Ésta es una conversación entre dos personas, no un grupo.",
+  "group-needs-people": "Un grupo necesita al menos a otra persona.",
+  "group-needs-a-name": "Ponle un nombre al grupo.",
+  "group-name-too-long": "El nombre es demasiado largo: caben 80 caracteres.",
+  "group-too-many-people": "Son demasiadas personas de una vez: caben 100.",
+  "group-not-colleagues": "Alguna de esas personas ya no está en esta organización.",
+  "not-the-group-owner": "Sólo quien administra el grupo puede quitar a otra persona.",
+  "member-not-found": "Esa persona ya no está en el grupo.",
+  "group-in-person": "Quién está en un grupo privado se decide en persona, no con un token.",
+  "attachment-unavailable": "Este archivo no está disponible.",
+  "not-in-group": "Ya no estás en ese grupo."
 }

@@ -111,6 +111,24 @@ func (r *UserEventRepository) After(userID string, after int64, limit int) ([]do
 	return rows, min, nil
 }
 
+// ReadableGroupMessages: which of these messages of private groups that person
+// may read today, by the same rule as DMConversation.Sees.
+func (r *UserEventRepository) ReadableGroupMessages(userID string, messageIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(messageIDs) == 0 {
+		return out, nil
+	}
+	var ids []string
+	err := r.db.Raw(`SELECT m.id FROM dm_messages m
+		JOIN dm_conversations c ON c.id = m.conversation_id
+		`+groupMembershipJoin+`
+		WHERE m.id IN ? AND m.created_at >= gm.joined_at`, userID, messageIDs).Scan(&ids).Error
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
 // Prune borra lo viejo: lo de antes de `before` y lo que pasa de `keep` por
 // persona. La cabecera no se toca: el siguiente número sigue donde iba.
 func (r *UserEventRepository) Prune(before time.Time, keep int64) (int64, error) {
