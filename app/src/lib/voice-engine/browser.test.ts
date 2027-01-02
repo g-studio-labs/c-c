@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { VoiceEvent } from "cac-web";
 
@@ -33,6 +33,19 @@ function remoto(identity: string, name = identity) {
   return { identity, name, setVolume: vi.fn(), getTrackPublication: () => undefined };
 }
 
+/** Una pista abierta: un aparato que graba hasta que alguien la para. */
+function device() {
+  return { mute: vi.fn(async () => {}), stop: vi.fn() };
+}
+
+/** Lo que espera a que la prueba lo suelte: un permiso sin contestar, una negociación. */
+function held<T = void>() {
+  let letGo!: (v: T) => void;
+  let fail!: (e: unknown) => void;
+  const promise = new Promise<T>((ok, no) => ((letGo = ok), (fail = no)));
+  return { promise, letGo, fail };
+}
+
 class FakeRoom {
   static last: FakeRoom;
   handlers = new Map<string, ((...a: unknown[]) => void)[]>();
@@ -40,9 +53,15 @@ class FakeRoom {
   remoteParticipants = new Map<string, ReturnType<typeof remoto>>();
   localParticipant = {
     identity: "u-ana",
-    mic: { mute: vi.fn(async () => {}), stop: vi.fn() },
-    createTracks: vi.fn(async (): Promise<unknown[]> => [this.localParticipant.mic]),
+    mic: device(),
+    camera: device(),
+    screen: [device(), device()],
+    createTracks: vi.fn(async (o: { video?: unknown }): Promise<unknown[]> => [
+      o.video ? this.localParticipant.camera : this.localParticipant.mic,
+    ]),
+    createScreenTracks: vi.fn(async (_o: unknown): Promise<unknown[]> => this.localParticipant.screen),
     publishTrack: vi.fn(async (_t: unknown) => {}),
+    unpublishTrack: vi.fn(async (_t: unknown) => {}),
     setMicrophoneEnabled: vi.fn(async (_on: boolean) => {}),
     setCameraEnabled: vi.fn(async (_on: boolean) => {}),
     setScreenShareEnabled: vi.fn(async (_on: boolean) => {}),
@@ -253,7 +272,7 @@ describe("what the core counts on", () => {
     await vi.waitFor(() =>
       expect(eventos.slice(before)).toEqual([{ kind: "video", identity: "u-ana", source: "Camera", enabled: true }]),
     );
-    room.localParticipant.setScreenShareEnabled.mockRejectedValue(Object.assign(new Error("x"), { name: "NotAllowedError" }));
+    room.localParticipant.createScreenTracks.mockRejectedValue(Object.assign(new Error("x"), { name: "NotAllowedError" }));
     engine.shareScreen();
     await vi.waitFor(() =>
       expect(eventos[eventos.length - 1]).toEqual({ kind: "videoFailed", source: "Screen", code: "voice-share-refused-web" }),
@@ -264,16 +283,18 @@ describe("what the core counts on", () => {
   it("turning the camera off while it was coming on wins", async () => {
     const { engine, eventos, room } = await entrar();
     const before = eventos.length;
-    let allow = () => {};
-    room.localParticipant.setCameraEnabled.mockImplementationOnce(() => new Promise<void>((r) => (allow = r)));
+    const permission = held<unknown[]>();
+    const { camera, createTracks, publishTrack } = room.localParticipant;
+    createTracks.mockReturnValueOnce(permission.promise);
     engine.setCamera(true);
+    await vi.waitFor(() => expect(createTracks).toHaveBeenCalledTimes(2));
     engine.setCamera(false);
-    await Promise.resolve();
-    allow();
-    await vi.waitFor(() => expect(room.localParticipant.setCameraEnabled).toHaveBeenCalledTimes(2));
+    permission.letGo([camera]);
     await vi.waitFor(() =>
       expect(eventos.slice(before)).toEqual([{ kind: "video", identity: "u-ana", source: "Camera", enabled: false }]),
     );
+    expect(camera.stop).toHaveBeenCalled();
+    expect(publishTrack).not.toHaveBeenCalledWith(camera);
   });
 
   it("a camera that did not turn off is still told as on", async () => {
@@ -283,5 +304,214 @@ describe("what the core counts on", () => {
     engine.setCamera(false);
     await vi.waitFor(() => expect(eventos.slice(before).map((e) => e.kind)).toEqual(["video", "videoFailed"]));
     expect(eventos[before]).toMatchObject({ enabled: true });
+  });
+});
+
+/**
+ * Lo que se abre se cierra, acabe como acabe. `disconnect()` de LiveKit sólo
+ * para lo publicado: lo que se quedó a medias seguiría grabando.
+ */
+describe("nothing stays open", () => {
+  const denied = () => Object.assign(new Error("x"), { name: "NotAllowedError" });
+
+  /** Una entrada parada justo donde diga `at`. */
+  async function enteringWith(at: (r: FakeRoom) => void) {
+    const engine = createBrowserEngine(async () => fakeLK as never);
+    const entry = engine.join("wss://rtc.example", "one", true);
+    const ended = entry.then(() => "in", (e: Error) => e.message);
+    await Promise.resolve();
+    await Promise.resolve();
+    at(FakeRoom.last);
+    return { engine, ended, room: FakeRoom.last, me: FakeRoom.last.localParticipant };
+  }
+
+  it("the microphone that could not be published is closed, and it says why", async () => {
+    const { ended, me } = await enteringWith((r) =>
+      r.localParticipant.publishTrack.mockRejectedValue(new Error("insufficient permissions")),
+    );
+    expect(await ended).toBe("insufficient permissions");
+    expect(me.mic.stop).toHaveBeenCalled();
+  });
+
+  it("nor does the one that could not be closed before publishing it", async () => {
+    const { ended, me } = await enteringWith((r) => r.localParticipant.mic.mute.mockRejectedValue(new Error("mute")));
+    expect(await ended).toBe("mute");
+    expect(me.mic.stop).toHaveBeenCalled();
+    expect(me.publishTrack).not.toHaveBeenCalled();
+  });
+
+  it("hanging up while the permission is on screen closes what it opens", async () => {
+    const permission = held<unknown[]>();
+    const { engine, ended, me } = await enteringWith((r) =>
+      r.localParticipant.createTracks.mockReturnValue(permission.promise),
+    );
+    await vi.waitFor(() => expect(me.createTracks).toHaveBeenCalled());
+    await engine.leave();
+    permission.letGo([me.mic]);
+    expect(await ended).toBe("voice-abandoned");
+    expect(me.mic.stop).toHaveBeenCalled();
+    expect(me.publishTrack).not.toHaveBeenCalled();
+  });
+
+  // Publicar puede tardar quince segundos en rendirse: no se le espera.
+  it.each([
+    ["hanging up", (engine: ReturnType<typeof createBrowserEngine>) => void engine.leave()],
+    ["moving to another room", (engine: ReturnType<typeof createBrowserEngine>) => void engine.join("wss://rtc.example", "two", true)],
+    ["being cut off", (_: unknown, room: FakeRoom) => room.fire(RoomEvent.Disconnected, DisconnectReason.ROOM_DELETED)],
+  ])("%s while it is being published closes it at once", async (_, go) => {
+    const { engine, me, room } = await enteringWith((r) =>
+      r.localParticipant.publishTrack.mockReturnValue(new Promise(() => {})),
+    );
+    await vi.waitFor(() => expect(me.publishTrack).toHaveBeenCalled());
+    expect(me.mic.stop).not.toHaveBeenCalled();
+    go(engine, room);
+    expect(me.mic.stop).toHaveBeenCalled();
+  });
+
+  it("whoever hung up while it connected is not asked for the microphone", async () => {
+    const connecting = held();
+    const { engine, ended, me } = await enteringWith((r) => r.startAudio.mockReturnValue(connecting.promise));
+    await engine.leave();
+    connecting.letGo();
+    expect(await ended).toBe("voice-abandoned");
+    expect(me.createTracks).not.toHaveBeenCalled();
+  });
+
+  it("whoever hung up before LiveKit loaded does not go in, and the next call is left alone", async () => {
+    const loading = held<never>();
+    const load = vi.fn(async () => fakeLK as never).mockReturnValueOnce(loading.promise);
+    const engine = createBrowserEngine(load);
+    const ended = engine.join("wss://rtc.example", "one", true).then(() => "in", (e: Error) => e.message);
+    await engine.leave();
+    await engine.join("wss://rtc.example", "two", true);
+    const second = FakeRoom.last;
+    loading.fail(new Error("offline"));
+    expect(await ended).toBe("offline");
+    await engine.leave(); // the core's, for the late one
+    expect(second.disconnect).not.toHaveBeenCalled();
+
+    const other = held<never>();
+    const again = createBrowserEngine(() => other.promise);
+    const late = again.join("wss://rtc.example", "three", true).then(() => "in", (e: Error) => e.message);
+    await again.leave();
+    other.letGo(fakeLK as never);
+    expect(await late).toBe("voice-abandoned");
+    expect(FakeRoom.last).toBe(second);
+  });
+
+  const camera = { source: "Camera", on: (e: ReturnType<typeof createBrowserEngine>) => e.setCamera(true), ask: "createTracks" } as const;
+  const screen = { source: "Screen", on: (e: ReturnType<typeof createBrowserEngine>) => e.shareScreen(), ask: "createScreenTracks" } as const;
+  const tracksOf = (r: FakeRoom, source: string) =>
+    source === "Camera" ? [r.localParticipant.camera] : r.localParticipant.screen;
+
+  it.each([camera, screen])("$source: what could not be published is closed and taken out", async ({ source, on }) => {
+    const { engine, eventos, room } = await entrar();
+    const tracks = tracksOf(room, source);
+    room.localParticipant.publishTrack.mockImplementation(async (t) => {
+      if (t === tracks[tracks.length - 1]) throw new Error("insufficient permissions");
+    });
+    on(engine);
+    await vi.waitFor(() =>
+      expect(eventos[eventos.length - 1]).toEqual({ kind: "videoFailed", source, code: "insufficient permissions" }),
+    );
+    for (const track of tracks) {
+      expect(track.stop).toHaveBeenCalled();
+      expect(room.localParticipant.unpublishTrack).toHaveBeenCalledWith(track);
+    }
+  });
+
+  it.each([camera, screen])("$source: hanging up while choosing closes what was chosen", async ({ source, on, ask }) => {
+    const { engine, room } = await entrar();
+    const tracks = tracksOf(room, source);
+    const permission = held<unknown[]>();
+    room.localParticipant[ask].mockReturnValue(permission.promise);
+    on(engine);
+    await vi.waitFor(() => expect(room.localParticipant[ask]).toHaveBeenLastCalledWith(expect.anything()));
+    await engine.leave();
+    permission.letGo(tracks);
+    await vi.waitFor(() => tracks.forEach((track) => expect(track.stop).toHaveBeenCalled()));
+    for (const track of tracks) expect(room.localParticipant.publishTrack).not.toHaveBeenCalledWith(track);
+  });
+
+  it.each([camera, screen])("$source: hanging up while it is published closes it at once", async ({ source, on }) => {
+    const { engine, room } = await entrar();
+    const tracks = tracksOf(room, source);
+    room.localParticipant.publishTrack.mockReturnValue(new Promise(() => {}));
+    on(engine);
+    await vi.waitFor(() => expect(room.localParticipant.publishTrack).toHaveBeenCalledWith(tracks[0]));
+    void engine.leave();
+    for (const track of tracks) expect(track.stop).toHaveBeenCalled();
+  });
+
+  it("closing the dialog of the camera leaves nothing and says why", async () => {
+    const { engine, eventos, room } = await entrar();
+    room.localParticipant.createTracks.mockRejectedValue(denied());
+    engine.setCamera(true);
+    await vi.waitFor(() =>
+      expect(eventos[eventos.length - 1]).toEqual({ kind: "videoFailed", source: "Camera", code: "voice-camera-denied-web" }),
+    );
+    expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
+  });
+
+  it("the camera that is already published is turned on again, not opened twice", async () => {
+    const { engine, room } = await entrar((r) => {
+      r.localParticipant.getTrackPublication = (s?: unknown) => (s === Source.Camera ? {} : undefined);
+    });
+    engine.setCamera(true);
+    await vi.waitFor(() => expect(room.localParticipant.setCameraEnabled).toHaveBeenCalledWith(true, undefined));
+    expect(room.localParticipant.createTracks).toHaveBeenCalledTimes(1);
+  });
+
+  // Quitar el silencio, cambiar de micrófono o el ruido vuelven a pedir el
+  // aparato, y LiveKit lo abre aunque la sala ya no esté.
+  it.each([
+    ["unmuting", (r: FakeRoom, until: Promise<void>) => void r.localParticipant.setMicrophoneEnabled.mockReturnValue(until), (e: ReturnType<typeof createBrowserEngine>) => e.setMic(true)],
+    ["another microphone", (r: FakeRoom, until: Promise<void>) => void r.switchActiveDevice.mockReturnValue(until as never), (e: ReturnType<typeof createBrowserEngine>) => void e.setDevice("mic", "usb")],
+    ["the noise", (r: FakeRoom, until: Promise<void>) => void (r.localParticipant.getTrackPublication = (): unknown => ({ track: { restartTrack: () => until } })), (e: ReturnType<typeof createBrowserEngine>) => e.setNoiseSuppression(false)],
+  ])("%s that ends after hanging up is closed again", async (_, hold, act) => {
+    const { engine, room } = await entrar();
+    const { mic } = room.localParticipant;
+    const reopening = held();
+    hold(room, reopening.promise);
+    act(engine);
+    await engine.leave();
+    mic.stop.mockClear();
+    reopening.letGo();
+    await vi.waitFor(() => expect(mic.stop).toHaveBeenCalled());
+  });
+});
+
+describe("the meter", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  // Pregunta varias veces por segundo, y el permiso puede tardar en contestarse.
+  it("opens one microphone however many times it is asked, and closes it when nobody looks", async () => {
+    vi.useFakeTimers();
+    const permission = held();
+    const opened: { stop: ReturnType<typeof vi.fn> }[] = [];
+    const getUserMedia = vi.fn(async () => {
+      await permission.promise;
+      const track = { stop: vi.fn(), readyState: "live", label: "Mic", getSettings: () => ({}) };
+      opened.push(track);
+      return { getAudioTracks: () => [track] };
+    });
+    vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
+    vi.stubGlobal("MediaStream", class {});
+    vi.stubGlobal("AudioContext", class {
+      sampleRate = 48000;
+      createAnalyser = () => ({ fftSize: 0, getFloatTimeDomainData: () => {} });
+      createMediaStreamSource = () => ({ connect: () => {} });
+      close = async () => {};
+    });
+    const engine = createBrowserEngine(async () => fakeLK as never);
+    const readings = [engine.micLevel(), engine.micLevel(), engine.micLevel()];
+    permission.letGo();
+    for (const reading of await Promise.all(readings)) expect(reading.error).toBeNull();
+    expect(opened).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(opened[0].stop).toHaveBeenCalled();
   });
 });

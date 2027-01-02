@@ -71,13 +71,18 @@ function lendEngine(to: CacCore) {
 
 const webCalls: CallsBridge = {
   async start() {
-    lendEngine(await theCore());
+    const member = await theCore();
+    // A guest came in while it was loading: the engine of the page is theirs.
+    if (!guest) lendEngine(member);
   },
   async ask(question) {
     if (question.ask === "joinAsGuest") {
       guest ??= guestCore();
       // One that did not load is not the one of the page: trying again can.
-      guest.catch(() => (guest = null));
+      guest.catch(() => {
+        guest = null;
+        void this.start();
+      });
       const mine = await guest;
       await mine.askCall({ ask: "setNoiseSuppression", on: useAudioPrefs.getState().noiseSuppression });
     }
@@ -160,8 +165,12 @@ const SAYS_NOTHING: ReadonlySet<CallAsk["ask"]> = new Set([
   "clearRecordingNote", "loadCanRecord", "dismissMeetingStart", "screenOpened", "heard", "caughtUp",
 ]);
 
-/** Starting to look and letting go are counted, so they cannot arrive the other way round. */
-const IN_TURN: ReadonlySet<CallAsk["ask"]> = new Set(["watchOccupancy", "unwatchOccupancy", "openStage", "closeStage"]);
+/**
+ * These cannot arrive the other way round: starting to look and letting go are
+ * counted, and a ring that is heard after its cancel rings on its own. None of
+ * them waits for the server, so nobody waits long for their turn.
+ */
+const IN_TURN: ReadonlySet<CallAsk["ask"]> = new Set(["watchOccupancy", "unwatchOccupancy", "openStage", "closeStage", "heard"]);
 let turn: Promise<unknown> = Promise.resolve();
 
 function sent(question: CallAsk): Promise<unknown> {
